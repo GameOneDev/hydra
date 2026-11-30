@@ -36,7 +36,7 @@ const shouldKeepRpcs3Borderless = async () => {
     userPreferences,
     resolveEmulatorAchievementTracking(
       userPreferences,
-      HydraApi.hasActiveSubscription(),
+      HydraApi.supportsAchievementSouvenirs(),
       process.platform
     )
   );

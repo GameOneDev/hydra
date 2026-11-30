@@ -81,12 +81,27 @@
   }
 
   // Centers the search in the room between the arrows and the buttons.
+  // The fork's online friends bar sits beside it: the search keeps enough room
+  // to type in, and the friends give way and scroll.
   &__search {
     display: flex;
     justify-content: center;
     flex: 1;
-    min-width: 0;
+    min-width: 260px;
     padding: 0 calc(globals.$spacing-unit * 2);
+  }
+
+  // The fork's self-hosted server indicator. The bar is a drag region, so the
+  // button opts out to stay clickable; empty when no server is configured.
+  &__self-hosted-status {
+    display: flex;
+    flex-shrink: 0;
+    font-size: globals.$small-font-size;
+    -webkit-app-region: no-drag;
+
+    &:not(:empty) {
+      margin-right: globals.$spacing-unit;
+    }
   }
 
   &__big-picture {

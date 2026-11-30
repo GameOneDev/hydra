@@ -62,6 +62,7 @@ import {
 import { CategoryFilter, LibraryCategory } from "./category-filter";
 import { LibraryFiltersMenu } from "./library-filters-menu";
 import { LibraryGamesSkeleton } from "./library-games-skeleton";
+import { LibrarySteamImportButton } from "./library-steam-import-button";
 import {
   getLibraryGameOrderKey,
   moveLibraryGameInCustomOrder,
@@ -1282,6 +1283,8 @@ export default function Library() {
                 onResetCustomOrder={() => setShowResetCustomOrderModal(true)}
               />
             )}
+
+            <LibrarySteamImportButton />
 
             {isScanSupported ? (
               <>

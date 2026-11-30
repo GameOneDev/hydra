@@ -12,6 +12,8 @@ import cn from "classnames";
 import { MAIN_WINDOW_TITLE_BAR_HEIGHT } from "@shared";
 
 import { NavigationArrows } from "../navigation-arrows/navigation-arrows";
+import { OnlineFriendsBar } from "../online-friends-bar/online-friends-bar";
+import { SelfHostedStatusIndicator } from "../self-hosted-status-indicator/self-hosted-status-indicator";
 import { TitleBarSearch } from "./title-bar-search";
 import "./app-title-bar.scss";
 import "./title-bar-search.scss";
@@ -81,6 +83,14 @@ export function AppTitleBar({
 
       <div className="title-bar__search">
         <TitleBarSearch />
+      </div>
+
+      <OnlineFriendsBar />
+
+      {/* Self-hosted server health; renders nothing without a server. It sat
+          by the version in the bottom panel, which upstream removed in 4.4.1. */}
+      <div className="title-bar__self-hosted-status">
+        <SelfHostedStatusIndicator compact />
       </div>
 
       <button
