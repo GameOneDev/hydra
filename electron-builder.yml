@@ -144,10 +144,13 @@ appImage:
   artifactName: ${name}-${version}-linux-${arch}.${ext}
 deb:
   artifactName: ${name}-${version}-linux-${arch}.${ext}
+  fpm:
+    - --deb-compression-level=9
 rpm:
   artifactName: ${name}-${version}-linux-${arch}.${ext}
 snap:
   artifactName: ${name}-${version}-linux-${arch}.${ext}
+  allowNativeWayland: false
 npmRebuild: false
 publish:
   provider: github
