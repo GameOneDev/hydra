@@ -1,14 +1,17 @@
 name: Build (Hydra)
 
-# Every pull request and every push to main lints Hydra (rustfmt, clippy) and
-# builds its Windows zip and Linux AppImage and deb with tools/package/
-# (release builds), uploads
-# them to the builds bucket on R2 and posts them to Discord. They're also
-# kept as this run's artifacts; only the newest set is kept (the Free plan's
-# 500 MB of artifact storage holds about one), so the prune job deletes older
-# artifacts of each name, except those of runs still going. Releases name
-# theirs hydra-release-*, so no other build deletes them, and release.yml
-# deletes them once they're out.
+# Every pull request and every push to main lints Hydra (rustfmt, clippy),
+# runs the tests of the crates the self-hosted fork changes, and builds its
+# Windows zip and Linux AppImage and deb with tools/package/ (release builds).
+# They're kept as this run's artifacts; only the newest set is kept (the Free
+# plan's 500 MB of artifact storage holds about one), so the prune job deletes
+# older artifacts of each name, except those of runs still going. Releases
+# name theirs hydra-release-*, so no other build deletes them.
+#
+# Fork (GameOneDev/hydra): GitHub-hosted runners; no R2 upload and no Discord
+# post (upstream's publish job is gone); no analytics settings in any build.
+# The other-platforms job compiles macOS (arm64, x64) and Windows ARM64, which
+# upstream doesn't build: it reports, but CI done doesn't wait on it yet.
 #
 # The web job checks the browser app in web/ (Prettier, the type check and
 # the production build) when web/ or the translations it shares change.
@@ -44,12 +47,10 @@ concurrency:
 permissions:
   contents: read
 
-# The API, auth and checkout URLs (hydra-core's build.rs), the analytics token
-# and settings URL (hydra-gpui's build.rs), and the release feed's public key
-# (hydra-update's build.rs) are repository variables, and the publish job's R2 and Discord settings are
-# secrets; hydra-api's infra sets both (infra/pulumi/hydra/github/neo.ts).
-# The packages use the production API. Only builds of main and releases get
-# the analytics settings: every other build sends nothing.
+# The API, auth and checkout URLs (hydra-core's build.rs) and the release
+# feed's public key (hydra-update's build.rs) are repository variables. Empty
+# URLs build the official production API. Fork builds never get the analytics
+# token or settings URL (hydra-gpui's build.rs), so they send nothing.
 
 env:
   CARGO_TERM_COLOR: always
@@ -75,7 +76,7 @@ jobs:
   # Every other run (a release, a run by hand) builds everything.
   changes:
     name: Changes
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
@@ -132,13 +133,13 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "Something to build: $code; the web app: $web; save-stats schemas: $save_stats"
 
-  # rustfmt and clippy; Hydra has no tests. A release skips it: its commit was
-  # linted on main.
+  # rustfmt, clippy, and the tests of the crates the fork changes. A release
+  # skips it: its commit was linted on main.
   lint:
     name: Lint
     needs: changes
     if: needs.changes.outputs.code == 'true' && github.workflow != 'Release (Hydra)'
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     container: ubuntu:24.04
     timeout-minutes: 90
     permissions:
@@ -185,11 +186,15 @@ jobs:
         if: github.event_name != 'pull_request' || needs.changes.outputs.save_stats == 'true'
         run: cargo clippy --locked -p hydra-save-stats --features schemas --all-targets
 
+      # fork: the self-hosted layer's routing, subscription and save code
+      - name: Test (fork crates)
+        run: cargo test --locked -p hydra-core -p hydra-cloud-save -p hydra-emulators -p hydra-update
+
   windows:
     name: Windows zip
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: blacksmith-4vcpu-windows-2025
+    runs-on: windows-2025
     timeout-minutes: 180
     permissions:
       contents: read
@@ -316,12 +321,12 @@ jobs:
           MAIN_VITE_AUTH_URL: ${{ vars.MAIN_VITE_AUTH_URL }}
           MAIN_VITE_CHECKOUT_URL: ${{ vars.MAIN_VITE_CHECKOUT_URL }}
           HYDRA_UPDATE_PUBLIC_KEY: ${{ vars.HYDRA_UPDATE_PUBLIC_KEY }}
-          HYDRA_POSTHOG_TOKEN: ${{ (github.ref == 'refs/heads/main' || github.workflow == 'Release (Hydra)') && vars.HYDRA_POSTHOG_TOKEN || '' }}
-          HYDRA_ANALYTICS_CONFIG_URL: ${{ (github.ref == 'refs/heads/main' || github.workflow == 'Release (Hydra)') && vars.HYDRA_ANALYTICS_CONFIG_URL || '' }}
-          SHIPPING: ${{ github.ref == 'refs/heads/main' || github.workflow == 'Release (Hydra)' }}
+          HYDRA_POSTHOG_TOKEN: ""
+          HYDRA_ANALYTICS_CONFIG_URL: ""
+          SHIPPING: ${{ github.workflow == 'Release (Hydra)' }}
         run: |
-          # packages of main and releases reach users: without the key, their
-          # updater would accept an unsigned manifest
+          # releases reach users: without the key, their updater would accept
+          # an unsigned manifest (fork: per-commit builds may lack it)
           if ($env:SHIPPING -eq "true" -and -not $env:HYDRA_UPDATE_PUBLIC_KEY) {
             Write-Output "::error::the HYDRA_UPDATE_PUBLIC_KEY variable isn't set"
             exit 1
@@ -349,7 +354,7 @@ jobs:
     name: Linux AppImage and deb
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     container: ubuntu:24.04
     timeout-minutes: 150
     permissions:
@@ -547,17 +552,17 @@ jobs:
           MAIN_VITE_AUTH_URL: ${{ vars.MAIN_VITE_AUTH_URL }}
           MAIN_VITE_CHECKOUT_URL: ${{ vars.MAIN_VITE_CHECKOUT_URL }}
           HYDRA_UPDATE_PUBLIC_KEY: ${{ vars.HYDRA_UPDATE_PUBLIC_KEY }}
-          HYDRA_POSTHOG_TOKEN: ${{ (github.ref == 'refs/heads/main' || github.workflow == 'Release (Hydra)') && vars.HYDRA_POSTHOG_TOKEN || '' }}
-          HYDRA_ANALYTICS_CONFIG_URL: ${{ (github.ref == 'refs/heads/main' || github.workflow == 'Release (Hydra)') && vars.HYDRA_ANALYTICS_CONFIG_URL || '' }}
-          SHIPPING: ${{ github.ref == 'refs/heads/main' || github.workflow == 'Release (Hydra)' }}
+          HYDRA_POSTHOG_TOKEN: ""
+          HYDRA_ANALYTICS_CONFIG_URL: ""
+          SHIPPING: ${{ github.workflow == 'Release (Hydra)' }}
           # Per-commit packages (PRs and main Discord builds, matching
           # per-commit.toml / lto=false) use xz level 1 (3 MiB blocks, parallel
           # across all cores: ~7s vs ~67s, ~116 MB vs ~92 MB). full-release
           # shipping releases keep package-linux.sh's default -z9.
           PER_COMMIT_DEB_LEVEL: "1"
         run: |
-          # packages of main and releases reach users: without the key, their
-          # updater would accept an unsigned manifest
+          # releases reach users: without the key, their updater would accept
+          # an unsigned manifest (fork: per-commit builds may lack it)
           if [ "$SHIPPING" = true ] && [ -z "$HYDRA_UPDATE_PUBLIC_KEY" ]; then
             echo "::error::the HYDRA_UPDATE_PUBLIC_KEY variable isn't set"
             exit 1
@@ -583,55 +588,14 @@ jobs:
             dist/*.AppImage
             dist/*.deb
 
-  # Uploads the packages to the builds bucket on R2 and posts them to Discord
-  # (tools/package/publish-builds.sh).
-  publish:
-    name: Upload to R2 and post to Discord
-    needs: [windows, linux]
-    # Pull requests from forks and Dependabot's get no secrets
-    if: >-
-      github.event_name != 'pull_request' ||
-      (github.event.pull_request.head.repo.full_name == github.repository &&
-      github.actor != 'dependabot[bot]')
-    runs-on: blacksmith-2vcpu-ubuntu-2404
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    steps:
-      - name: Check out Git repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Download the packages
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: hydra-*
-          path: ${{ runner.temp }}/hydra-packages
-          merge-multiple: true
-
-      - name: Upload and notify
-        env:
-          S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
-          S3_ACCESS_KEY_ID: ${{ secrets.S3_ACCESS_KEY_ID }}
-          S3_SECRET_ACCESS_KEY: ${{ secrets.S3_SECRET_ACCESS_KEY }}
-          S3_BUILDS_BUCKET_NAME: ${{ secrets.S3_BUILDS_BUCKET_NAME }}
-          BUILDS_URL: ${{ secrets.BUILDS_URL }}
-          BUILD_WEBHOOK_URL: ${{ secrets.BUILD_WEBHOOK_URL }}
-          BUILD_FLAVOR: ${{ inputs.full-release && 'release' || 'production' }}
-          BRANCH_NAME: ${{ github.head_ref || github.ref_name }}
-          COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
-          GITHUB_ACTOR_ID: ${{ github.actor_id }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: bash tools/package/publish-builds.sh "$RUNNER_TEMP/hydra-packages"
-
   # Deletes the older artifacts of each name this run uploaded, so only the
   # newest packages count against the artifact storage. A run that is still
-  # going keeps its artifacts: its publish job may not have them yet. Releases
-  # skip this: a failed one needs its packages until it is retried.
+  # going keeps its artifacts. Releases skip this: a failed one needs its packages until it is retried.
   prune:
     name: Keep only the newest packages
     needs: [changes, windows, linux]
     if: ${{ !cancelled() && needs.changes.outputs.code == 'true' && github.workflow != 'Release (Hydra)' }}
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       actions: write
@@ -667,7 +631,7 @@ jobs:
     name: Web app
     needs: changes
     if: needs.changes.outputs.web == 'true' && github.workflow != 'Release (Hydra)'
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: read
@@ -699,6 +663,115 @@ jobs:
       - name: Type check and build
         run: yarn build
 
+  # Fork: the targets upstream doesn't build (macOS arm64 and x64, Windows
+  # ARM64). A release build of the app, plus an ad-hoc signed Hydra.app on
+  # macOS (tools/bundle.sh, FFmpeg from Homebrew: not a shippable package
+  # yet). Each needs its torrent bridge in crates/hydra-torrent/bridge/prebuilt
+  # (torrent-bridge-prebuilt.yml builds them). It reports failures but CI done
+  # doesn't wait on it until these targets ship.
+  other-platforms:
+    name: Build (${{ matrix.name }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && github.workflow != 'Release (Hydra)'
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS arm64
+            os: macos-latest
+            artifact: macos-arm64
+          - name: macOS x64
+            os: macos-15-intel
+            artifact: macos-x64
+          - name: Windows ARM64
+            os: windows-11-arm
+            artifact: windows-arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    env:
+      MAIN_VITE_API_URL: ${{ vars.MAIN_VITE_API_URL }}
+      MAIN_VITE_AUTH_URL: ${{ vars.MAIN_VITE_AUTH_URL }}
+      MAIN_VITE_CHECKOUT_URL: ${{ vars.MAIN_VITE_CHECKOUT_URL }}
+      HYDRA_UPDATE_PUBLIC_KEY: ${{ vars.HYDRA_UPDATE_PUBLIC_KEY }}
+      HYDRA_POSTHOG_TOKEN: ""
+      HYDRA_ANALYTICS_CONFIG_URL: ""
+    steps:
+      - name: Check out Git repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      - name: Install FFmpeg and dav1d (Homebrew)
+        if: runner.os == 'macOS'
+        run: brew install ffmpeg dav1d pkgconf
+
+      # libclang for FFmpeg's bindgen, native ARM64 (an x64 LLVM can't load
+      # into an ARM64 build script)
+      - name: Install LLVM (Windows ARM64)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          LLVM_VERSION: "20.1.8"
+        run: |
+          if (Test-Path "C:\Program Files\LLVM\bin\libclang.dll") { exit 0 }
+          $installer = Join-Path $env:RUNNER_TEMP "llvm.exe"
+          Invoke-WebRequest -Uri "https://github.com/llvm/llvm-project/releases/download/llvmorg-$env:LLVM_VERSION/LLVM-$env:LLVM_VERSION-woa64.exe" -OutFile $installer
+          Start-Process -Wait -FilePath $installer -ArgumentList "/S"
+          if (-not (Test-Path "C:\Program Files\LLVM\bin\libclang.dll")) { throw "LLVM didn't install" }
+
+      - name: Install FFmpeg and the build environment
+        if: runner.os == 'Windows'
+        uses: ./.github/actions/windows-deps
+        with:
+          arch: arm64
+
+      - name: Cargo settings
+        shell: bash
+        run: printf '\n' >> .cargo/config.toml && cat .github/cargo/per-commit.toml >> .cargo/config.toml
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: fork-${{ matrix.artifact }}-release
+          key: profile-${{ hashFiles('Cargo.toml') }}
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: true
+
+      - name: Build
+        shell: bash
+        run: cargo build --locked --release -p hydra-gpui
+
+      - name: Bundle Hydra.app
+        if: runner.os == 'macOS'
+        run: |
+          zsh tools/bundle.sh
+          cp crates/hydra-torrent/bridge/prebuilt/*-osx/lib/libhydra_torrent_bridge.dylib target/Hydra.app/Contents/MacOS/ 2>/dev/null || true
+          codesign --force --deep --sign - target/Hydra.app
+          mkdir -p dist
+          ditto -c -k --keepParent target/Hydra.app "dist/Hydra-${{ matrix.artifact }}.zip"
+
+      - name: Collect the Windows build
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist/app | Out-Null
+          Copy-Item target/release/hydra.exe, target/release/*.dll dist/app
+          Compress-Archive -Path dist/app/* -DestinationPath "dist/Hydra-${{ matrix.artifact }}.zip"
+
+      - name: Keep the build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hydra-${{ matrix.artifact }}
+          overwrite: true
+          retention-days: 3
+          compression-level: 0
+          path: dist/*.zip
+
   # The one check main requires. It passes when every job above passed, or
   # was skipped because there was nothing for it to check (the lint and the
   # web app also in a release), and fails on anything else.
@@ -706,7 +779,7 @@ jobs:
     name: CI done
     needs: [changes, lint, windows, linux, web]
     if: ${{ !cancelled() }}
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
     steps:

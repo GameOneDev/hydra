@@ -592,8 +592,12 @@ fn main() {
                 game_overlay::start(cx);
                 // the newest release's notes, once per release
                 whats_new::schedule(cx);
-                // the Electron app, uninstalled once this one runs (Windows)
-                services::electron_cleanup::start();
+                // the Electron app, uninstalled once this one runs (Windows).
+                // Fork: only in builds made with HYDRA_ELECTRON_CLEANUP=1, so
+                // a fork v5 test build never removes a working fork v4 install
+                if option_env!("HYDRA_ELECTRON_CLEANUP") == Some("1") {
+                    services::electron_cleanup::start();
+                }
             };
             match &window {
                 // a next-frame callback runs as a frame starts: the second one

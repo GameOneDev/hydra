@@ -6,21 +6,39 @@ fn main() {
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let prebuilt = manifest.join("bridge/prebuilt");
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    // fork: arm64 Windows and macOS too (prebuilt/<arch>-<platform>, the
+    // triplets bridge/prebuilt.ps1 names)
+    let arch = match std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
+        Ok("aarch64") => "arm64",
+        _ => "x64",
+    };
     let (lib_dir, shared) = match target_os.as_str() {
-        "windows" => (
-            prebuilt.join("x64-windows-static/lib"),
-            prebuilt.join("x64-windows-static/bin/hydra_torrent_bridge.dll"),
-        ),
-        "linux" => (
-            prebuilt.join("x64-linux/lib"),
-            prebuilt.join("x64-linux/lib/libhydra_torrent_bridge.so"),
-        ),
+        "windows" => {
+            let dir = prebuilt.join(format!("{arch}-windows-static"));
+            (dir.join("lib"), dir.join("bin/hydra_torrent_bridge.dll"))
+        }
+        "linux" => {
+            let dir = prebuilt.join(format!("{arch}-linux/lib"));
+            (dir.clone(), dir.join("libhydra_torrent_bridge.so"))
+        }
+        "macos" => {
+            let dir = prebuilt.join(format!("{arch}-osx/lib"));
+            (dir.clone(), dir.join("libhydra_torrent_bridge.dylib"))
+        }
         other => panic!("no prebuilt torrent bridge for {other}"),
     };
+    if !shared.exists() {
+        panic!(
+            "no prebuilt torrent bridge at {} (build it with bridge/prebuilt.ps1 update)",
+            shared.display()
+        );
+    }
     println!("cargo:rustc-link-search=native={}", lib_dir.display());
     println!("cargo:rerun-if-changed={}", shared.display());
     if target_os == "linux" {
         println!("cargo:rustc-link-arg=-Wl,-rpath,$ORIGIN");
+    } else if target_os == "macos" {
+        println!("cargo:rustc-link-arg=-Wl,-rpath,@executable_path");
     }
     // target/<profile>: the parent of OUT_DIR's `build` folder, in both
     // layouts (target/<profile>/build/<pkg>-<hash>/out and

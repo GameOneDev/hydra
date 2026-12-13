@@ -6,7 +6,9 @@ __pycache__
 Future-updates.md
 TO-DO.md
 .planning/
-.claude/
+# fork: the merge skill is tracked
+.claude/*
+!.claude/skills/
 .cache/
 
 # Build-time configuration (see .env.example)

@@ -3,6 +3,11 @@ description: >-
   FFmpeg and dav1d from vcpkg (release only, cached), and the build
   environment from tools/env-windows.ps1 exported to the later steps.
 
+inputs:
+  arch:
+    description: "The vcpkg architecture: x64, or arm64 for the fork's Windows ARM64 build."
+    default: x64
+
 outputs:
   image:
     description: The runner image (ImageOS-ImageVersion), for cache keys.
@@ -16,6 +21,13 @@ runs:
       env:
         VCPKG_COMMIT: e847a87ca2cf996c461f2c9d58f7ed0c53872649
       run: |
+        # fork: windows-11-arm may come without vcpkg
+        if (-not $env:VCPKG_INSTALLATION_ROOT -or -not (Test-Path $env:VCPKG_INSTALLATION_ROOT)) {
+          $env:VCPKG_INSTALLATION_ROOT = Join-Path $env:RUNNER_TEMP "vcpkg"
+          git clone --quiet https://github.com/microsoft/vcpkg $env:VCPKG_INSTALLATION_ROOT
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "VCPKG_INSTALLATION_ROOT=$env:VCPKG_INSTALLATION_ROOT" >> $env:GITHUB_ENV
+        }
         git -C $env:VCPKG_INSTALLATION_ROOT fetch --quiet --depth 1 origin $env:VCPKG_COMMIT
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         git -C $env:VCPKG_INSTALLATION_ROOT checkout --quiet --force $env:VCPKG_COMMIT
@@ -27,8 +39,11 @@ runs:
       id: image
       shell: pwsh
       env:
-        VCPKG_PORTS: ffmpeg[core,avcodec,avformat,avfilter,avdevice,swscale,swresample,dav1d,network]:x64-windows dav1d:x64-windows pkgconf:x64-windows
+        ARCH: ${{ inputs.arch }}
       run: |
+        $t = "$env:ARCH-windows"
+        $env:VCPKG_PORTS = "ffmpeg[core,avcodec,avformat,avfilter,avdevice,swscale,swresample,dav1d,network]:$t dav1d:$t pkgconf:$t"
+        "HYDRA_VCPKG_TRIPLET=$t" >> $env:GITHUB_ENV
         "VCPKG_PORTS=$env:VCPKG_PORTS" >> $env:GITHUB_ENV
         $cacheDir = Join-Path $env:RUNNER_TEMP "neo-vcpkg-archives"
         New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
@@ -77,5 +92,8 @@ runs:
         "PKG_CONFIG=$env:PKG_CONFIG" >> $env:GITHUB_ENV
         "PKG_CONFIG_PATH=$env:PKG_CONFIG_PATH" >> $env:GITHUB_ENV
         "LIBCLANG_PATH=$env:LIBCLANG_PATH" >> $env:GITHUB_ENV
+        if (-not (Test-Path (Join-Path $env:LIBCLANG_PATH "libclang.dll"))) {
+          Write-Output "::warning::no libclang.dll in $env:LIBCLANG_PATH (FFmpeg's bindgen needs LLVM)"
+        }
         "CLANG_PATH=$env:CLANG_PATH" >> $env:GITHUB_ENV
         if (-not (Test-Path $env:CLANG_PATH)) { throw "no clang at $env:CLANG_PATH" }

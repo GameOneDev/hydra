@@ -6,6 +6,10 @@ name: Torrent bridge prebuilts
 # workflow runs on. It runs when a branch push changes the bridge inputs
 # (the bridge folder, the script included), or by hand. Checks on its own
 # commit wait for a maintainer to approve them in the Actions tab.
+#
+# Fork: GitHub-hosted runners, and three more bundles upstream doesn't build
+# (arm64-osx, x64-osx, arm64-windows-static). A missing bundle counts as out
+# of date, so the first run on a branch builds them.
 
 on:
   push:
@@ -29,7 +33,7 @@ jobs:
   # MSVC output differs on every build, so rebuilding current bundles would
   # only commit new bytes. Manual runs always rebuild.
   status:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
 
     outputs:
       stale: ${{ github.event_name == 'workflow_dispatch' || steps.verify.outcome == 'failure' }}
@@ -41,7 +45,16 @@ jobs:
       - name: Verify prebuilt bridges
         id: verify
         continue-on-error: true
-        run: pwsh -NoProfile -File crates/hydra-torrent/bridge/prebuilt.ps1 verify
+        run: |
+          pwsh -NoProfile -File crates/hydra-torrent/bridge/prebuilt.ps1 verify
+          for triplet in $TRIPLETS; do
+            if [ ! -d "crates/hydra-torrent/bridge/prebuilt/$triplet" ]; then
+              echo "Missing prebuilt torrent bridge: $triplet"
+              exit 1
+            fi
+          done
+        env:
+          TRIPLETS: x64-windows-static x64-linux arm64-windows-static arm64-osx x64-osx
 
   bridge:
     needs: status
@@ -49,7 +62,7 @@ jobs:
 
     strategy:
       matrix:
-        os: [blacksmith-4vcpu-windows-2025, blacksmith-4vcpu-ubuntu-2404]
+        os: [windows-2025, ubuntu-24.04, windows-11-arm, macos-latest, macos-15-intel]
       fail-fast: false
 
     runs-on: ${{ matrix.os }}
@@ -81,6 +94,10 @@ jobs:
           restore-keys: |
             ${{ steps.native-cache.outputs.prefix }}-
 
+      - name: Install macOS native build prerequisites
+        if: runner.os == 'macOS'
+        run: brew install cmake ninja pkgconf autoconf automake libtool
+
       - name: Install Linux native build prerequisites
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y build-essential cmake ninja-build pkg-config curl zip unzip tar autoconf automake libtool
@@ -109,7 +126,7 @@ jobs:
 
   commit:
     needs: bridge
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
 
     permissions:
       contents: write

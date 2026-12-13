@@ -19,6 +19,10 @@ name: Release (Hydra)
 # secrets build.yml uses, NEO_RELEASE_SIGNING_KEY (the Ed25519 private key,
 # PEM) and the HYDRA_UPDATE_PUBLIC_KEY variable (its public half).
 #
+# Fork (GameOneDev/hydra): not ready. This workflow still publishes to
+# upstream's R2 bucket, so the check job stops any run here until the fork's
+# release workflow (GitHub releases, a signed feed, five targets) replaces it.
+#
 # Releases ship from main only. The sign-windows and publish jobs run in the
 # "release" environment: its protection rules (required reviewers, main only)
 # are set in the repository's settings, and secrets stored there reach only
@@ -63,7 +67,7 @@ permissions:
 jobs:
   check:
     name: Check the version
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -74,6 +78,12 @@ jobs:
       # tries again after a dropped connection or a 5xx from the builds bucket
       MANIFEST_CHECK_RETRIES: "3"
     steps:
+      - name: Stop in the fork
+        if: github.repository != 'hydralauncher/hydra'
+        run: |
+          echo "::error::the fork doesn't release through this workflow yet"
+          exit 1
+
       - name: Check out Git repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -155,7 +165,7 @@ jobs:
     name: Sign the Windows zip
     needs: [check, build]
     if: inputs.channel == 'stable'
-    runs-on: blacksmith-4vcpu-windows-2025
+    runs-on: windows-2025
     timeout-minutes: 30
     environment: release
     permissions:
@@ -272,7 +282,7 @@ jobs:
       ${{ !cancelled() && needs.build.result == 'success' &&
       (needs.sign-windows.result == 'success' ||
       (inputs.channel == 'beta' && needs.sign-windows.result == 'skipped')) }}
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: release
     permissions:
@@ -430,16 +440,3 @@ jobs:
     uses: ./.github/workflows/save-stats-schemas.yml
     with:
       tag: v${{ needs.check.outputs.version }}
-
-  # Stable releases also move the AUR package hydra-launcher-bin (aur.yml).
-  # It runs in the release environment, so it waits for an approval too.
-  aur:
-    name: Update the AUR package
-    needs: [check, publish]
-    if: inputs.channel == 'stable'
-    permissions:
-      contents: read
-    uses: ./.github/workflows/aur.yml
-    with:
-      version: ${{ needs.check.outputs.version }}
-    secrets: inherit
