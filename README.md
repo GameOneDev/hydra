@@ -1,47 +1,45 @@
 <div align="center">
 
-[<img src="https://raw.githubusercontent.com/hydralauncher/hydra/refs/heads/main/resources/icon.png" width="144"/>](https://help.hydralauncher.gg)
+[<img src="resources/icon.png" width="144"/>](https://hydralauncher.gg)
 
   <h1 align="center">Hydra Launcher</h1>
 
   <p align="center">
-    <strong>An open-source gaming platform to manage your whole game library</strong>
+    <strong>Hydra Launcher is a gaming platform created to be the single tool that you need in order to manage your gaming library, from PC games to the classics.</strong>
   </p>
 
-[![build](https://img.shields.io/github/actions/workflow/status/GameOneDev/hydra/build.yml)](https://github.com/GameOneDev/hydra/actions)
-[![release](https://img.shields.io/github/package-json/v/GameOneDev/hydra)](https://github.com/GameOneDev/hydra/releases)
+[![build](https://img.shields.io/github/actions/workflow/status/GameOneDev/hydra/build.yml?branch=main)](https://github.com/GameOneDev/hydra/actions/workflows/build.yml)
+[![release](https://img.shields.io/github/v/release/GameOneDev/hydra)](https://github.com/GameOneDev/hydra/releases)
 
-![Hydra Launcher Home Page](./docs/screenshot.png)
+![Hydra Launcher Home Page](docs/screenshot.png)
 
 </div>
 
 ## About this fork
 
-This is a fork of [hydralauncher/hydra](https://github.com/hydralauncher/hydra) that adds a **self-hosted cloud backend**. In upstream Hydra, features like cloud saves, achievement sync and custom game artwork are gated behind a paid Hydra Cloud subscription. This fork lets you point the launcher at your own server — [**GameOneDev/hydra-server**](https://github.com/GameOneDev/hydra-server).
+This is a fork of [hydralauncher/hydra](https://github.com/hydralauncher/hydra) that adds a **self-hosted cloud backend**. In upstream Hydra, cloud saves, achievement sync, souvenirs, custom game artwork and similar storage features are gated behind a paid Hydra Cloud subscription. This fork lets you point the launcher at your own server: [**GameOneDev/hydra-server**](https://github.com/GameOneDev/hydra-server).
 
-You keep using your normal Hydra account. Login, friends, the catalogue and everything else still go through the official servers — only the cloud-storage features are redirected to your own server when you configure one. Leave the server field empty and the launcher behaves exactly like upstream (using the official Hydra Cloud subscription).
+You keep using your normal Hydra account. Sign-in, friends, the catalogue and everything else still go through the official servers; only the cloud-storage features are redirected to your server when you configure one. Leave the server unset and the launcher behaves exactly like upstream.
 
-## What this fork adds
+### Status: moving to Hydra 5 (the Rust rewrite)
 
-- **🖥️ Self-hosted cloud storage** — point Hydra at your own [`hydra-server`](https://github.com/GameOneDev/hydra-server) instance from **Settings → Integrations → Self-hosted cloud storage**.
-- **☁️ Self-hosted cloud saves** — back up and restore game saves to your own server instead of Hydra Cloud, including the Epic Games, RetroArch and RPCS3 saves and save states upstream syncs through Cloud Save V2.
-- **🏆 Self-hosted achievement sync** — unlock and sync achievements without a subscription. Achievement names are matched case-insensitively and kept even for games that are no longer in your library. Unlocks imported by the Steam integration are mirrored to your server too, since Steam uploads them through endpoints only official Hydra serves.
-- **🖼️ Custom game images** — read and share your own covers, icons, logos and banners from your server, just like Hydra Cloud does for subscribers. Custom images are visible to anyone who views your profile.
-- **📸 Self-hosted achievement souvenirs** — the screenshot Hydra takes when an achievement pops is stored on your server and shown on your profile, with per-souvenir privacy, likes and reports. Achievement names, icons and points are joined from the public catalogue, since your server only stores the picture.
-- **🔄 Download-source sync** — keep your download sources synced through your own server.
+Upstream rewrote the launcher in Rust for 5.0 ("Hydra Neo"), replacing the Electron app this fork's self-hosted layer was built on. That layer is being ported to the new code base on `main`, feature by feature, before any fork 5.x release:
 
-## Connecting to your self-hosted server
+- **Until a fork 5.x release is published, use the latest fork 4.4.x release** from [Releases](https://github.com/GameOneDev/hydra/releases). 4.4.x keeps every self-hosted feature, and its auto-updater stays on 4.4.x.
+- A fork 5.x build replaces official Hydra 5 on the same machine (same data folder, `hydralauncher://` links and login item). Do not install both. On first start it imports your 4.x data, including the self-hosted server address.
+- Deploy **hydra-server 5.0.1 or later before** moving to a fork 5.x build: it fixes Cloud Save uploads after a game's first version, which 5.x depends on.
 
-1. Deploy [**GameOneDev/hydra-server**](https://github.com/GameOneDev/hydra-server) and note its URL (e.g. `https://hydra-cloud.example.com`).
-2. In the launcher, open **Settings → Integrations → Self-hosted cloud storage**.
-3. Paste your server URL (`http://` or `https://`) and save.
-4. That's it — cloud saves, achievements, souvenirs, custom artwork and download-source sync now route to your server. Clear the field at any time to switch back to the official Hydra Cloud subscription.
+### Connecting to your self-hosted server
 
-Each feature is enabled only when your server says it has the endpoints for it (`GET /capabilities`), so a launcher newer than your server keeps the missing features off instead of failing mid-sync. Souvenirs need hydra-server 4.1.2 or later. A profile's achievement total follows the platform tab you pick with hydra-server 4.1.4 or later; older servers answer for the whole library, whichever tab is open. Emulator save states need hydra-server 4.1.6 or later to restore with the emulator and core they were made with. Epic Games saves sync through your server with hydra-server 4.2.0 or later; Epic's own cloud saves, Epic achievements and linked Steam/Epic achievement totals always come from Epic and the official servers.
+1. Deploy [**GameOneDev/hydra-server**](https://github.com/GameOneDev/hydra-server) and note its URL (e.g. `https://hydra-cloud.example.com`). It must be reachable from the computer the launcher runs on.
+2. In the launcher, open **Settings → Self-hosted server** (4.4.x: **Settings → Integrations → Self-hosted cloud storage**), paste the URL and save.
+3. Each feature turns on only when your server says it has the endpoints for it (`GET /capabilities`), so a launcher newer than your server keeps the missing features off instead of failing mid-sync. Clear the field to switch back to official Hydra Cloud.
 
-Hiding games is upstream's own feature since 4.1.6 (**Conceal** and **Hide**, kept on the official servers). Games hidden with this fork's earlier hide are moved over once per account, as both concealed and hidden from others, and your server's hidden list follows upstream's from then on, so a hidden game stays out of the stats, achievements, artwork and playtime other members see there.
+## Download
 
-## Features (from upstream Hydra)
+Fork builds: [GameOneDev/hydra releases](https://github.com/GameOneDev/hydra/releases). Official Hydra for Windows and Linux: [hydralauncher.gg](https://hydralauncher.gg).
+
+## Features
 
 ### Library
 
@@ -97,35 +95,14 @@ Hiding games is upstream's own feature since 4.1.6 (**Conceal** and **Hide**, ke
 - Big Picture mode for controller-first play on the TV or a handheld
 - Decky Loader plugin for Steam Deck
 - Run Windows games on Linux through Proton and UMU, with per-game Proton versions, Wine prefixes, Winetricks, GameMode and MangoHud
-- Custom themes with a built-in editor and a theme store
+- [Custom themes](https://hydralauncher.gg/docs/custom-themes) with a built-in editor and a theme store
 - Available in more than 30 languages
 
 ## Build from source and contributing
 
-Please, refer to our Documentation pages: [docs.hydralauncher.gg](https://docs.hydralauncher.gg/knowledge)
+Please refer to our documentation: [hydralauncher.gg/docs](https://hydralauncher.gg/docs/building-from-source)
 
-Official builds are published for Windows and Linux only. There are no official macOS builds for now.
-
-### Local development requirements
-
-- Node.js + Yarn
-- Rust toolchain (for `hydra-native`)
-- Git and a C++ toolchain (Visual Studio C++ Build Tools on Windows, GCC/Clang on Linux). The native build obtains CMake and CTest automatically through vcpkg.
-
-Install dependencies with `yarn`. After install, `postinstall` builds the Rust native addon automatically (`hydra-native/hydra-native.node`).
-
-The native build includes a Rust wrapper around pinned libtorrent. Torrenting no longer needs Python, in development or in a packaged build.
-
-### Environment variables
-
-Copy `.env.example` to `.env` and fill in the values you need. The self-hosted server URL is configured at runtime in the app's settings, not through environment variables.
-
-## Related projects
-
-- [**GameOneDev/hydra-server**](https://github.com/GameOneDev/hydra-server) — the self-hosted backend this fork talks to.
-- [**hydralauncher/hydra**](https://github.com/hydralauncher/hydra) — the upstream launcher.
-
-On Windows (x64 and ARM64), macOS (Apple Silicon and Intel) and Linux x64, the libtorrent bridge comes prebuilt from `native/torrent-bridge/prebuilt`, so installs skip compiling libtorrent through vcpkg. Other platforms build it from source. When a branch push changes `native/torrent-bridge` or `scripts/build-torrent-bridge.cjs`, the "Torrent bridge prebuilts" workflow rebuilds the binaries and commits them to that branch; until then, installs build the bridge from source. Set `HYDRA_TORRENT_BRIDGE_FROM_SOURCE=1` to always build it from source.
+Hydra doesn't accept outside pull requests. Issues are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md). To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## Contributors
 
@@ -135,4 +112,4 @@ On Windows (x64 and ARM64), macOS (Apple Silicon and Intel) and Linux x64, the l
 
 ## License
 
-Hydra is licensed under the [MIT License](LICENSE).
+Hydra is licensed under the [Apache License 2.0 with the Commons Clause](LICENSE): you may use, change and share Hydra, but you may not sell it. Versions published before this license change stay under the MIT License. Some bundled components keep their own licenses; [NOTICE](NOTICE) lists them.

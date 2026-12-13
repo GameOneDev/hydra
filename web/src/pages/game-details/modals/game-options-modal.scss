@@ -1,0 +1,865 @@
+@use "../../../scss/globals.scss";
+
+$disc-menu-max-height: 280px;
+$disc-menu-transition-duration: 0.15s;
+
+.game-options-modal {
+  &__container {
+    display: flex;
+    min-height: 520px;
+  }
+
+  &__sidebar {
+    width: 210px;
+    min-width: 210px;
+    display: flex;
+    flex-direction: column;
+    gap: globals.$spacing-unit;
+    padding: calc(globals.$spacing-unit * 2);
+    border-right: 1px solid globals.$border-color;
+    background: globals.$dark-background-color;
+  }
+
+  &__sidebar-button {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: globals.$spacing-unit;
+    border: 0;
+    background: transparent;
+    color: globals.$muted-color;
+    text-align: left;
+    padding: calc(globals.$spacing-unit * 1.5);
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: globals.$body-font-size;
+    line-height: 1.2;
+    transition:
+      color 0.2s ease,
+      background-color 0.1s ease;
+
+    &:hover {
+      background: rgba(255, 255, 255, 0.15);
+    }
+
+    &--active {
+      background: rgba(255, 255, 255, 0.1);
+    }
+
+    &-icon {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      opacity: 0.9;
+    }
+  }
+
+  &__panel {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: calc(globals.$spacing-unit * 2.5);
+    min-width: 0;
+    padding: calc(globals.$spacing-unit * 2.5);
+
+    &--assets {
+      padding-bottom: 0;
+    }
+  }
+
+  // General tab: sections split by a thin line, one heading size, and
+  // action buttons that share each row in one line of text.
+  &__panel--general {
+    > .game-options-modal__section + .game-options-modal__section,
+    > .game-options-modal__section + .game-options-modal__launch-options,
+    > .game-options-modal__launch-options + .game-options-modal__section {
+      border-top: 1px solid rgba(255, 255, 255, 0.06);
+      padding-top: calc(globals.$spacing-unit * 2.5);
+    }
+
+    h2 {
+      font-size: 16px;
+      font-weight: 600;
+    }
+
+    .game-options-modal__header {
+      gap: calc(globals.$spacing-unit / 2);
+    }
+
+    .game-options-modal__header-description {
+      font-size: 13px;
+      color: rgba(globals.$body-color, 0.65);
+    }
+
+    .game-options-modal__row,
+    .disc-field__actions {
+      flex-wrap: nowrap;
+    }
+
+    .game-options-modal__row > button,
+    .disc-field__actions > button {
+      flex: 1 1 auto;
+      padding-left: calc(globals.$spacing-unit * 1.5);
+      padding-right: calc(globals.$spacing-unit * 1.5);
+      white-space: nowrap;
+      // Long labels give up space first; short ones like "Steam" stay whole.
+      min-width: 6.5rem;
+      overflow: hidden;
+
+      > svg {
+        flex-shrink: 0;
+      }
+    }
+
+    .game-options-modal__button-label {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+  }
+
+  &__panel-header {
+    display: flex;
+    flex-direction: column;
+    gap: calc(globals.$spacing-unit / 2);
+  }
+
+  &__section {
+    display: flex;
+    flex-direction: column;
+    gap: calc(globals.$spacing-unit * 1.5);
+  }
+
+  &__header {
+    display: flex;
+    flex-direction: column;
+    gap: globals.$spacing-unit;
+
+    &-description {
+      font-weight: 400;
+    }
+  }
+
+  &__cloud-panel {
+    display: flex;
+    flex-direction: column;
+    gap: globals.$spacing-unit;
+
+    &--v2 {
+      gap: calc(globals.$spacing-unit * 2);
+    }
+  }
+
+  &__row {
+    display: flex;
+    gap: globals.$spacing-unit;
+    flex-wrap: wrap;
+  }
+
+  &__tool-button-wrapper {
+    display: inline-flex;
+  }
+
+  &__executable-field {
+    display: flex;
+    flex-direction: column;
+    gap: globals.$spacing-unit;
+
+    &-input {
+      width: 100%;
+    }
+
+    &-buttons {
+      display: flex;
+      gap: globals.$spacing-unit;
+      flex-wrap: wrap;
+      margin-top: calc(globals.$spacing-unit / 2);
+    }
+  }
+
+  &__tracking-executable {
+    display: flex;
+    flex-direction: column;
+    gap: globals.$spacing-unit;
+    margin-top: globals.$spacing-unit;
+  }
+
+  &__warning {
+    margin: 0;
+    color: globals.$warning-color;
+    font-size: globals.$small-font-size;
+  }
+
+  &__wine-prefix {
+    display: flex;
+    flex-direction: column;
+    gap: calc(globals.$spacing-unit * 2);
+
+    &-input {
+      width: 100%;
+    }
+  }
+
+  &__launch-options {
+    display: flex;
+    flex-direction: column;
+    gap: globals.$spacing-unit;
+
+    &-input {
+      width: 100%;
+    }
+  }
+
+  &__inline-code {
+    font-family: monospace;
+    user-select: text;
+  }
+
+  &__mangohud-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: calc(globals.$spacing-unit / 2);
+  }
+
+  &__gamemode-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: calc(globals.$spacing-unit / 2);
+  }
+
+  &__mangohud-label {
+    display: inline-flex;
+    align-items: center;
+    gap: calc(globals.$spacing-unit / 2);
+
+    &--disabled {
+      text-decoration: underline dotted;
+      text-underline-offset: 2px;
+    }
+  }
+
+  &__gamemode-label {
+    display: inline-flex;
+    align-items: center;
+    gap: calc(globals.$spacing-unit / 2);
+
+    &--disabled {
+      text-decoration: underline dotted;
+      text-underline-offset: 2px;
+    }
+  }
+
+  &__steam-playtime-label {
+    display: inline-flex;
+    align-items: center;
+  }
+
+  &__mangohud-link {
+    display: inline-flex;
+    align-items: center;
+    gap: calc(globals.$spacing-unit / 2);
+  }
+
+  &__gamemode-link {
+    display: inline-flex;
+    align-items: center;
+    gap: calc(globals.$spacing-unit / 2);
+  }
+
+  &__auto-run-select {
+    min-width: 180px;
+    flex-shrink: 0;
+  }
+
+  &__downloads {
+    display: flex;
+    flex-direction: column;
+    gap: globals.$spacing-unit;
+  }
+
+  &__danger-zone {
+    display: flex;
+    flex-direction: column;
+    gap: globals.$spacing-unit;
+
+    h2 {
+      font-size: 16px;
+      font-weight: 600;
+    }
+
+    &-description {
+      font-size: 13px;
+      font-weight: 400;
+      color: rgba(globals.$body-color, 0.65);
+    }
+
+    &-buttons {
+      display: flex;
+      gap: globals.$spacing-unit;
+      flex-wrap: wrap;
+    }
+  }
+
+  // Danger zone table: what it is, what it does, and its action.
+  &__danger-table {
+    display: flex;
+    flex-direction: column;
+    margin-top: globals.$spacing-unit;
+  }
+
+  &__danger-row {
+    display: grid;
+    grid-template-columns: 160px 1fr auto;
+    gap: calc(globals.$spacing-unit * 2);
+    align-items: center;
+    padding: calc(globals.$spacing-unit * 1.75) 0;
+
+    & + & {
+      border-top: 1px solid rgba(255, 255, 255, 0.06);
+    }
+
+    &--disabled &-label,
+    &--disabled &-description {
+      opacity: 0.55;
+    }
+
+    &-label {
+      font-size: 14px;
+    }
+
+    &-description {
+      font-size: 13px;
+      color: rgba(globals.$body-color, 0.65);
+    }
+
+    &-action button {
+      // Every action button has the same width.
+      width: 104px;
+      justify-content: center;
+    }
+  }
+
+  // Same colors as the warning in the change playtime modal it opens.
+  &__warning-button.button {
+    background-color: rgba(globals.$warning-color, 0.1);
+    border: 1px solid rgba(globals.$warning-color, 0.3);
+    color: globals.$warning-color;
+
+    &:hover:not(:disabled) {
+      background-color: rgba(globals.$warning-color, 0.18);
+    }
+  }
+
+  &__my-screenshots {
+    display: flex;
+    flex-direction: column;
+    gap: globals.$spacing-unit;
+    margin-top: calc(globals.$spacing-unit * 2);
+    padding-top: calc(globals.$spacing-unit * 2);
+    border-top: 1px solid globals.$border-color;
+  }
+
+  &__category-note {
+    font-size: globals.$small-font-size;
+    color: globals.$muted-color;
+  }
+
+  @media (max-width: 860px) {
+    &__container {
+      flex-direction: column;
+      min-height: 0;
+    }
+
+    &__sidebar {
+      width: 100%;
+      min-width: 0;
+      padding: calc(globals.$spacing-unit * 1.5) calc(globals.$spacing-unit * 2)
+        globals.$spacing-unit;
+      border-right: none;
+      border-bottom: 1px solid globals.$border-color;
+      flex-direction: row;
+      flex-wrap: wrap;
+    }
+
+    &__panel {
+      padding-top: globals.$spacing-unit;
+    }
+  }
+}
+
+.disc-field {
+  display: flex;
+  flex-direction: column;
+  gap: calc(globals.$spacing-unit * 1.5);
+
+  &__row {
+    display: flex;
+    gap: globals.$spacing-unit;
+    align-items: stretch;
+  }
+
+  &__dropdown {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+  }
+
+  &__trigger {
+    display: flex;
+    align-items: center;
+    gap: globals.$spacing-unit;
+    width: 100%;
+    height: 100%;
+    padding: 8px 12px;
+    background: globals.$dark-background-color;
+    border: 1px solid globals.$border-color;
+    border-radius: 8px;
+    color: globals.$body-color;
+    cursor: pointer;
+    text-align: left;
+    transition:
+      border-color 0.15s ease,
+      background-color 0.15s ease;
+
+    &:hover {
+      border-color: rgba(255, 255, 255, 0.25);
+    }
+  }
+
+  &__icon {
+    flex-shrink: 0;
+    color: globals.$subtle-color;
+
+    &--image {
+      border-radius: 4px;
+      object-fit: cover;
+    }
+  }
+
+  &__text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    flex: 1;
+  }
+
+  &__label {
+    font-size: globals.$body-font-size;
+    font-weight: 500;
+    color: globals.$muted-color;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  &__filename {
+    font-size: globals.$small-font-size;
+    color: globals.$subtle-color;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  &__chevron {
+    flex-shrink: 0;
+    color: globals.$subtle-color;
+    transition: transform 0.15s ease;
+
+    &--open {
+      transform: rotate(180deg);
+    }
+  }
+
+  &__menu {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 0;
+    right: 0;
+    z-index: 10;
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    padding: 0;
+    background: globals.$dark-background-color;
+    border: 1px solid globals.$border-color;
+    border-radius: 8px;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+    max-height: $disc-menu-max-height;
+    overflow-y: auto;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transform: translateY(-4px);
+    transition:
+      opacity $disc-menu-transition-duration ease,
+      transform $disc-menu-transition-duration ease,
+      visibility 0s linear $disc-menu-transition-duration;
+
+    &--open {
+      opacity: 1;
+      visibility: visible;
+      pointer-events: auto;
+      transform: translateY(0);
+      transition:
+        opacity $disc-menu-transition-duration ease,
+        transform $disc-menu-transition-duration ease,
+        visibility 0s linear 0s;
+    }
+  }
+
+  &__add {
+    position: relative;
+    display: flex;
+    flex-shrink: 0;
+  }
+
+  &__menu--add {
+    left: auto;
+    right: 0;
+    min-width: 180px;
+  }
+
+  &__option {
+    display: flex;
+    align-items: center;
+    gap: globals.$spacing-unit;
+    width: 100%;
+    padding: 8px 12px;
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    cursor: pointer;
+    text-align: left;
+    transition: background-color $disc-menu-transition-duration ease;
+
+    &:first-child {
+      border-radius: 8px 8px 0 0;
+    }
+
+    &:last-child {
+      border-radius: 0 0 8px 8px;
+    }
+
+    &:only-child {
+      border-radius: 8px;
+    }
+
+    &:hover {
+      background: rgba(255, 255, 255, 0.04);
+    }
+
+    &--active {
+      background: rgba(255, 255, 255, 0.06);
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+    }
+  }
+
+  &__flag {
+    flex-shrink: 0;
+    width: 24px;
+    height: auto;
+    image-rendering: pixelated;
+    border-radius: 4px;
+  }
+
+  &__empty {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    margin: 0;
+  }
+
+  &__actions {
+    display: flex;
+    gap: globals.$spacing-unit;
+    flex-wrap: wrap;
+  }
+}
+
+.drive-selector {
+  display: flex;
+  flex-direction: column;
+  gap: globals.$spacing-unit;
+
+  &__list {
+    display: flex;
+    flex-direction: column;
+    gap: globals.$spacing-unit;
+    max-height: 240px;
+    overflow-y: auto;
+    padding-right: 4px;
+    margin-bottom: calc(globals.$spacing-unit / 2);
+
+    &::-webkit-scrollbar {
+      width: 5px;
+    }
+
+    &::-webkit-scrollbar-track {
+      background: transparent;
+    }
+
+    &::-webkit-scrollbar-thumb {
+      background: rgba(255, 255, 255, 0.15);
+      border-radius: 999px;
+    }
+  }
+
+  &__list-title {
+    font-size: globals.$tiny-font-size;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    opacity: 0.5;
+    margin-bottom: globals.$spacing-unit;
+    font-weight: 600;
+  }
+
+  &__custom {
+    margin-top: calc(globals.$spacing-unit / 2);
+  }
+
+  &__error {
+    margin: calc(globals.$spacing-unit / 2) 0 0;
+    color: globals.$error-color;
+    font-size: globals.$small-font-size;
+  }
+
+  &__path-row {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+
+    > *:first-child {
+      flex: 1;
+    }
+  }
+
+  &__actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: globals.$spacing-unit;
+    margin-top: calc(globals.$spacing-unit / 2);
+  }
+}
+
+.drive-card {
+  display: flex;
+  align-items: center;
+  gap: globals.$spacing-unit;
+  padding: calc(globals.$spacing-unit * 1.5) calc(globals.$spacing-unit * 2);
+  background: globals.$dark-background-color;
+  border: 1px solid globals.$border-color;
+  border-radius: 8px;
+  cursor: pointer;
+  width: 100%;
+  text-align: left;
+  transition:
+    background-color 0.15s,
+    border-color 0.15s;
+
+  &:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.08);
+    border-color: rgba(255, 255, 255, 0.15);
+  }
+
+  &--selected {
+    border-color: rgba(255, 255, 255, 0.35) !important;
+    background: rgba(255, 255, 255, 0.08) !important;
+  }
+
+  &--nospace {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+
+  &__icon {
+    flex-shrink: 0;
+    opacity: 0.7;
+    color: globals.$muted-color;
+  }
+
+  &__body {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  &__top {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 8px;
+  }
+
+  &__label {
+    font-size: globals.$body-font-size;
+    font-weight: 600;
+    color: globals.$muted-color;
+    opacity: 0.9;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  &__space {
+    font-size: globals.$small-font-size;
+    white-space: nowrap;
+    flex-shrink: 0;
+    color: globals.$muted-color;
+    opacity: 0.8;
+  }
+
+  &--nospace &__space {
+    color: globals.$error-color;
+    opacity: 1;
+  }
+
+  &__bar {
+    position: relative;
+    width: 100%;
+    height: 3px;
+    background: rgba(255, 255, 255, 0.08);
+    border-radius: 999px;
+    overflow: hidden;
+  }
+
+  &__bar-used {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    background: rgba(168, 162, 158, 0.6);
+    border-radius: 999px;
+  }
+
+  &__bar-game {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    background: linear-gradient(90deg, #22c55e, #4ade80);
+    opacity: 0.9;
+    border-radius: 0 999px 999px 0;
+    box-shadow: 0 0 6px rgba(74, 222, 128, 0.4);
+  }
+
+  &__tag {
+    flex-shrink: 0;
+    font-size: globals.$tiny-font-size;
+    font-weight: 500;
+    padding: calc(globals.$spacing-unit / 2) globals.$spacing-unit;
+    border-radius: 4px;
+    color: globals.$error-color;
+    background: rgba(globals.$error-color, 0.15);
+    border: 1px solid rgba(globals.$error-color, 0.25);
+  }
+}
+
+.transfer-progress {
+  margin-top: globals.$spacing-unit;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+
+  &__header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: globals.$spacing-unit;
+  }
+
+  &__title {
+    display: flex;
+    align-items: center;
+    gap: globals.$spacing-unit;
+    font-weight: 600;
+    font-size: globals.$body-font-size;
+  }
+
+  &__pct {
+    font-size: 18px;
+    font-weight: 700;
+    color: globals.$muted-color;
+  }
+
+  &__track {
+    width: 100%;
+    height: 4px;
+    background: rgba(255, 255, 255, 0.1);
+    border-radius: 999px;
+    overflow: hidden;
+    margin-bottom: globals.$spacing-unit;
+  }
+
+  &__fill {
+    height: 100%;
+    background: rgba(255, 255, 255, 0.9);
+    border-radius: 999px;
+    transition: width 0.3s ease;
+  }
+
+  &__stats {
+    display: flex;
+    justify-content: space-between;
+    margin-bottom: 8px;
+    font-size: globals.$small-font-size;
+    opacity: 0.7;
+  }
+
+  &__actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: globals.$spacing-unit;
+  }
+}
+
+.cancel-confirm-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(0, 0, 0, 0.85);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 2000;
+}
+
+.cancel-confirm-modal {
+  background: globals.$background-color;
+  border-radius: 8px;
+  padding: 24px 32px;
+  min-width: 420px;
+  border: 1px solid globals.$border-color;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+
+  h4 {
+    margin: 0 0 8px;
+    font-size: 20px;
+    font-weight: 700;
+  }
+
+  p {
+    margin: 0 0 20px;
+    font-size: globals.$body-font-size;
+    opacity: 0.75;
+    line-height: 1.6;
+  }
+}
+
+.cancel-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 16px;
+
+  button {
+    padding: globals.$spacing-unit calc(globals.$spacing-unit * 3);
+    font-size: globals.$body-font-size;
+    font-weight: 500;
+  }
+}
