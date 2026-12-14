@@ -46,8 +46,10 @@ pub(super) struct PlaytimeBox {
     /// The server the box last loaded from.
     url: Option<String>,
     /// The last load found no heatmap while the server offered one (tried
-    /// again once the server answers).
+    /// again when the server comes back).
     failed: bool,
+    /// The server's last probe answered.
+    healthy: bool,
     watch: Option<Subscription>,
 }
 
@@ -137,14 +139,16 @@ impl ProfilePage {
             let current = status.read(cx);
             self.self_hosted_playtime.offered = current.offers(playtime::FEATURE);
             self.self_hosted_playtime.url = current.url.clone();
+            self.self_hosted_playtime.healthy = current.status.error.is_none();
             self.self_hosted_playtime.watch = Some(cx.observe(&status, |page, status, cx| {
                 let current = status.read(cx);
                 let offered = current.offers(playtime::FEATURE);
                 let healthy = current.status.error.is_none();
                 let state = &mut page.self_hosted_playtime;
                 let changed = offered != state.offered || current.url != state.url;
-                // a load that failed while the server was down
-                let recovered = offered && healthy && state.failed;
+                // a load that failed while the server was down, once it's back
+                let recovered = offered && healthy && !state.healthy && state.failed;
+                state.healthy = healthy;
                 if changed || recovered {
                     state.offered = offered;
                     state.url = current.url.clone();

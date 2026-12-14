@@ -79,13 +79,25 @@ impl SteamSessions for Hooks {
             Ok(Some(updated)) => updated,
             _ => game,
         };
-        session_policy(
+        let (count, sync) = session_policy(
             game.get("hasActiveSteamImport").and_then(Value::as_bool) == Some(true),
             is_steam_library_path,
             game.get("enableHydraPlaytimeTracking")
                 .and_then(Value::as_bool)
                 == Some(true),
-        )
+        );
+        // fork: Steam counts the games it manages (v4's launchThroughSteam)
+        let tracking = game
+            .get("enableHydraPlaytimeTracking")
+            .and_then(Value::as_bool)
+            == Some(true);
+        let count = hydra_core::steam_local_playtime::counts_hydra_playtime(
+            count,
+            game,
+            is_steam_library_path,
+            tracking,
+        );
+        (count, sync)
     }
 
     fn on_exit(&self, key: &str, game: &Map<String, Value>) {

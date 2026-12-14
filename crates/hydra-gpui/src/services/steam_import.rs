@@ -4,7 +4,9 @@
 //! - [`startup`]: the v4 games without an executable get theirs;
 //! - [`play_through_steam`]: the ones that still have none play through
 //!   `steam://rungameid/<id>`;
-//! - [`import`]: the library's one-click Steam import (every OS).
+//! - [`import`]: the library's one-click Steam import (every OS);
+//! - their Steam playtime from this computer's Steam client
+//!   (`hydra_core::steam_local_playtime`), at startup and after an import.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -26,10 +28,16 @@ pub fn is_importing() -> bool {
 /// follow-ups (achievements, the "environment-changed" cloud sync).
 pub fn startup() {
     let db = app::db();
+    hydra_core::steam_local_playtime::install(db.clone(), || {
+        ui_thread::invoke(crate::shell::reload_library)
+    });
     let spawned = std::thread::Builder::new()
         .name("steam-import-link".into())
         .spawn(move || {
             let linked = hydra_core::steam_import::link_detected(&db);
+            // Steam's count of the games it manages (reloads the library
+            // when it changed)
+            hydra_core::steam_local_playtime::refresh();
             if linked.linked.is_empty() {
                 return;
             }
@@ -87,6 +95,8 @@ pub fn import(cx: &mut App) {
         "steam-import",
         move || {
             let imported = hydra_core::steam_import::import_detected(&db, &api);
+            // the imported games' Steam playtime (the library reloads after)
+            hydra_core::steam_local_playtime::apply_detected(&db);
             // the batch follow-ups, as after a scan (the games without an
             // executable have no environment to sync)
             let linked: Vec<_> = imported

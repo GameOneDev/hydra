@@ -735,6 +735,7 @@ impl Watcher {
         if let Some(hooks) = MANAGED.get() {
             hooks.on_close(key, game);
         }
+        hydra_core::steam_local_playtime::on_game_closed(game); // fork: Steam's count, re-read
         // The Steam sync after exit, for Steam imports launched from Steam
         if session.sync_steam_on_exit
             && str_field(game, "shop") == Some("steam")
