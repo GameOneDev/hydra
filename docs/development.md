@@ -60,23 +60,35 @@ under `/mnt/c`.
 
 ### Building the fork on macOS (Apple Silicon)
 
-Fork addition. Not yet built on a Mac (CI is off), so report what breaks.
-The torrent bridge for macOS isn't committed yet: build it once first.
+Fork addition. The macOS builds of the torrent bridge
+(`prebuilt/arm64-osx`, `prebuilt/x64-osx`) are committed, and the Metal
+renderer builds against Hydra's patched gpui-ce
+(`third_party/gpui-ce-apple`). Report what breaks.
+
+Use the Apple Silicon Homebrew in `/opt/homebrew`. An Intel Homebrew in
+`/usr/local` (left over from a migrated Intel Mac, or installed under
+Rosetta) gives x86_64 FFmpeg and dav1d: the link then fails with
+"found architecture 'x86_64', required architecture 'arm64'" and undefined
+`_av_*` symbols. `which brew` must print `/opt/homebrew/bin/brew`.
 
 ```sh
 xcode-select --install
+# Apple Silicon Homebrew, if `which brew` isn't /opt/homebrew/bin/brew:
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+eval "$(/opt/homebrew/bin/brew shellenv)"   # and add this line to ~/.zprofile
 brew install ffmpeg dav1d pkgconf ninja git
-brew install --cask powershell       # pwsh
-# if vcpkg fails on OpenSSL or Boost: brew install autoconf automake libtool
-# skip when prebuilt/arm64-osx is already committed (the "Torrent bridge
-# prebuilts" workflow builds it):
-pwsh crates/hydra-torrent/bridge/prebuilt.ps1 update   # once, 20-40 min
 cp .env.example .env    # fill MAIN_VITE_API_URL, MAIN_VITE_AUTH_URL, MAIN_VITE_CHECKOUT_URL
 HYDRA_USER_DATA=~/hydra-v5-test cargo run --release -p hydra-gpui
 ```
 
-Commit `crates/hydra-torrent/bridge/prebuilt/arm64-osx/` so nobody has to
-build it again. For an app bundle: `zsh tools/bundle.sh`, then copy
+After switching Homebrew, run `cargo clean` once: the FFmpeg and dav1d
+build scripts keep the library paths they found. The bridge only needs
+rebuilding if `prebuilt/arm64-osx` goes stale (`brew install --cask
+powershell`, then `pwsh crates/hydra-torrent/bridge/prebuilt.ps1 update`;
+if vcpkg fails on OpenSSL or Boost, `brew install autoconf automake
+libtool`).
+
+For an app bundle: `zsh tools/bundle.sh`, then copy
 `target/release/libhydra_torrent_bridge.dylib` into
 `target/Hydra.app/Contents/MacOS/` and re-sign it with
 `codesign --force --deep --sign - target/Hydra.app`. FFmpeg comes from
