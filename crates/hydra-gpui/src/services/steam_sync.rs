@@ -588,8 +588,8 @@ pub fn start(origin: Origin) -> SteamSync {
         games_processed: 0,
     });
     let generation = api.auth_generation();
-    // fork: the custom-artwork reconcile follows the real subscription
-    let can_reconcile = api.is_logged_in() && super::library_sync::has_real_active_subscription();
+    // fork: see library_sync::can_reconcile_custom_artwork
+    let can_reconcile = api.is_logged_in() && super::library_sync::can_reconcile_custom_artwork();
     let dry = dry_run();
     if dry {
         eprintln!("[steam-sync] dry run: Hydra writes are printed, not sent");

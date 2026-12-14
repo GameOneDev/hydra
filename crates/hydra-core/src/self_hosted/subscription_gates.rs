@@ -139,7 +139,7 @@ pub const GATES: &[Gate] = &[
     },
     Gate {
         file: "crates/hydra-gpui/src/services/library_sync.rs",
-        reader: "can_reconcile (custom-artwork reconcile)",
+        reader: "can_reconcile_custom_artwork (custom-artwork reconcile)",
         needs: Needs::RealUntilPorted("custom-artwork"),
         why: "the reconcile reads official rows, which lack the server's artwork (a null would overwrite it)",
     },

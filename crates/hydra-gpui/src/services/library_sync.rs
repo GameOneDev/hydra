@@ -70,6 +70,15 @@ pub fn has_real_active_subscription() -> bool {
         .is_some_and(hydra_core::subscription::is_real_active)
 }
 
+/// Fork: whether the library merge may reconcile custom artwork from
+/// official `/profile/games` rows: a real subscriber whose artwork official
+/// Hydra stores. With a self-hosted server set up the artwork goes to the
+/// server, so the official rows don't have it (and a null there would
+/// overwrite it).
+pub fn can_reconcile_custom_artwork() -> bool {
+    has_real_active_subscription() && !hydra_core::self_hosted::is_enabled()
+}
+
 /// Startup: the upload + merge and the download sources.
 pub fn init(cx: &mut App) {
     upload_games_batch(cx);
@@ -239,9 +248,8 @@ fn start_plain_merge(generation: u64, waiters: Vec<Waiter>, _cx: &mut App) {
             },
         )
     });
-    // fork: the custom-artwork reconcile reads official rows, which don't
-    // have the artwork a self-hosted server stores
-    let can_reconcile = api.is_logged_in() && has_real_active_subscription();
+    // fork: see can_reconcile_custom_artwork
+    let can_reconcile = api.is_logged_in() && can_reconcile_custom_artwork();
     ui_thread::spawn(
         "library-merge",
         move || merge_blocking(&db, &api, generation, can_reconcile, None),

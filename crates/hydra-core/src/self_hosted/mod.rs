@@ -345,9 +345,15 @@ fn start_monitor() {
         .spawn(move || {
             let client = probe::client();
             let mut failures = 0u32;
+            // the server the failures count for: a new URL starts over
+            let mut failing: Option<String> = None;
             loop {
                 refresh(&client);
                 let snapshot = state();
+                if snapshot.url != failing {
+                    failures = 0;
+                    failing = snapshot.url.clone();
+                }
                 failures = if !snapshot.is_enabled() || snapshot.has_capabilities() {
                     0
                 } else {

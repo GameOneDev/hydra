@@ -146,13 +146,13 @@ impl SettingsPage {
                     if let Some(form) = page.self_hosted.as_mut() {
                         form.testing = false;
                         // an answer about text since edited, saved or removed
-                        if form.url_text != tested {
-                            return;
-                        }
-                        if probe.error.as_deref() == Some("INVALID_URL") {
-                            form.invalid = true;
-                        } else {
-                            form.test = Some(probe);
+                        // is dropped
+                        if form.url_text == tested {
+                            if probe.error.as_deref() == Some("INVALID_URL") {
+                                form.invalid = true;
+                            } else {
+                                form.test = Some(probe);
+                            }
                         }
                     }
                     cx.notify();

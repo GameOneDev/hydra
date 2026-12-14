@@ -456,7 +456,11 @@ pub fn reload_user_then(cx: &mut App, done: impl FnOnce(&mut App) + 'static) {
         },
         move |me, cx| match me {
             _ if !current.is_generation_current(generation) => {}
-            Ok(me) => {
+            Ok(mut me) => {
+                // fork: an answer injected before the server was removed
+                if !hydra_core::self_hosted::is_enabled() {
+                    hydra_core::self_hosted::subscription::strip(&mut me);
+                }
                 store_user(&me);
                 crate::services::epic::on_auth_maybe_changed();
                 apply_user(&me, cx);

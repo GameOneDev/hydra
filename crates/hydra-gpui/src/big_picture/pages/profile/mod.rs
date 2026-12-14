@@ -1115,6 +1115,13 @@ impl ProfilePage {
                     .unwrap_or(false)
             })
         };
+        // fork: the custom artwork (stored on the self-hosted server) follows
+        // the synthetic subscription for the own profile
+        let prefer_custom = if own {
+            crate::services::library_sync::has_active_subscription()
+        } else {
+            subscribed
+        };
 
         // the profile's games: the own library grouped (not concealed), or
         // the other user's remote library
@@ -1139,7 +1146,7 @@ impl ProfilePage {
                 .unwrap_or(0.)
         };
         let activity: Vec<sections::Activity> = if own {
-            recent_games(&library_rows, subscribed)
+            recent_games(&library_rows, prefer_custom)
         } else {
             let remote = data.remote_recent.clone().unwrap_or_default();
             let source: Vec<Presentation> = if remote.is_empty() {
@@ -1147,11 +1154,11 @@ impl ProfilePage {
             } else {
                 remote.iter().filter_map(remote_presentation).collect()
             };
-            recent_games(&source, subscribed)
+            recent_games(&source, prefer_custom)
         };
         let carousel_rows: Vec<Presentation> = library_rows
             .iter()
-            .map(|row| carousel_presentation(row, subscribed))
+            .map(|row| carousel_presentation(row, prefer_custom))
             .collect();
 
         // the souvenirs

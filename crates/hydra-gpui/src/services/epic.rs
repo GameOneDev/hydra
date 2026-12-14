@@ -922,9 +922,9 @@ fn remote_state(
 }
 
 /// Fork: it only gates the custom-artwork reconcile of the library merge,
-/// which reads official rows: the real subscription.
+/// which reads official rows (see `can_reconcile_custom_artwork`).
 fn has_subscription() -> bool {
-    super::library_sync::has_real_active_subscription()
+    super::library_sync::can_reconcile_custom_artwork()
 }
 
 // ---- sign-in (window → auth --code → POST) -------------------------------
