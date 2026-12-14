@@ -437,15 +437,7 @@ impl HydraApi {
         path: &str,
         options: Options,
     ) -> Result<(RequestBuilder, Route), ApiError> {
-        // the user's own id, for the routes that depend on whose data it is
-        let own_user = path
-            .starts_with("/users/")
-            .then(|| self.auth_context().map(|context| context.user_id))
-            .flatten();
-        let route =
-            crate::self_hosted::route_request(method.as_str(), path, own_user.as_deref(), || {
-                crate::subscription::has_real_active_subscription(&self.db)
-            });
+        let route = crate::self_hosted::route_request(path);
         let base = match &route {
             Route::Official => self.base.as_str(),
             Route::SelfHosted(url) => url.as_str(),

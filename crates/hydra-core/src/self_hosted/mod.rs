@@ -25,7 +25,7 @@ pub(crate) mod test_server;
 pub mod url;
 
 use std::collections::BTreeSet;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, RwLock, mpsc};
 use std::time::Duration;
 
@@ -38,6 +38,10 @@ pub const URL_PREFERENCE: &str = "selfHostedCloudUrl";
 pub const MONITOR_INTERVAL: Duration = Duration::from_secs(10 * 60);
 /// How long a request for the server waits for its first probe.
 const FIRST_PROBE_WAIT: Duration = Duration::from_secs(12);
+/// After a failed probe the monitor tries again this soon, doubling up to
+/// [`MONITOR_INTERVAL`]: a server that was unreachable for a moment (Hydra
+/// started before the network, a wake from sleep) isn't off for 10 minutes.
+const RETRY_INTERVAL: Duration = Duration::from_secs(15);
 
 /// What a server said it offers, and which URL said it.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -143,6 +147,8 @@ struct Global {
     listeners: Mutex<Vec<Listener>>,
     monitor: Mutex<Option<mpsc::Sender<()>>>,
     started: AtomicBool,
+    /// When a refused request last asked for a probe (ms), to space them.
+    last_nudge: AtomicI64,
 }
 
 fn global() -> &'static Global {
@@ -156,6 +162,7 @@ fn global() -> &'static Global {
         listeners: Mutex::new(Vec::new()),
         monitor: Mutex::new(None),
         started: AtomicBool::new(false),
+        last_nudge: AtomicI64::new(0),
     })
 }
 
@@ -313,9 +320,16 @@ fn start_monitor() {
         .name("self-hosted monitor".into())
         .spawn(move || {
             let client = probe::client();
+            let mut failures = 0u32;
             loop {
                 refresh(&client);
-                match receiver.recv_timeout(MONITOR_INTERVAL) {
+                let snapshot = state();
+                failures = if !snapshot.is_enabled() || snapshot.has_capabilities() {
+                    0
+                } else {
+                    failures.saturating_add(1)
+                };
+                match receiver.recv_timeout(next_probe_in(failures)) {
                     Ok(()) | Err(mpsc::RecvTimeoutError::Timeout) => {
                         // a burst of requests is one probe
                         while receiver.try_recv().is_ok() {}
@@ -326,6 +340,33 @@ fn start_monitor() {
         });
     if let Err(error) = spawned {
         log::error!(target: "self-hosted", "couldn't start the monitor: {error}");
+    }
+}
+
+/// How long the monitor waits before the next probe, after `failures`
+/// failed probes in a row.
+fn next_probe_in(failures: u32) -> Duration {
+    if failures == 0 {
+        return MONITOR_INTERVAL;
+    }
+    RETRY_INTERVAL
+        .saturating_mul(1 << (failures - 1).min(10))
+        .min(MONITOR_INTERVAL)
+}
+
+/// A request was refused while the server's state is unknown (its last
+/// probe failed): probe again now, at most once per [`RETRY_INTERVAL`].
+fn nudge() {
+    let now = chrono::Utc::now().timestamp_millis();
+    let last = global().last_nudge.load(Ordering::SeqCst);
+    let spacing = RETRY_INTERVAL.as_millis() as i64;
+    if now - last >= spacing
+        && global()
+            .last_nudge
+            .compare_exchange(last, now, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+    {
+        refresh_soon();
     }
 }
 
@@ -423,21 +464,39 @@ pub fn test_url(raw: &str) -> probe::Probe {
 
 /// Where one request goes (`api.rs`): the table, the forced host, and the
 /// state, after the first probe when the table needs the server.
-pub(crate) fn route_request(
-    method: &str,
-    path: &str,
-    own_user: Option<&str>,
-    real_subscription: impl FnOnce() -> bool,
-) -> router::Route {
+pub(crate) fn route_request(path: &str) -> router::Route {
     let mut snapshot = state();
     let forced = router::forced_target();
     if snapshot.is_enabled()
         && !snapshot.has_capabilities()
         && forced.is_none()
-        && router::is_server_path(method, path, own_user)
+        && router::is_server_path(path)
     {
         wait_for_first_probe();
         snapshot = state();
     }
-    router::route(&snapshot, method, path, forced, own_user, real_subscription)
+    let route = router::route(&snapshot, path, forced);
+    if matches!(route, router::Route::Refused(_))
+        && snapshot.is_enabled()
+        && !snapshot.has_capabilities()
+    {
+        nudge();
+    }
+    route
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_probe_is_retried_soon_then_less_often() {
+        assert_eq!(next_probe_in(0), MONITOR_INTERVAL);
+        assert_eq!(next_probe_in(1), RETRY_INTERVAL);
+        assert_eq!(next_probe_in(2), RETRY_INTERVAL * 2);
+        assert_eq!(next_probe_in(3), RETRY_INTERVAL * 4);
+        assert_eq!(next_probe_in(6), Duration::from_secs(480));
+        assert_eq!(next_probe_in(7), MONITOR_INTERVAL);
+        assert_eq!(next_probe_in(u32::MAX), MONITOR_INTERVAL);
+    }
 }

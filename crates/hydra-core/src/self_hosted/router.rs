@@ -15,8 +15,9 @@ use std::cell::Cell;
 
 use super::State;
 
-/// A host a caller can force for one call ([`with_target`]): the dual writes
-/// and the fallbacks that need the other host than the table's.
+/// A host a caller can force for one call ([`with_target`]). Nothing forces
+/// one yet: the dual writes that will (achievements and souvenirs mirrored to
+/// the server) come with those features' port.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
     Official,
@@ -53,12 +54,6 @@ enum Need {
     /// Like `Feature`, but official Hydra has no such path: without a server
     /// it's refused rather than sent there.
     ServerOnly(&'static str),
-    /// The server when it advertises the feature, else official Hydra (which
-    /// serves it to real subscribers).
-    Optional(&'static str),
-    /// The profile background upload: official Hydra for a real subscriber,
-    /// else the server when it stores banners.
-    BackgroundImage,
 }
 
 /// The path without its query.
@@ -82,11 +77,14 @@ fn under(path: &str, prefix: &str) -> bool {
 }
 
 /// The table: which requests belong to the server, and what they need.
-/// `own_user`: the signed-in user's id (their own souvenirs live on the
-/// server; others' are read from official Hydra until the profile fallback
-/// knows where each profile's live).
-fn rule(method: &str, path: &str, own_user: Option<&str>) -> Option<Need> {
-    let method = method.to_ascii_lowercase();
+///
+/// Only features whose whole flow runs against the server are here. Not yet:
+/// souvenirs and the user's own achievement list (the server learns of
+/// unlocks only from `PUT /profile/games/achievements`, which official Hydra
+/// must keep getting, so they need a mirror to both hosts first), and the
+/// profile background upload (its URL is saved by official `PATCH /profile`).
+/// Until those are ported they stay on official Hydra, for real subscribers.
+fn rule(path: &str) -> Option<Need> {
     let seg = segments(path);
     let p = bare(path);
     // /profile/games/{shop}/{objectId}/artwork[/...]
@@ -115,47 +113,20 @@ fn rule(method: &str, path: &str, own_user: Option<&str>) -> Option<Need> {
         Need::Feature(Some("achievements-combined"))
     } else if under(p, "/profile/hd-screenshots") {
         Need::ServerOnly("screenshots-hd")
-    } else if p == "/presigned-urls/background-image" && method == "post" {
-        Need::BackgroundImage
-    } else if is_souvenir(p, &seg, own_user) {
-        Need::Optional("souvenirs")
     } else {
         return None;
     };
     Some(need)
 }
 
-/// The souvenir requests: the capture's upload, the own souvenirs and their
-/// visibility, and the user's own souvenir and achievement lists (another
-/// profile's are read from official Hydra).
-fn is_souvenir(p: &str, seg: &[&str], own_user: Option<&str>) -> bool {
-    let own_list = seg.len() >= 3
-        && seg[0] == "users"
-        && own_user.is_some_and(|me| me == seg[1])
-        && (seg[2] == "souvenirs"
-            || (seg.len() == 4 && seg[2] == "games" && seg[3] == "achievements"));
-    own_list
-        || p == "/presigned-urls/achievement-image"
-        || p == "/profile/souvenirs-visibility"
-        || under(p, "/profile/souvenirs")
-}
-
 /// Whether the table sends this request to the server (when one is set up):
 /// the caller then waits for the server's first probe before routing it.
-pub fn is_server_path(method: &str, path: &str, own_user: Option<&str>) -> bool {
-    rule(method, path, own_user).is_some()
+pub fn is_server_path(path: &str) -> bool {
+    rule(path).is_some()
 }
 
-/// Where `method path` goes. `forced` comes from [`with_target`];
-/// `real_subscription` is asked only for the background upload.
-pub fn route(
-    state: &State,
-    method: &str,
-    path: &str,
-    forced: Option<Target>,
-    own_user: Option<&str>,
-    real_subscription: impl FnOnce() -> bool,
-) -> Route {
+/// Where `path` goes. `forced` comes from [`with_target`].
+pub fn route(state: &State, path: &str, forced: Option<Target>) -> Route {
     // the session's own calls never leave official Hydra
     if under(path, "/auth") {
         return Route::Official;
@@ -169,7 +140,7 @@ pub fn route(
         Some(Target::SelfHosted) => return server(),
         None => {}
     }
-    let Some(need) = rule(method, path, own_user) else {
+    let Some(need) = rule(path) else {
         return Route::Official;
     };
     let missing = |feature: &str| {
@@ -195,20 +166,6 @@ pub fn route(
                 missing(feature)
             }
         }
-        Need::Optional(feature) => {
-            if state.supports(feature) {
-                server()
-            } else {
-                Route::Official
-            }
-        }
-        Need::BackgroundImage => {
-            if !real_subscription() && state.supports("banners") {
-                server()
-            } else {
-                Route::Official
-            }
-        }
     }
 }
 
@@ -216,8 +173,8 @@ thread_local! {
     static FORCED: Cell<Option<Target>> = const { Cell::new(None) };
 }
 
-/// Runs `f` with every request on this thread sent to `target` (the dual
-/// writes and the fallbacks). Nests; the innermost wins.
+/// Runs `f` with every request on this thread sent to `target` (for the dual
+/// writes to come). Nests; the innermost wins.
 pub fn with_target<R>(target: Target, f: impl FnOnce() -> R) -> R {
     struct Restore(Option<Target>);
     impl Drop for Restore {
@@ -272,8 +229,8 @@ mod tests {
         ])
     }
 
-    fn go(state: &State, method: &str, path: &str) -> Route {
-        route(state, method, path, None, Some("me"), || false)
+    fn go(state: &State, _method: &str, path: &str) -> Route {
+        route(state, path, None)
     }
 
     fn to_server() -> Route {
@@ -398,38 +355,21 @@ mod tests {
     }
 
     #[test]
-    fn souvenirs_follow_the_capability() {
-        let with = server(&["souvenirs"]);
-        let without = server(&[]);
-        for path in [
-            "/presigned-urls/achievement-image",
-            "/profile/souvenirs/abc/visibility",
-            "/profile/souvenirs-visibility",
-            "/users/me/souvenirs?take=12",
-            "/users/me/souvenirs/abc/like",
-            "/users/me/games/achievements",
-        ] {
-            assert_eq!(go(&with, "post", path), to_server(), "{path}");
-            assert_eq!(go(&without, "post", path), Route::Official, "{path}");
-        }
-    }
-
-    #[test]
-    fn the_background_upload_follows_the_real_subscription() {
+    fn half_ported_features_stay_official() {
+        // the server can't finish these flows alone yet (see `rule`)
         let state = everything();
-        let path = "/presigned-urls/background-image";
-        assert_eq!(
-            route(&state, "post", path, None, None, || false),
-            to_server()
-        );
-        assert_eq!(
-            route(&state, "post", path, None, None, || true),
-            Route::Official
-        );
-        assert_eq!(
-            route(&server(&[]), "post", path, None, None, || false),
-            Route::Official
-        );
+        for (method, path) in [
+            ("post", "/presigned-urls/achievement-image"),
+            ("get", "/profile/souvenirs/abc"),
+            ("patch", "/profile/souvenirs/abc/visibility"),
+            ("put", "/profile/souvenirs-visibility"),
+            ("get", "/users/me/souvenirs?take=12"),
+            ("post", "/users/me/souvenirs/abc/like"),
+            ("get", "/users/me/games/achievements?shop=steam&objectId=1"),
+            ("post", "/presigned-urls/background-image"),
+        ] {
+            assert_eq!(go(&state, method, path), Route::Official, "{method} {path}");
+        }
     }
 
     #[test]
@@ -438,45 +378,25 @@ mod tests {
         assert_eq!(
             route(
                 &state,
-                "put",
                 "/profile/games/achievements",
-                Some(Target::SelfHosted),
-                None,
-                || false
+                Some(Target::SelfHosted)
             ),
             to_server()
         );
         assert_eq!(
             route(
                 &state,
-                "get",
                 "/profile/cloud-saves/snapshots",
-                Some(Target::Official),
-                None,
-                || false
+                Some(Target::Official)
             ),
             Route::Official
         );
         assert_eq!(
-            route(
-                &state,
-                "post",
-                "/auth/refresh",
-                Some(Target::SelfHosted),
-                None,
-                || false
-            ),
+            route(&state, "/auth/refresh", Some(Target::SelfHosted)),
             Route::Official
         );
         assert!(matches!(
-            route(
-                &official(),
-                "get",
-                "/x",
-                Some(Target::SelfHosted),
-                None,
-                || false
-            ),
+            route(&official(), "/x", Some(Target::SelfHosted)),
             Route::Refused(_)
         ));
     }
