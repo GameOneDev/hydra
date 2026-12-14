@@ -65,9 +65,12 @@ The torrent bridge for macOS isn't committed yet: build it once first.
 
 ```sh
 xcode-select --install
-brew install ffmpeg dav1d pkgconf ninja powershell git
+brew install ffmpeg dav1d pkgconf ninja git
+brew install --cask powershell       # pwsh
 # if vcpkg fails on OpenSSL or Boost: brew install autoconf automake libtool
-pwsh crates/hydra-torrent/bridge/prebuilt.ps1 update   # once, 20-40 min: prebuilt/arm64-osx
+# skip when prebuilt/arm64-osx is already committed (the "Torrent bridge
+# prebuilts" workflow builds it):
+pwsh crates/hydra-torrent/bridge/prebuilt.ps1 update   # once, 20-40 min
 cp .env.example .env    # fill MAIN_VITE_API_URL, MAIN_VITE_AUTH_URL, MAIN_VITE_CHECKOUT_URL
 HYDRA_USER_DATA=~/hydra-v5-test cargo run --release -p hydra-gpui
 ```
