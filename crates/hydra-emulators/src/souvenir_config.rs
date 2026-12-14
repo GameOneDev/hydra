@@ -359,7 +359,7 @@ pub fn load_tracking(db: &Db) -> Tracking {
     resolve_tracking(
         &prefs,
         // fork: a real subscription, or a self-hosted server taking souvenirs
-        hydra_core::self_hosted::souvenirs::has_subscription(db),
+        hydra_core::self_hosted::souvenirs::may_capture(db),
         platform(),
     )
 }

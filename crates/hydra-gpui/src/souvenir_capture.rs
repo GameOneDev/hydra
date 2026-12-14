@@ -82,9 +82,7 @@ pub fn capture(request: SouvenirRequest, current: &dyn Fn() -> bool) -> bool {
     };
     let prefs = service.preferences();
     // fork: a real subscription, or a self-hosted server taking souvenirs
-    if !souvenirs_enabled(&prefs)
-        || !hydra_core::self_hosted::souvenirs::has_subscription(&service.db)
-    {
+    if !souvenirs_enabled(&prefs) || !hydra_core::self_hosted::souvenirs::may_capture(&service.db) {
         return false;
     }
     let client_id = uuid::Uuid::new_v4().to_string();

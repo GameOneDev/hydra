@@ -628,7 +628,18 @@ pub(crate) fn route_request(path: &str) -> router::Route {
         snapshot = state();
     }
     // a souvenir write goes to the host that listed the souvenir
-    let forced = explicit.or_else(|| souvenirs::write_target(&snapshot, path));
+    let forced = match explicit {
+        Some(target) => Some(target),
+        None => match souvenirs::write_route(&snapshot, path) {
+            souvenirs::WriteRoute::Table => None,
+            souvenirs::WriteRoute::To(target) => Some(target),
+            souvenirs::WriteRoute::Refuse => {
+                return router::Route::Refused(
+                    "a self-hosted server's souvenir, with no server that has it".into(),
+                );
+            }
+        },
+    };
     let route = router::route(&snapshot, path, forced);
     // the server's state is unknown (refused for lack of an answer), or its
     // last probe failed (the kept capabilities still route to it): probe

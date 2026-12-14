@@ -186,27 +186,27 @@ pub const GATES: &[Gate] = &[
     },
     Gate {
         file: "crates/hydra-gpui/src/souvenir_capture.rs",
-        reader: "capture (souvenirs::has_subscription)",
+        reader: "capture (souvenirs::may_capture)",
         needs: Needs::RealOrServer("souvenirs"),
-        why: "a real subscription, or a server offering souvenirs (self_hosted::souvenirs::allows): uploads go to the server then",
+        why: "a real subscription, or a server offering souvenirs or not answered yet (self_hosted::souvenirs::may_capture): uploads go to the server, or wait for it",
     },
     Gate {
         file: "crates/hydra-emulators/src/souvenir_config.rs",
-        reader: "load_tracking (souvenirs::has_subscription)",
+        reader: "load_tracking (souvenirs::may_capture)",
         needs: Needs::RealOrServer("souvenirs"),
-        why: "emulator souvenir capture: a real subscription, or a server offering souvenirs (self_hosted::souvenirs::allows): uploads go to the server then",
+        why: "a real subscription, or a server offering souvenirs or not answered yet (self_hosted::souvenirs::may_capture): uploads go to the server, or wait for it",
     },
     Gate {
         file: "crates/hydra-emulators/src/rpcs3_session_config.rs",
-        reader: "should_keep_borderless (souvenirs::has_subscription)",
+        reader: "should_keep_borderless (souvenirs::may_capture)",
         needs: Needs::RealOrServer("souvenirs"),
-        why: "RPCS3 souvenir capture: a real subscription, or a server offering souvenirs (self_hosted::souvenirs::allows): uploads go to the server then",
+        why: "a real subscription, or a server offering souvenirs or not answered yet (self_hosted::souvenirs::may_capture): uploads go to the server, or wait for it",
     },
     Gate {
         file: "crates/hydra-gpui/src/services/prefs.rs",
-        reader: "tracking_change (souvenirs::allows_session)",
+        reader: "tracking_change (souvenirs::may_capture_session)",
         needs: Needs::RealOrServer("souvenirs"),
-        why: "souvenir tracking: a real subscription, or a server offering souvenirs (self_hosted::souvenirs::allows): uploads go to the server then",
+        why: "a real subscription, or a server offering souvenirs or not answered yet (self_hosted::souvenirs::may_capture): uploads go to the server, or wait for it",
     },
     Gate {
         file: "crates/hydra-gpui/src/pages/settings/mod.rs",
@@ -222,9 +222,9 @@ pub const GATES: &[Gate] = &[
     },
     Gate {
         file: "crates/hydra-gpui/src/screenshots/mod.rs",
-        reader: "has_active_subscription (Wayland souvenir share)",
+        reader: "has_active_subscription (Wayland souvenir share; souvenirs::may_capture)",
         needs: Needs::RealOrServer("souvenirs"),
-        why: "souvenir capture: a real subscription, or a server offering souvenirs (self_hosted::souvenirs::allows): uploads go to the server then",
+        why: "a real subscription, or a server offering souvenirs or not answered yet (self_hosted::souvenirs::may_capture): uploads go to the server, or wait for it",
     },
     Gate {
         file: "crates/hydra-core/src/souvenir_worker/host.rs",
@@ -236,7 +236,7 @@ pub const GATES: &[Gate] = &[
         file: "crates/hydra-core/src/souvenir_worker/host.rs",
         reader: "subscription_expiry (pause stamp)",
         needs: Needs::Real,
-        why: "the synthetic subscription's fixed expiry isn't a pause stamp: a souvenir paused under it resumes on the next refresh",
+        why: "the synthetic subscription's fixed expiry isn't a pause stamp: a souvenir paused under it resumes when the server starts taking souvenirs (not on every refresh: souvenir_sync::on_user_refreshed)",
     },
     Gate {
         file: "crates/hydra-gpui/src/souvenir_sync.rs",

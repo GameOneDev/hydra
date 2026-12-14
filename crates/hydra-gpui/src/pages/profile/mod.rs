@@ -1044,8 +1044,13 @@ impl ProfilePage {
             .profile
             .as_ref()
             .map(|p| num(p, "souvenirsCount") as i64)
-            .unwrap_or(0)
-            .max(self.souvenirs.total);
+            .unwrap_or(0);
+        // fork: the server's count when the server listed them
+        let souvenirs = hydra_core::self_hosted::souvenirs::tab_count(
+            &self.user_id,
+            souvenirs,
+            self.souvenirs.total,
+        );
         let mut tabs = vec![
             (Tab::Library, tr("user_profile.library"), 0),
             (

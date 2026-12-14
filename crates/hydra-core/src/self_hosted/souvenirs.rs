@@ -18,15 +18,15 @@
 //! - **List** ([`list`]): a profile's souvenirs from the server first, then
 //!   official Hydra when the server has none to show. Signed-out viewers
 //!   only ever read official Hydra (the server needs a bearer).
-//! - **Writes** ([`write_target`]): like, report, visibility and delete go to
+//! - **Writes** ([`write_route`]): like, report, visibility and delete go to
 //!   the host that listed the souvenir (remembered by id), chosen in
 //!   `route_request`.
 //! - **Account visibility** ([`mirror_visibility`]): official's
 //!   `souvenirsVisibility` copied to the server, which defaults to private.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use hydra_db::{Db, keys};
 use serde_json::{Value, json};
@@ -40,6 +40,8 @@ pub const FEATURE: &str = "souvenirs";
 const PRESIGN_PATH: &str = "/presigned-urls/achievement-image";
 const SYNC_PATH: &str = "/profile/games/achievements";
 const VISIBILITY_PATH: &str = "/profile/souvenirs-visibility";
+/// `policy`'s souvenir conflict code (private there).
+const SOUVENIR_CONFLICT_CODE: &str = "achievements/souvenir-conflict";
 const LIST_TIMEOUT: Duration = Duration::from_secs(10);
 /// The remembered souvenir ids are dropped past this many.
 const MAX_REMEMBERED: usize = 5000;
@@ -63,10 +65,45 @@ pub fn has_subscription(db: &Db) -> bool {
         || (crate::subscription::has_active_subscription(db) && takes_them())
 }
 
+/// The capture and tracking gates' reading of the server: it offers
+/// souvenirs, or it is set up and hasn't answered yet. A souvenir taken in
+/// that window is queued, and the upload decides once the server answers
+/// ([`UploadHost::Hold`], then [`UploadHost::NoSubscription`] if it turns
+/// out not to take them). Not for render paths or the worker's resume.
+pub fn may_take_them() -> bool {
+    takes_them() || {
+        let state = super::state();
+        state.is_enabled() && !state.has_capabilities()
+    }
+}
+
+/// [`has_subscription`] for the capture and tracking gates (see
+/// [`may_take_them`]).
+pub fn may_capture(db: &Db) -> bool {
+    crate::subscription::has_real_active_subscription(db)
+        || (crate::subscription::has_active_subscription(db) && may_take_them())
+}
+
+/// [`allows_session`] for the capture and tracking gates (see
+/// [`may_take_them`]).
+pub fn may_capture_session(real: bool, any: bool) -> bool {
+    real || (any && may_take_them())
+}
+
 /// [`allows`] from a session's two flags (`real`: a real subscription;
 /// `any`: the synthetic one counted too).
 pub fn allows_session(real: bool, any: bool) -> bool {
     real || (any && takes_them())
+}
+
+/// A pause under this subscription is stamped with its expiry (the worker
+/// resumes a paused souvenir only on a refresh with another expiry). The
+/// synthetic subscription's expiry never changes, so it stamps only while
+/// the server takes souvenirs (a pause then is the worker's own failure
+/// cap, which a refresh mustn't undo); a pause for want of a server taking
+/// them stays unstamped, and resumes on the first refresh once one does.
+pub fn stamps_pause(subscription: &Value) -> bool {
+    !super::subscription::is_synthetic(subscription) || takes_them()
 }
 
 /// Where a souvenir upload goes.
@@ -74,21 +111,26 @@ pub fn allows_session(real: bool, any: bool) -> bool {
 pub enum UploadHost {
     /// The set-up server, which offers souvenirs.
     Server,
-    /// Official Hydra: no server, or a real subscriber whose server lacks
-    /// souvenirs.
+    /// Official Hydra: a real subscriber with no server, or whose server
+    /// lacks souvenirs.
     Official,
     /// A server is set up but its capabilities aren't known: retried later
     /// (a real subscriber's souvenirs aren't sent to official meanwhile).
     Hold,
-    /// The server lacks souvenirs and there's no real subscription: paused
-    /// until either changes.
+    /// No server taking souvenirs and no real subscription (a souvenir
+    /// queued for a server that is gone included): paused until either
+    /// changes, without asking official Hydra.
     NoSubscription,
 }
 
 /// The upload host from a state and the real subscription.
 pub fn upload_host_of(state: &State, real_subscription: bool) -> UploadHost {
     if !state.is_enabled() {
-        return UploadHost::Official;
+        return if real_subscription {
+            UploadHost::Official
+        } else {
+            UploadHost::NoSubscription
+        };
     }
     if !state.has_capabilities() {
         return UploadHost::Hold;
@@ -126,16 +168,84 @@ fn no_subscription() -> ApiError {
     }
 }
 
+/// The host a reservation was made at: official Hydra, or the server at a
+/// URL.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Reserved {
+    Official,
+    Server(String),
+}
+
+/// The host of each souvenir's last reservation, by client id: the worker
+/// reserves (`authorize`) at the start of every attempt, so the memory of
+/// this run is enough.
+static RESERVED: Mutex<Option<HashMap<String, Reserved>>> = Mutex::new(None);
+
+fn with_reserved<R>(f: impl FnOnce(&mut HashMap<String, Reserved>) -> R) -> R {
+    let mut slot = RESERVED.lock().unwrap_or_else(|e| e.into_inner());
+    f(slot.get_or_insert_with(HashMap::new))
+}
+
+fn reserved_at(host: UploadHost) -> Option<Reserved> {
+    match host {
+        UploadHost::Official => Some(Reserved::Official),
+        UploadHost::Server => super::url().map(Reserved::Server),
+        UploadHost::Hold | UploadHost::NoSubscription => None,
+    }
+}
+
+fn client_id_of(body: &Value) -> Option<String> {
+    body.get("clientId")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+        .map(str::to_string)
+}
+
+/// The client id of a sync's souvenir.
+fn synced_client_id(body: &Value) -> Option<String> {
+    body.get("souvenirs")
+        .and_then(Value::as_array)
+        .and_then(|souvenirs| souvenirs.first())
+        .and_then(client_id_of)
+}
+
+/// The reservation is at another host than the sync would go to (the server
+/// was removed, switched or changed its features meanwhile): the worker
+/// reserves again at the current host (`policy`: `ReauthorizeSameId`), so
+/// neither host gets the other's image key.
+fn reserved_elsewhere(client_id: &str) -> ApiError {
+    ApiError::Status {
+        status: 409,
+        body: Some(json!({
+            "code": SOUVENIR_CONFLICT_CODE,
+            "reason": "reservation_not_found",
+            "clientId": client_id,
+        })),
+    }
+}
+
 /// The worker's `POST /presigned-urls/achievement-image`.
 pub fn authorize(api: &HydraApi, db: &Db, body: &Value) -> Result<Value, ApiError> {
-    match upload_host(db) {
-        UploadHost::Server => with_target(Target::SelfHosted, || {
+    let host = upload_host(db);
+    let answer = match host {
+        UploadHost::Server => {
+            if crate::test_mode::skip("self-hosted souvenir upload") {
+                return Err(held());
+            }
+            with_target(Target::SelfHosted, || {
+                api.post(PRESIGN_PATH, body, Options::default())
+            })
+        }
+        UploadHost::Official => with_target(Target::Official, || {
             api.post(PRESIGN_PATH, body, Options::default())
         }),
-        UploadHost::Official => api.post(PRESIGN_PATH, body, Options::default()),
         UploadHost::Hold => Err(held()),
         UploadHost::NoSubscription => Err(no_subscription()),
+    }?;
+    if let (Some(id), Some(at)) = (client_id_of(body), reserved_at(host)) {
+        with_reserved(|reserved| reserved.insert(id, at));
     }
+    Ok(answer)
 }
 
 /// The server's copy of the worker's PUT: the body with the game's keys.
@@ -144,11 +254,13 @@ pub fn with_game_keys(db: &Db, game_key: &str, body: &Value) -> Value {
     let (shop, object_id) = game_key.split_once(':').unwrap_or((game_key, ""));
     body["objectId"] = json!(object_id);
     body["shop"] = json!(shop);
+    // left out when unknown: the server keeps what it has
     let import = db
         .get_in::<Value>(keys::GAMES, game_key)
-        .and_then(|game| game.get("hasActiveSteamImport").and_then(Value::as_bool))
-        .unwrap_or(false);
-    body["hasActiveSteamImport"] = json!(import);
+        .and_then(|game| game.get("hasActiveSteamImport").and_then(Value::as_bool));
+    if let Some(import) = import {
+        body["hasActiveSteamImport"] = json!(import);
+    }
     body
 }
 
@@ -196,17 +308,30 @@ pub fn synchronize(
         // the recovery PUT: the unlocks only, official's as in v5
         return api.put(SYNC_PATH, body, options);
     }
-    match upload_host(db) {
-        UploadHost::Official => api.put(SYNC_PATH, body, options),
+    let host = upload_host(db);
+    // the souvenir goes where its picture was reserved, or is reserved again
+    if let Some(id) = synced_client_id(body) {
+        let reserved = with_reserved(|reserved| reserved.get(&id).cloned());
+        if reserved.is_some_and(|at| reserved_at(host).as_ref() != Some(&at)) {
+            return Err(reserved_elsewhere(&id));
+        }
+    }
+    let answer = match host {
+        UploadHost::Official => with_target(Target::Official, || api.put(SYNC_PATH, body, options)),
         UploadHost::Hold => Err(held()),
         UploadHost::NoSubscription => Err(no_subscription()),
         UploadHost::Server => {
+            if crate::test_mode::skip("self-hosted souvenir sync") {
+                return Err(held());
+            }
             let user_id = api
                 .auth_context()
                 .map(|context| context.user_id)
                 .unwrap_or_default();
-            // a queued reset of this game's achievements goes first
-            if mirror::reset_pending(db, &user_id, game_key) {
+            // a queued reset of this game's achievements goes first (one the
+            // server can be sent: it offers achievements)
+            if super::offers(mirror::FEATURE) && mirror::reset_pending(db, &user_id, game_key) {
+                retry_resets_soon(api);
                 return Err(ApiError::Network(
                     "the game's achievement reset hasn't reached the server yet".into(),
                 ));
@@ -221,7 +346,25 @@ pub fn synchronize(
             })?;
             Ok(combine_answers(official.as_ref(), &server))
         }
+    }?;
+    if let Some(id) = synced_client_id(body) {
+        with_reserved(|reserved| reserved.remove(&id));
     }
+    Ok(answer)
+}
+
+/// Queues the saved resets again, at most once a minute: a souvenir held
+/// behind one would otherwise wait for the next start (a reset that failed
+/// once is not retried while the app runs).
+fn retry_resets_soon(api: &HydraApi) {
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if last.is_some_and(|at| at.elapsed() < Duration::from_secs(60)) {
+        return;
+    }
+    *last = Some(Instant::now());
+    drop(last);
+    mirror::retry_resets(api);
 }
 
 /// Which host listed a profile's page or a souvenir.
@@ -231,22 +374,47 @@ enum Host {
     SelfHosted,
 }
 
-impl Host {
-    fn target(self) -> Target {
-        match self {
-            Host::Official => Target::Official,
-            Host::SelfHosted => Target::SelfHosted,
-        }
-    }
-}
-
 /// Who listed what, keyed by the server's URL. Not by account: a souvenir
 /// listed from one host is that host's whoever asks.
 #[derive(Default)]
 struct Sources {
     by_profile: HashMap<String, Host>,
     by_souvenir: HashMap<String, Host>,
+    /// `by_souvenir`'s keys, oldest first (evicted past [`MAX_REMEMBERED`]).
+    order: VecDeque<String>,
+    /// Ids any server listed, kept across server changes: a write on one is
+    /// never sent to official Hydra (see [`write_route`]).
+    from_servers: HashSet<String>,
+    from_servers_order: VecDeque<String>,
 }
+
+impl Sources {
+    fn insert(&mut self, key: String, host: Host) {
+        if self.by_souvenir.insert(key.clone(), host).is_none() {
+            self.order.push_back(key);
+        }
+        while self.order.len() > MAX_REMEMBERED {
+            if let Some(old) = self.order.pop_front() {
+                self.by_souvenir.remove(&old);
+            }
+        }
+    }
+
+    fn insert_server_id(&mut self, id: String) {
+        if self.from_servers.insert(id.clone()) {
+            self.from_servers_order.push_back(id);
+        }
+        while self.from_servers_order.len() > MAX_REMEMBERED {
+            if let Some(old) = self.from_servers_order.pop_front() {
+                self.from_servers.remove(&old);
+            }
+        }
+    }
+}
+
+/// The key the own profile's host is also kept under: the write paths under
+/// `/profile/souvenirs/` carry no account.
+const ME: &str = "@me";
 
 static SOURCES: Mutex<Option<Sources>> = Mutex::new(None);
 
@@ -255,11 +423,13 @@ fn with_sources<R>(f: impl FnOnce(&mut Sources) -> R) -> R {
     f(slot.get_or_insert_with(Sources::default))
 }
 
-/// Forgets every remembered host (the server changed).
+/// Forgets every remembered host (the server changed). The ids servers
+/// listed are kept.
 pub fn forget() {
     with_sources(|sources| {
         sources.by_profile.clear();
         sources.by_souvenir.clear();
+        sources.order.clear();
     });
 }
 
@@ -280,23 +450,38 @@ fn souvenir_key(url: &str, id: &str) -> String {
     format!("{url}|{id}")
 }
 
-fn remember(url: &str, user_id: &str, page: &Value, host: Host) {
+fn remember(url: &str, user_id: &str, is_me: bool, page: &Value, host: Host) {
     with_sources(|sources| {
         sources.by_profile.insert(format!("{url}|{user_id}"), host);
-        if sources.by_souvenir.len() > MAX_REMEMBERED {
-            sources.by_souvenir.clear();
+        if is_me {
+            sources.by_profile.insert(format!("{url}|{ME}"), host);
         }
         for id in items(page).into_iter().flatten().filter_map(id_of) {
             let encoded = crate::screenshots::feed::encode_component(&id);
-            sources
-                .by_souvenir
-                .insert(souvenir_key(url, &encoded), host);
+            if host == Host::SelfHosted {
+                sources.insert_server_id(encoded.clone());
+            }
+            sources.insert(souvenir_key(url, &encoded), host);
         }
     });
 }
 
 fn profile_host(url: &str, user_id: &str) -> Option<Host> {
     with_sources(|sources| sources.by_profile.get(&format!("{url}|{user_id}")).copied())
+}
+
+/// The profile's Souvenirs tab count: the listed total when the server
+/// listed them (official's `souvenirsCount` counts official's), else the
+/// larger of the two, as v5 shows it.
+pub fn tab_count(user_id: &str, official: i64, listed: i64) -> i64 {
+    let from_server = super::url()
+        .filter(|_| super::is_enabled())
+        .is_some_and(|url| profile_host(&url, user_id) == Some(Host::SelfHosted));
+    if from_server {
+        listed
+    } else {
+        official.max(listed)
+    }
 }
 
 /// The server's first page has nothing to show and doesn't say why: the
@@ -329,22 +514,31 @@ pub fn list(
         return official();
     }
     super::wait_for_first_probe();
-    if !takes_them() {
-        return official();
-    }
     let Some(url) = super::url() else {
         return official();
     };
+    let is_me = api
+        .auth_context()
+        .is_some_and(|context| context.user_id == user_id);
+    // official's pages are remembered too: once the server takes souvenirs,
+    // a write on one of these still goes to official Hydra
     let from_official = || {
         let page = official()?;
-        remember(&url, user_id, &page, Host::Official);
+        remember(&url, user_id, is_me, &page, Host::Official);
         Ok(page)
     };
-    // a server known to be down doesn't hold the page
-    if super::status().error.is_some() {
+    if !takes_them() {
         return from_official();
     }
-    if skip > 0 && profile_host(&url, user_id) == Some(Host::Official) {
+    let previous = profile_host(&url, user_id);
+    // a later page of a list the server gave stays the server's: its error
+    // is the answer (official's page N would be another list)
+    let continues_server = skip > 0 && previous == Some(Host::SelfHosted);
+    // a server known to be down doesn't hold the page
+    if super::status().error.is_some() && !continues_server {
+        return from_official();
+    }
+    if skip > 0 && previous == Some(Host::Official) {
         return from_official();
     }
     let server_options = Options {
@@ -354,15 +548,23 @@ pub fn list(
     let server = with_target(Target::SelfHosted, || api.get(path, query, server_options));
     let page = match server {
         Ok(page) if is_page(&page) => page,
+        Ok(_) if continues_server => {
+            return Err(ApiError::Network(
+                "the self-hosted server's answer isn't a page".into(),
+            ));
+        }
         Ok(_) => return from_official(),
         Err(error) => {
             log::warn!(target: "hydra/self-hosted", "souvenirs: {error}");
+            if continues_server {
+                return Err(error);
+            }
             return from_official();
         }
     };
     let empty = skip == 0 && items(&page).is_some_and(Vec::is_empty);
     if !empty {
-        remember(&url, user_id, &page, Host::SelfHosted);
+        remember(&url, user_id, is_me, &page, Host::SelfHosted);
         return Ok(page);
     }
     // nothing on the server: official's, if it has any to show; a hidden
@@ -370,28 +572,32 @@ pub fn list(
     let hidden = !should_read_from_official(&page, skip);
     match official() {
         Ok(answer) if !hidden || items(&answer).is_some_and(|i| !i.is_empty()) => {
-            remember(&url, user_id, &answer, Host::Official);
+            remember(&url, user_id, is_me, &answer, Host::Official);
             Ok(answer)
         }
+        // nothing to show from either; official's error, unless the server
+        // said why its tab is empty
+        Err(error) if !hidden => Err(error),
         Ok(_) | Err(_) => {
-            remember(&url, user_id, &page, Host::SelfHosted);
+            remember(&url, user_id, is_me, &page, Host::SelfHosted);
             Ok(page)
         }
     }
 }
 
-/// The souvenir id in a write's path: `POST /users/{owner}/souvenirs/{id}/like`
-/// and `/report`, `PATCH /profile/souvenirs/{id}/visibility`, `DELETE
+/// The souvenir id in a write's path and the profile it belongs to (the
+/// owner, or [`ME`]): `POST /users/{owner}/souvenirs/{id}/like` and
+/// `/report`, `PATCH /profile/souvenirs/{id}/visibility`, `DELETE
 /// /profile/souvenirs/{id}`.
-fn write_id(path: &str) -> Option<&str> {
+fn write_id(path: &str) -> Option<(&str, &str)> {
     let path = path.split('?').next().unwrap_or(path);
     let seg: Vec<&str> = path.trim_start_matches('/').split('/').collect();
-    let id = match seg.as_slice() {
-        ["users", _, "souvenirs", id, "like" | "report"] => *id,
-        ["profile", "souvenirs", id, "visibility"] | ["profile", "souvenirs", id] => *id,
+    let (owner, id) = match seg.as_slice() {
+        ["users", owner, "souvenirs", id, "like" | "report"] => (*owner, *id),
+        ["profile", "souvenirs", id, "visibility"] | ["profile", "souvenirs", id] => (ME, *id),
         _ => return None,
     };
-    (!id.is_empty()).then_some(id)
+    (!id.is_empty()).then_some((owner, id))
 }
 
 /// A souvenir write (see [`write_id`]).
@@ -399,24 +605,51 @@ pub fn is_write_path(path: &str) -> bool {
     write_id(path).is_some()
 }
 
+/// Where a souvenir write goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WriteRoute {
+    /// The table's own route (not a souvenir write, or nothing known).
+    Table,
+    To(Target),
+    /// Not sent: a souvenir a server listed, with no server now that has it
+    /// (official Hydra never gets a server's souvenir id).
+    Refuse,
+}
+
 /// The host a souvenir write goes to: the one that listed the souvenir;
-/// for one not listed this session, the server when it offers souvenirs.
-/// None (the table's own route) without a server.
-pub fn write_target(state: &State, path: &str) -> Option<Target> {
-    let id = write_id(path)?;
-    if !state.is_enabled() {
-        return None;
-    }
-    let url = state.url.as_deref()?;
-    let remembered =
-        with_sources(|sources| sources.by_souvenir.get(&souvenir_key(url, id)).copied());
-    match remembered {
-        Some(host) => Some(host.target()),
-        None => state.supports(FEATURE).then_some(Target::SelfHosted),
+/// else the one that listed its profile; else the server when it offers
+/// souvenirs. A souvenir some server listed never goes to official Hydra.
+pub fn write_route(state: &State, path: &str) -> WriteRoute {
+    let Some((owner, id)) = write_id(path) else {
+        return WriteRoute::Table;
+    };
+    let url = state.url.as_deref().filter(|_| state.is_enabled());
+    let (remembered, profile, from_server) = with_sources(|sources| {
+        let remembered =
+            url.and_then(|url| sources.by_souvenir.get(&souvenir_key(url, id)).copied());
+        let profile =
+            url.and_then(|url| sources.by_profile.get(&format!("{url}|{owner}")).copied());
+        (remembered, profile, sources.from_servers.contains(id))
+    });
+    let host = remembered
+        .or(profile)
+        .or_else(|| (url.is_some() && state.supports(FEATURE)).then_some(Host::SelfHosted));
+    match host {
+        Some(Host::SelfHosted) => WriteRoute::To(Target::SelfHosted),
+        Some(Host::Official) if remembered.is_some() || !from_server => {
+            WriteRoute::To(Target::Official)
+        }
+        _ if from_server => WriteRoute::Refuse,
+        _ => WriteRoute::Table,
     }
 }
 
 static VISIBILITY_SENT: Mutex<Option<String>> = Mutex::new(None);
+/// Held for a whole send: one visibility request at a time.
+static VISIBILITY_SENDING: Mutex<()> = Mutex::new(());
+/// The account to send last asked for (the mirror thread sends this one,
+/// not the one it was spawned with, so an older value never lands last).
+static VISIBILITY_WANTED: Mutex<Option<Value>> = Mutex::new(None);
 
 /// The visibility mirror's dedupe key: the server, the account and its
 /// value; None when there's nothing to send.
@@ -437,8 +670,14 @@ pub fn mirror_key(url: Option<&str>, user: &Value) -> Option<String> {
 /// server already has this value. Blocking; true when a request was sent
 /// and answered.
 pub fn mirror_now(api: &HydraApi, user: &Value) -> bool {
+    let _sending = VISIBILITY_SENDING.lock().unwrap_or_else(|e| e.into_inner());
+    send_visibility(api, user)
+}
+
+fn send_visibility(api: &HydraApi, user: &Value) -> bool {
     if !api.is_logged_in()
         || !takes_them()
+        || crate::dry_run::souvenirs()
         || crate::test_mode::skip("self-hosted souvenir visibility")
     {
         return false;
@@ -482,12 +721,19 @@ pub fn mirror_visibility(api: Arc<HydraApi>, user: &Value) {
     if !takes_them() || mirror_key(super::url().as_deref(), user).is_none() {
         return;
     }
-    let user = user.clone();
+    *VISIBILITY_WANTED.lock().unwrap_or_else(|e| e.into_inner()) = Some(user.clone());
     let spawned = std::thread::Builder::new()
         .name("self-hosted-souvenir-visibility".into())
         .spawn(move || {
             crate::api_gate::with_priority(crate::api_gate::Priority::Background, || {
-                mirror_now(&api, &user)
+                let _sending = VISIBILITY_SENDING.lock().unwrap_or_else(|e| e.into_inner());
+                let wanted = VISIBILITY_WANTED
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
+                if let Some(user) = wanted {
+                    send_visibility(&api, &user);
+                }
             });
         });
     if let Err(error) = spawned {
@@ -536,10 +782,32 @@ mod tests {
     }
 
     #[test]
+    fn a_synthetic_pause_is_stamped_only_while_the_server_takes_souvenirs() {
+        let synthetic = super::super::subscription::synthetic();
+        let real = json!({ "id": "plan", "expiresAt": "2999-01-01T00:00:00.000Z" });
+        with_test_state(server(&[FEATURE]), || {
+            assert!(stamps_pause(&synthetic));
+            assert!(stamps_pause(&real));
+        });
+        for state in [server(&["cloud-saves"]), unknown()] {
+            with_test_state(state, || {
+                assert!(!stamps_pause(&synthetic));
+                assert!(stamps_pause(&real));
+            });
+        }
+    }
+
+    #[test]
     fn the_upload_host_table() {
+        // no server: official for a real subscriber only (a souvenir queued
+        // for a server that is gone never reaches official's presign)
+        assert_eq!(
+            upload_host_of(&State::default(), true),
+            UploadHost::Official
+        );
         assert_eq!(
             upload_host_of(&State::default(), false),
-            UploadHost::Official
+            UploadHost::NoSubscription
         );
         assert_eq!(upload_host_of(&unknown(), true), UploadHost::Hold);
         assert_eq!(
@@ -577,20 +845,21 @@ mod tests {
     fn writes_follow_the_remembered_host() {
         let state = server(&[FEATURE]);
         assert_eq!(
-            write_target(&State::default(), "/profile/souvenirs/w1"),
-            None
+            write_route(&State::default(), "/profile/souvenirs/w1"),
+            WriteRoute::Table
         );
         assert_eq!(
-            write_target(&state, "/users/x/souvenirs/w-unknown/like"),
-            Some(Target::SelfHosted)
+            write_route(&state, "/users/x/souvenirs/w-unknown/like"),
+            WriteRoute::To(Target::SelfHosted)
         );
         assert_eq!(
-            write_target(&server(&["cloud-saves"]), "/profile/souvenirs/w-unknown"),
-            None
+            write_route(&server(&["cloud-saves"]), "/profile/souvenirs/w-unknown"),
+            WriteRoute::Table
         );
         remember(
             "https://cloud.example.com",
             "owner-w",
+            false,
             &json!({ "items": [{ "id": "w-official" }, { "id": 77 }] }),
             Host::Official,
         );
@@ -601,7 +870,11 @@ mod tests {
             "/profile/souvenirs/w-official",
             "/profile/souvenirs/77",
         ] {
-            assert_eq!(write_target(&state, path), Some(Target::Official), "{path}");
+            assert_eq!(
+                write_route(&state, path),
+                WriteRoute::To(Target::Official),
+                "{path}"
+            );
         }
         // not writes
         for path in [
@@ -611,8 +884,123 @@ mod tests {
             "/profile/souvenirs",
         ] {
             assert!(!is_write_path(path), "{path}");
-            assert_eq!(write_target(&state, path), None, "{path}");
+            assert_eq!(write_route(&state, path), WriteRoute::Table, "{path}");
         }
+    }
+
+    #[test]
+    fn a_souvenir_a_server_listed_never_goes_to_official() {
+        let url = "https://cloud.example.com";
+        remember(
+            url,
+            "owner-r",
+            false,
+            &json!({ "items": [{ "id": "r-server" }] }),
+            Host::SelfHosted,
+        );
+        let like = "/users/owner-r/souvenirs/r-server/like";
+        assert_eq!(
+            write_route(&server(&[FEATURE]), like),
+            WriteRoute::To(Target::SelfHosted)
+        );
+        // the server removed, or switched to one without souvenirs (its
+        // memory starts empty): not sent at all
+        let switched = test_server::server_state("https://switched.example.com", &["cloud-saves"]);
+        for state in [State::default(), switched] {
+            assert_eq!(write_route(&state, like), WriteRoute::Refuse);
+            assert_eq!(
+                write_route(&state, "/profile/souvenirs/r-server"),
+                WriteRoute::Refuse
+            );
+        }
+        with_test_state(State::default(), || {
+            assert!(matches!(
+                super::super::route_request(like),
+                super::super::router::Route::Refused(_)
+            ));
+        });
+    }
+
+    #[test]
+    fn an_unknown_souvenir_follows_its_profiles_host() {
+        let url = "https://profiles.example.com";
+        remember(
+            url,
+            "owner-p",
+            true,
+            &json!({ "items": [] }),
+            Host::Official,
+        );
+        let state = test_server::server_state(url, &[FEATURE]);
+        assert_eq!(
+            write_route(&state, "/users/owner-p/souvenirs/p-later/like"),
+            WriteRoute::To(Target::Official)
+        );
+        // the own profile's writes carry no account
+        assert_eq!(
+            write_route(&state, "/profile/souvenirs/p-later/visibility"),
+            WriteRoute::To(Target::Official)
+        );
+    }
+
+    #[test]
+    fn the_tab_counts_the_servers_souvenirs_when_it_listed_them() {
+        let url = "https://counts.example.com";
+        remember(
+            url,
+            "owner-c",
+            false,
+            &json!({ "items": [{ "id": "c-1" }] }),
+            Host::SelfHosted,
+        );
+        remember(
+            url,
+            "owner-o",
+            false,
+            &json!({ "items": [] }),
+            Host::Official,
+        );
+        with_test_state(test_server::server_state(url, &[FEATURE]), || {
+            assert_eq!(tab_count("owner-c", 5, 2), 2);
+            assert_eq!(tab_count("owner-o", 5, 2), 5);
+            assert_eq!(tab_count("owner-new", 1, 3), 3);
+        });
+        with_test_state(State::default(), || {
+            assert_eq!(tab_count("owner-c", 5, 2), 5);
+        });
+    }
+
+    #[test]
+    fn the_oldest_remembered_souvenirs_go_first() {
+        let mut sources = Sources::default();
+        for i in 0..=MAX_REMEMBERED {
+            sources.insert(format!("u|{i}"), Host::Official);
+        }
+        assert_eq!(sources.by_souvenir.len(), MAX_REMEMBERED);
+        assert!(!sources.by_souvenir.contains_key("u|0"));
+        assert!(sources.by_souvenir.contains_key("u|1"));
+        assert!(
+            sources
+                .by_souvenir
+                .contains_key(&format!("u|{MAX_REMEMBERED}"))
+        );
+    }
+
+    #[test]
+    fn capture_waits_for_an_unknown_server_and_render_paths_dont() {
+        with_test_state(unknown(), || {
+            assert!(may_take_them());
+            assert!(may_capture_session(false, true));
+            assert!(!may_capture_session(false, false));
+            assert!(!takes_them());
+            assert!(!allows_session(false, true));
+        });
+        with_test_state(server(&["cloud-saves"]), || {
+            assert!(!may_take_them());
+        });
+        with_test_state(State::default(), || {
+            assert!(!may_take_them());
+        });
     }
 
     #[test]
@@ -871,7 +1259,8 @@ mod tests {
             assert_eq!(server.len(), 1);
             assert_eq!(server[0].body["objectId"], "9");
             assert_eq!(server[0].body["shop"], "steam");
-            assert_eq!(server[0].body["hasActiveSteamImport"], false);
+            // unknown here (no game record): left out, the server keeps its own
+            assert!(server[0].body.get("hasActiveSteamImport").is_none());
             assert_eq!(server[0].body["souvenirs"], body()["souvenirs"]);
             assert_eq!(answer["achievements"], json!([{ "name": "A" }]));
             assert_eq!(answer["souvenirs"][0]["id"], "s-1");
@@ -979,6 +1368,129 @@ mod tests {
                     .all(|r| r.method == "PATCH" && r.path == VISIBILITY_PATH)
             );
             assert_eq!(sent[2].body, json!({ "visibility": "PRIVATE" }));
+        }
+
+        #[test]
+        fn a_souvenir_reserved_at_one_host_is_reserved_again_when_the_host_changed() {
+            let (official, official_log) = serve_requests(|_| (200, "{}".into()));
+            let (server, server_log) =
+                serve_requests(|_| (200, r#"{"imageKey":"srv/k","presignedUrl":"x"}"#.into()));
+            let api = HydraApi::for_tests(&official, "uploader-5");
+            let reserve = json!({ "clientId": "c-moved" });
+            with_test_state(test_server::server_state(&server, &[FEATURE]), || {
+                authorize(&api, api.db(), &reserve).expect("presign");
+            });
+            let mut synced = body();
+            synced["souvenirs"][0]["clientId"] = json!("c-moved");
+            // the server removed meanwhile, or another one set up
+            let (other, other_log) = serve_requests(|_| (200, "{}".into()));
+            for state in [
+                State::default(),
+                test_server::server_state(&other, &[FEATURE]),
+            ] {
+                let moved = with_test_state(state, || {
+                    synchronize(&api, api.db(), "steam:9", &synced, sync_options())
+                });
+                let error = crate::souvenir_worker::SouvenirError::Http(moved.expect_err("moved"));
+                let failure = crate::souvenir_worker::policy::failure(
+                    &error,
+                    "c-moved",
+                    crate::souvenir_worker::policy::Stage::Synchronization,
+                );
+                assert_eq!(
+                    failure.action,
+                    crate::souvenir_worker::policy::Action::ReauthorizeSameId
+                );
+            }
+            assert!(requests(&official_log).is_empty());
+            assert!(requests(&other_log).is_empty());
+            assert_eq!(requests(&server_log).len(), 1);
+        }
+
+        #[test]
+        fn a_later_page_of_a_server_list_never_comes_from_official() {
+            let (official, official_log) =
+                serve_requests(|_| (200, r#"{"items":[{"id":"off-x"}]}"#.into()));
+            use std::sync::atomic::{AtomicBool, Ordering};
+            let down = Arc::new(AtomicBool::new(false));
+            let flag = down.clone();
+            let (server, _) = serve_requests(move |_| {
+                if flag.load(Ordering::SeqCst) {
+                    (500, "{}".into())
+                } else {
+                    (200, r#"{"items":[{"id":"srv-p1"}]}"#.into())
+                }
+            });
+            let api = HydraApi::for_tests(&official, "viewer-k");
+            with_test_state(test_server::server_state(&server, &[FEATURE]), || {
+                list(
+                    &api,
+                    "owner-k",
+                    "/users/owner-k/souvenirs",
+                    &query(),
+                    signed_in(),
+                    0,
+                )
+                .expect("page 1");
+                down.store(true, Ordering::SeqCst);
+                let page2 = list(
+                    &api,
+                    "owner-k",
+                    "/users/owner-k/souvenirs",
+                    &query(),
+                    signed_in(),
+                    12,
+                );
+                assert!(page2.is_err(), "{page2:?}");
+            });
+            assert!(requests(&official_log).is_empty());
+        }
+
+        #[test]
+        fn an_empty_server_page_with_official_failing_is_an_error() {
+            let (official, _) = serve_requests(|_| (500, "{}".into()));
+            let (server, _) =
+                serve_requests(|_| (200, r#"{"items":[],"hiddenReason":null}"#.into()));
+            let api = HydraApi::for_tests(&official, "viewer-f");
+            let page = with_test_state(test_server::server_state(&server, &[FEATURE]), || {
+                list(
+                    &api,
+                    "owner-f",
+                    "/users/owner-f/souvenirs",
+                    &query(),
+                    signed_in(),
+                    0,
+                )
+            });
+            assert!(page.is_err(), "{page:?}");
+        }
+
+        #[test]
+        fn officials_page_read_while_the_server_lacks_souvenirs_keeps_its_writes() {
+            let (official, official_log) =
+                serve_requests(|_| (200, r#"{"items":[{"id":"off-early"}]}"#.into()));
+            let (server, server_log) = serve_requests(|_| (200, "{}".into()));
+            let api = HydraApi::for_tests(&official, "viewer-l");
+            with_test_state(test_server::server_state(&server, &["cloud-saves"]), || {
+                list(
+                    &api,
+                    "owner-l",
+                    "/users/owner-l/souvenirs",
+                    &query(),
+                    signed_in(),
+                    0,
+                )
+                .expect("list");
+            });
+            // the server now takes souvenirs: the one official listed stays
+            // official's
+            with_test_state(test_server::server_state(&server, &[FEATURE]), || {
+                api.delete("/profile/souvenirs/off-early", Options::default())
+                    .expect("delete");
+            });
+            assert!(requests(&server_log).is_empty());
+            let official = requests(&official_log);
+            assert_eq!(official.last().map(|r| r.method.as_str()), Some("DELETE"));
         }
     }
 }

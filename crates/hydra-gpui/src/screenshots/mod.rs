@@ -110,7 +110,7 @@ impl Service {
     /// only souvenir capture reads it: a real subscription, or a self-hosted
     /// server taking souvenirs.
     pub fn has_active_subscription(&self) -> bool {
-        hydra_core::self_hosted::souvenirs::has_subscription(&self.db)
+        hydra_core::self_hosted::souvenirs::may_capture(&self.db)
     }
 
     /// Fork: a real Hydra Cloud subscription, for the CLOUD upload tier
@@ -589,6 +589,30 @@ fn release_running_game_resources() {
     feedback::release();
     hydra_capture::window_capture::release();
     hydra_capture::foreground::stop_wayland_focus_watch();
+}
+
+/// Fork: a self-hosted server started taking souvenirs: the running
+/// games' souvenir shares, prepared at launch while the gate was closed,
+/// are prepared now (as when souvenirs are switched on). Emulator sessions
+/// already running keep the tracking they started with.
+pub fn on_souvenirs_appeared() {
+    let Some(service) = service() else { return };
+    std::thread::spawn(move || prepare_running_souvenir_shares(&service));
+}
+
+/// The running games' souvenir shares; RPCS3 sessions are left out (no
+/// souvenirs for PS3 games).
+fn prepare_running_souvenir_shares(service: &Service) {
+    let ps3: Vec<String> = hydra_emulators::session::running()
+        .into_iter()
+        .filter(|s| s.system == "ps3")
+        .map(|s| s.game_key)
+        .collect();
+    for key in service.running_games() {
+        if !ps3.contains(&key) {
+            prepare_souvenir_share(service, &key);
+        }
+    }
 }
 
 /// After a preferences update: the input service syncs them, the souvenir

@@ -178,7 +178,7 @@ fn apply(patch: Map<String, Value>, removed: &[&str], cx: &mut App) -> Map<Strin
             // fork: a real subscription, or a self-hosted server taking souvenirs
             {
                 let session = app::session(cx).read(cx);
-                hydra_core::self_hosted::souvenirs::allows_session(
+                hydra_core::self_hosted::souvenirs::may_capture_session(
                     session.has_real_subscription,
                     session.has_subscription,
                 )

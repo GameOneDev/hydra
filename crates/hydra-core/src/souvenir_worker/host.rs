@@ -76,11 +76,10 @@ fn user_id(user: &Value) -> Option<String> {
 }
 
 fn subscription_expiry(user: &Value) -> Option<i64> {
-    // fork: the synthetic subscription's fixed expiry isn't a pause stamp:
-    // a souvenir paused under it is resumed by the next refresh
-    // (self_hosted::souvenirs::allows)
+    // fork: the synthetic subscription's expiry stamps a pause only while
+    // the server takes souvenirs (self_hosted::souvenirs::stamps_pause)
     user.get("subscription")
-        .filter(|s| !crate::self_hosted::subscription::is_synthetic(s))
+        .filter(|s| crate::self_hosted::souvenirs::stamps_pause(s))
         .and_then(|s| s.get("expiresAt"))
         .and_then(Value::as_str)
         .and_then(crate::library::parse_iso_millis)

@@ -284,8 +284,9 @@ pub fn stores_v2(shop: &str, object_id: &str) -> bool {
 /// The hooks the ported features need on a change of server or features.
 fn register_hooks(cx: &mut App) {
     // a server now taking souvenirs (a new one included): the account's
-    // visibility goes to it and paused uploads resume (the gates read it
-    // live; emulator tracking is read at each launch)
+    // visibility goes to it, paused uploads resume and the running games'
+    // Wayland shares are prepared (the gates read it live; emulator tracking
+    // is read at each launch)
     on_server_change(cx, |change, cx| {
         if !change.appeared.contains(self_hosted::souvenirs::FEATURE) {
             return;
@@ -294,6 +295,7 @@ fn register_hooks(cx: &mut App) {
             self_hosted::souvenirs::mirror_visibility(app::api(), &user);
             crate::souvenir_sync::on_user_refreshed(&user);
         }
+        crate::screenshots::on_souvenirs_appeared();
         cx.refresh_windows();
     });
     // the screenshot copies that wait for a server keeping them
