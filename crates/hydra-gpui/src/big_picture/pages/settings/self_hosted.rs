@@ -1,5 +1,6 @@
-//! Fork: the Self-hosted server tab, Big Picture's take on the desktop
-//! settings category (`pages/settings/self_hosted.rs`): the server URL
+//! Fork: the self-hosted server section (the last of the Integrations tab:
+//! a tab of its own wouldn't fit the tab row), Big Picture's take on the
+//! desktop settings category (`pages/settings/self_hosted.rs`): the server URL
 //! (typed with the virtual keyboard), Test connection, Save (applied at
 //! once), the monitor's status, Check again and Remove server. The
 //! sentences and their severity are the desktop's (`self_hosted_text`).
@@ -12,7 +13,7 @@ use hydra_bp_nav::{FocusDirection, FocusOverrideTarget, FocusOverrides};
 use hydra_core::self_hosted::{self, probe::Probe};
 
 use super::integrations::settings_toast;
-use super::section::{header_return, settings_section, text};
+use super::section::{settings_section, text};
 use crate::app::tr;
 use crate::big_picture::app::BigPicture;
 use crate::big_picture::components::button::{Button, Variant};
@@ -22,12 +23,14 @@ use crate::big_picture::theme;
 use crate::self_hosted_text::{Severity, details, status_line, test_line};
 
 pub const URL_INPUT: &str = "self-hosted-url-input";
+/// The section above (Integrations' last provider).
+const ABOVE: &str = "torbox-enabled";
 const TEST: &str = "self-hosted-test";
 const SAVE: &str = "self-hosted-save";
 const CHECK_AGAIN: &str = "self-hosted-check-again";
 const REMOVE: &str = "self-hosted-remove";
 
-/// The tab's state while it is mounted.
+/// The section's state while the Integrations tab is mounted.
 #[derive(Default)]
 pub struct SelfHostedState {
     /// The URL field, made when the tab mounts (holding the saved URL).
@@ -42,7 +45,7 @@ pub struct SelfHostedState {
     pub watch: Option<Subscription>,
 }
 
-/// The tab mounted: its field and its status subscription.
+/// The Integrations tab mounted: the field and the status subscription.
 pub fn mount(state: &mut SelfHostedState, cx: &mut Context<BigPicture>) {
     if state.input.is_some() {
         return;
@@ -147,7 +150,7 @@ fn item(id: &str) -> FocusOverrideTarget {
     FocusOverrideTarget::item(id)
 }
 
-/// The Self-hosted server tab.
+/// The self-hosted server section.
 pub fn render(state: &SelfHostedState, window: &mut Window, cx: &App) -> AnyElement {
     let status = crate::services::self_hosted::status(cx)
         .read(cx)
@@ -217,7 +220,7 @@ pub fn render(state: &SelfHostedState, window: &mut Window, cx: &App) -> AnyElem
                     icon_left: None,
                     navigation_overrides: Some(
                         FocusOverrides::new()
-                            .with(FocusDirection::Up, header_return())
+                            .with(FocusDirection::Up, item(ABOVE))
                             .with(FocusDirection::Right, item(TEST))
                             .with(FocusDirection::Down, below.clone()),
                     ),
@@ -246,7 +249,7 @@ pub fn render(state: &SelfHostedState, window: &mut Window, cx: &App) -> AnyElem
         .full_width()
         .navigation_overrides(
             FocusOverrides::new()
-                .with(FocusDirection::Up, header_return())
+                .with(FocusDirection::Up, item(ABOVE))
                 .with(FocusDirection::Left, item(URL_INPUT))
                 .with(FocusDirection::Right, item(SAVE))
                 .with(FocusDirection::Down, below.clone()),
@@ -267,7 +270,7 @@ pub fn render(state: &SelfHostedState, window: &mut Window, cx: &App) -> AnyElem
             .full_width()
             .navigation_overrides(
                 FocusOverrides::new()
-                    .with(FocusDirection::Up, header_return())
+                    .with(FocusDirection::Up, item(ABOVE))
                     .with(FocusDirection::Left, item(TEST))
                     .with(FocusDirection::Down, below.clone()),
             )

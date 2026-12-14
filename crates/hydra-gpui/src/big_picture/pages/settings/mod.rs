@@ -57,7 +57,6 @@ const ALL_TABS: &[(&str, &str)] = &[
     ("integrations", "Integrations"),
     ("compatibility", "Compatibility"),
     ("account-privacy", "Account and Privacy"),
-    ("self-hosted", "Self-hosted server"), // fork
 ];
 
 pub struct SettingsPage {
@@ -268,8 +267,9 @@ impl SettingsPage {
         } else if self.account_privacy.requested {
             self.account_privacy = Default::default();
         }
-        // fork: the Self-hosted tab's field and status subscription
-        if self.shown.as_deref() == Some("self-hosted") {
+        // fork: the self-hosted server section (Integrations' last): its
+        // field and status subscription
+        if self.shown.as_deref() == Some("integrations") {
             self_hosted::mount(&mut self.self_hosted, cx);
         } else if self.self_hosted.input.is_some() {
             self.self_hosted = Default::default();
@@ -391,12 +391,18 @@ impl SettingsPage {
                     "screenshots" => screenshots::render(content_w, window),
                     "big-picture" => bigpicture::render(content_w, window),
                     "emulation" => emulation::render(emulation_state, content_w, window),
-                    "integrations" => integrations::render(integrations_state, window, app),
+                    "integrations" => div() // fork: the self-hosted server section after
+                        .flex()
+                        .flex_col()
+                        .gap(px(theme::spacing(8.)))
+                        .w_full()
+                        .child(integrations::render(integrations_state, window, app))
+                        .child(self_hosted::render(self_hosted_state, window, app))
+                        .into_any_element(),
                     "compatibility" => compatibility::render(compatibility_state, window),
                     "account-privacy" => {
                         account_privacy::render(account_privacy_state, content_w, window)
                     }
-                    "self-hosted" => self_hosted::render(self_hosted_state, window, app), // fork
                     _ => div().into_any_element(),
                 };
                 // the stack: as wide as its content, centered
@@ -520,7 +526,6 @@ fn initial_focus(tab: &str) -> Option<String> {
         "account-privacy" => crate::app::user_details()
             .is_some()
             .then(|| account_privacy::PRIVACY_SELECT_ID.into()),
-        "self-hosted" => Some(self_hosted::URL_INPUT.into()), // fork
         _ => None,
     }
 }

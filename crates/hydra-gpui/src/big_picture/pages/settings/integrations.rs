@@ -229,7 +229,7 @@ pub fn render(state: &IntegrationsState, window: &mut Window, cx: &App) -> AnyEl
             };
             let down = match PROVIDERS.get(index + 1) {
                 Some(next) => item(next.checkbox_id),
-                None => FocusOverrideTarget::Block,
+                None => item(super::self_hosted::URL_INPUT), // fork: the server section
             };
             let saved = prefs
                 .get(provider.token_key)
