@@ -29,6 +29,7 @@ Decisions made by the owner:
 | `fbadc5a24` | CI: macOS rpath on the app binary, the right-arch bridge dylib in Hydra.app, FFmpeg DLLs in the Windows ARM64 zip. |
 | `23904ae75` | Removing the server strips the synthetic subscription from the stored user; `Session.has_real_subscription`. |
 | `6838f26f9` | Settings form: test results tied to the URL, save errors reported correctly. |
+| `0d00fe6e5` | Gates whose flow still runs on official Hydra use the real subscription (souvenirs, achievement compare/points, banner, avatar, custom-artwork reconcile, account display, title-bar mark); `subscription_gates.rs` lists each, `RealUntilPorted(cap)` for those a port switches back. |
 
 hydra-server (`a033f70` and earlier): CS-01 stable snapshot id, CS-10 409 on a
 stale commit, emulation `fileName` never null, download-source DELETE aliases
@@ -52,7 +53,11 @@ Deliberately official until their port adds the mirrors:
 - `POST /presigned-urls/background-image`. Its URL is saved by official
   `PATCH /profile`.
 
-The gates for these features use the real subscription for now.
+The gates for these features use the real subscription for now
+(`self_hosted/subscription_gates.rs`, `Needs::RealUntilPorted`): when a port
+lands, switch its gates back to the synthetic subscription
+(`Session.has_subscription`, `library_sync::has_active_subscription`,
+`hydra_core::subscription::has_active_subscription`).
 
 ## Step 4: feature ports (one commit each, gated on the capability)
 
