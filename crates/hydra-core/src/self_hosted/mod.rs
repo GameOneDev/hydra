@@ -266,7 +266,16 @@ pub fn offers_after_probe(feature: &str) -> bool {
 /// skip a server known to be down instead of holding the page for their
 /// timeouts. Worker threads only.
 pub fn offers_answering(feature: &str) -> bool {
-    offers_after_probe(feature) && status().error.is_none()
+    if !offers_after_probe(feature) {
+        return false;
+    }
+    // a skipped read is a request the server didn't get: ask whether it's
+    // back, as a refused request does
+    if status().error.is_some() {
+        nudge();
+        return false;
+    }
+    true
 }
 
 /// See [`State::has_capabilities`].

@@ -361,6 +361,9 @@ struct Data {
     friends: Option<(Vec<Value>, i64)>,
     /// The recent achievements.
     achievement_groups: Option<Vec<sections::AchievementGroup>>,
+    /// Fork: the recent achievements came from the self-hosted server (shown
+    /// without a subscription).
+    server_recent: bool,
     /// Another user's library (after the stats) and its recently played
     /// games.
     remote_library: Option<(Vec<Value>, i64)>,
@@ -1262,7 +1265,7 @@ impl ProfilePage {
         let total_friends = data.friends.as_ref().map_or(0, |f| f.1);
         let groups: Vec<sections::AchievementGroup> =
             data.achievement_groups.clone().unwrap_or_default();
-        let can_view_achievements = subscribed;
+        let can_view_achievements = subscribed || data.server_recent; // fork
         // owned copies: the page renders through `&mut self` below
         let shot_items: Vec<Screenshot> = shot_page.items.clone();
         let shot_hidden: Option<String> = shot_page.hidden_reason.clone();
@@ -1975,6 +1978,8 @@ fn load_server_recent(user: String, own: bool, generation: u64) {
         move |groups, cx| {
             with_page(cx, |page| {
                 if let Some(data) = page.data.as_mut().filter(|d| d.generation == generation) {
+                    // another user's empty answer keeps the locked section
+                    data.server_recent = own || !groups.is_empty();
                     data.achievement_groups = Some(groups);
                 }
             })

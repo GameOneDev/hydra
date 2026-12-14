@@ -37,7 +37,12 @@ pub fn group(
         .iter()
         .filter_map(|(name, time)| {
             let definition = find(name)?;
-            let hidden = definition.get("hidden").and_then(Value::as_bool) == Some(true);
+            // the catalogue's flag is a boolean or a number
+            let hidden = match definition.get("hidden") {
+                Some(Value::Bool(hidden)) => *hidden,
+                Some(Value::Number(hidden)) => hidden.as_i64() == Some(1),
+                _ => false,
+            };
             let description = if hidden && !own && !show_hidden {
                 String::new()
             } else {
@@ -80,8 +85,18 @@ pub fn groups(
     let Some(games) = hydra_core::self_hosted::profile::recent_achievements(api, user) else {
         return Vec::new();
     };
+    // a catalogue read for each of the two newest games the server named,
+    // only when its keys can be a catalogue path
+    let plain = |part: &str| {
+        part.chars().any(|c| c.is_ascii_alphanumeric())
+            && part
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    };
     games
         .iter()
+        .filter(|game| plain(&game.shop) && plain(&game.object_id))
+        .take(2)
         .filter_map(|game| {
             let definitions = hydra_core::achievement_store::game_achievement_data(
                 api,
@@ -94,7 +109,6 @@ pub fn groups(
             .unwrap_or_default();
             group(game, &definitions, own, show_hidden)
         })
-        .take(2)
         .collect()
 }
 
@@ -121,7 +135,7 @@ mod tests {
         let definitions = vec![
             json!({"name": "ACH_A", "displayName": "First", "description": "Do it", "icon": "a.png"}),
             json!({"name": "ACH_SECRET", "displayName": "Secret", "description": "Spoiler",
-                   "icon": "s.png", "hidden": true}),
+                   "icon": "s.png", "hidden": 1}),
             json!({"name": "ACH_C"}),
         ];
         let viewer = group(&game, &definitions, false, false).unwrap();

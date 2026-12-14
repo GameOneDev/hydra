@@ -213,15 +213,21 @@ fn the_servers_copy_of_a_sync_is_read_back_and_reset() {
     assert_eq!(rows[0]["name"], "ACH_ONE");
     assert_eq!(rows[0]["unlockTime"].as_f64(), Some(1_700_000_000_000.0));
 
-    mirror::send(
+    mirror::reset(
         &env.api,
-        &mirror::Job::Reset {
-            context,
-            game_key,
-            remote_id: format!("remote-{}", env.user_id),
-            remove_souvenirs: true,
-        },
+        &game_key,
+        &format!("remote-{}", env.user_id),
+        true,
     );
+    assert!(mirror::reset_pending(env.api.db(), &env.user_id, &game_key));
+    for job in mirror::saved_resets(&env.api) {
+        mirror::send(&env.api, &job);
+    }
+    assert!(!mirror::reset_pending(
+        env.api.db(),
+        &env.user_id,
+        &game_key
+    ));
     let rows = achievements::with_server_rows_of(
         &env.api,
         &env.db,

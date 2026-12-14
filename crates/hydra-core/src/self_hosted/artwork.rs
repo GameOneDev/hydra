@@ -9,12 +9,14 @@
 //!   a real subscriber only, whose artwork deletes go to official too
 //!   ([`delete_on_official`]); for anyone else official's stale image is
 //!   left out of the merge (the local one stays), or a removal would come
-//!   back from it. Only then does the merge reconcile custom artwork with a
+//!   back from it, except where the server served the field last time
+//!   (remembered per server and account): it was removed there, so it's
+//!   cleared here too. Only then does the merge reconcile custom artwork with a
 //!   server set (a failed read changes nothing).
 //! - someone's library on their profile (`GET /profile/games/artwork/{id}`):
 //!   a server image replaces official's, nothing else changes.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -70,33 +72,58 @@ pub fn parse(body: &Value) -> Option<ArtworkMap> {
     Some(map)
 }
 
+/// Where the own library's server images are remembered, by server and
+/// account: `["shop:objectId|field", ...]` the last merge took from it.
+const SERVED_SUBLEVEL: &str = "self-hosted-artwork-served";
+
 /// The own library: the server's image, else official's, else null.
-pub fn apply_own(rows: &mut [Value], map: &ArtworkMap, keep_official: bool) {
+/// Without a real subscription official's (stale) image is left out, so
+/// the local one stays; but a field the server served last time (`served`)
+/// is cleared: it was removed on the server. Returns the fields the server
+/// serves now.
+pub fn apply_own(
+    rows: &mut [Value],
+    map: &ArtworkMap,
+    keep_official: bool,
+    served: &HashSet<String>,
+) -> HashSet<String> {
+    let mut serving = HashSet::new();
     for row in rows {
-        let server = key_of(row).and_then(|key| map.get(&key));
+        let key = key_of(row);
+        let server = key.as_ref().and_then(|key| map.get(key));
         let Some(fields) = row.as_object_mut() else {
             continue;
         };
         for (kind, field) in FIELDS {
+            let mark = key.as_ref().map(|key| format!("{key}|{field}"));
             if let Some(url) = server.and_then(|s| s.get(kind)) {
                 fields.insert(field.to_string(), Value::String(url.clone()));
+                serving.extend(mark);
                 continue;
             }
             let official = matches!(fields.get(field), Some(Value::String(s)) if !s.is_empty());
-            if !official {
+            let removed = mark.is_some_and(|mark| served.contains(&mark));
+            if !official || (!keep_official && removed) {
                 fields.insert(field.to_string(), Value::Null);
             } else if !keep_official {
                 fields.remove(field);
             }
         }
     }
+    serving
 }
 
-/// A real subscriber's artwork delete, which the router sent to the
-/// server, goes to official Hydra too (the request v5 sends without a
-/// server), so official's copy can't bring the image back.
+fn served_key(api: &HydraApi) -> Option<String> {
+    Some(format!("{}|{}", super::url()?, api.auth_context()?.user_id))
+}
+
+/// A real subscriber's artwork delete goes to official Hydra too (the
+/// request v5 sends without a server) whenever a server is set up: the
+/// router sent the first one to the server, or refused it when the server
+/// doesn't offer custom artwork (or hasn't answered). Official's copy then
+/// can't bring the image back.
 pub fn delete_on_official(api: &HydraApi, shop: &str, object_id: &str, kind: &str) {
-    if !super::offers(FEATURE) || !crate::subscription::has_real_active_subscription(api.db()) {
+    if !super::is_enabled() || !crate::subscription::has_real_active_subscription(api.db()) {
         return;
     }
     let path = format!("/profile/games/{shop}/{object_id}/artwork/{kind}");
@@ -153,7 +180,23 @@ pub fn overlay_own_library(api: &HydraApi, rows: &mut [Value]) -> bool {
         Ok(body) => match parse(&body) {
             Some(map) => {
                 let real = crate::subscription::has_real_active_subscription(api.db());
-                apply_own(rows, &map, real);
+                let key = served_key(api);
+                let served: HashSet<String> = key
+                    .as_ref()
+                    .and_then(|key| api.db().get_in::<Vec<String>>(SERVED_SUBLEVEL, key))
+                    .unwrap_or_default()
+                    .into_iter()
+                    .collect();
+                let serving = apply_own(rows, &map, real, &served);
+                if let Some(key) = key
+                    && serving != served
+                {
+                    let mut list: Vec<String> = serving.into_iter().collect();
+                    list.sort();
+                    if let Err(error) = api.db().put_in(SERVED_SUBLEVEL, &key, &list) {
+                        log::warn!("self-hosted: couldn't keep the artwork's sources: {error}");
+                    }
+                }
                 true
             }
             None => {
@@ -265,6 +308,40 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    #[test]
+    fn a_real_subscribers_delete_reaches_official_whenever_a_server_is_set() {
+        let (official, log) = test_server::serve_requests(|_| (200, "{}".into()));
+        let api = HydraApi::for_tests(&official, "art-del");
+        let subscriber =
+            json!({ "subscription": { "id": "plan", "expiresAt": "2999-01-01T00:00:00.000Z" } });
+        api.db()
+            .put(hydra_db::keys::USER, &subscriber)
+            .expect("user");
+        let unknown = State {
+            url: Some("http://127.0.0.1:1".into()),
+            capabilities: None,
+        };
+        with_test_state(State::default(), || {
+            delete_on_official(&api, "steam", "1", "icon")
+        });
+        with_test_state(unknown, || delete_on_official(&api, "steam", "1", "icon"));
+        with_test_state(
+            test_server::server_state("http://127.0.0.1:1", &["cloud-saves"]),
+            || delete_on_official(&api, "steam", "1", "hero"),
+        );
+        let sent: Vec<String> = test_server::requests(&log)
+            .into_iter()
+            .map(|r| format!("{} {}", r.method, r.path))
+            .collect();
+        assert_eq!(
+            sent,
+            [
+                "DELETE /profile/games/steam/1/artwork/icon",
+                "DELETE /profile/games/steam/1/artwork/hero"
+            ]
+        );
+    }
+
     fn artwork() -> Value {
         json!({"artwork": [
             {"shop": "steam", "objectId": "620", "kind": "grids", "url": "https://s/620-grid.png"},
@@ -293,14 +370,22 @@ mod tests {
             json!({"shop": "steam", "objectId": 440, "customLogoImageUrl": null}),
         ];
         let both = rows.clone();
-        apply_own(&mut rows, &parse(&artwork()).unwrap(), true);
+        let none = HashSet::new();
+        let serving = apply_own(&mut rows, &parse(&artwork()).unwrap(), true, &none);
+        assert!(serving.contains("steam:620|customLibraryImageUrl"));
+        assert!(!serving.contains("steam:620|customIconUrl"));
         assert_eq!(rows[0]["customLibraryImageUrl"], "https://s/620-grid.png");
         assert_eq!(rows[0]["customIconUrl"], "https://official/icon.png");
         // without a real subscription official's image is left out (the
         // local one stays): a removal made on the server can't come back
-        let mut other = both;
-        apply_own(&mut other, &parse(&artwork()).unwrap(), false);
+        let mut other = both.clone();
+        apply_own(&mut other, &parse(&artwork()).unwrap(), false, &none);
         assert!(other[0].get("customIconUrl").is_none());
+        // unless the server served it last time: removed on another device
+        let mut removed = both;
+        let served: HashSet<String> = ["steam:620|customIconUrl".to_string()].into();
+        apply_own(&mut removed, &parse(&artwork()).unwrap(), false, &served);
+        assert_eq!(removed[0]["customIconUrl"], Value::Null);
         assert_eq!(other[0]["customLogoImageUrl"], Value::Null);
         assert_eq!(rows[0]["customLogoImageUrl"], Value::Null);
         assert_eq!(

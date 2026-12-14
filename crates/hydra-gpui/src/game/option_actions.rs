@@ -497,9 +497,8 @@ pub(crate) fn reset_game_achievements(
             },
         )
         .map(|_| {
-            // fork: the server's copy, queued under the request lock
-            let context = api.auth_context();
-            hydra_core::self_hosted::mirror::reset(context, &key, &remote_id, remove_souvenirs)
+            // fork: the server's copy, saved and queued under the request lock
+            hydra_core::self_hosted::mirror::reset(api, &key, &remote_id, remove_souvenirs)
         })
     })
     .map_err(|e| e.to_string())?;

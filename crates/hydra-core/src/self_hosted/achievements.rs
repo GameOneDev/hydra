@@ -13,7 +13,7 @@
 //!
 //! Official requests are unchanged and go first.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -21,6 +21,7 @@ use hydra_db::{Db, keys};
 use serde_json::{Value, json};
 
 use super::router::{Target, with_target};
+use crate::achievement_store::StoredUnlock;
 use crate::api::{ApiError, HydraApi, Options};
 
 pub const UNLOCKS_FEATURE: &str = "achievements";
@@ -118,7 +119,7 @@ pub fn wants(db: &Db, user_id: &str, shop: &str, object_id: &str) -> Wants {
         images: super::offers_answering(IMAGES_FEATURE),
         unlocks: super::offers_answering(UNLOCKS_FEATURE)
             && !crate::subscription::has_real_active_subscription(db)
-            && !super::mirror::reset_pending(user_id, &keys::game(shop, object_id)),
+            && !super::mirror::reset_pending(db, user_id, &keys::game(shop, object_id)),
     }
 }
 
@@ -173,6 +174,70 @@ pub fn with_server_rows_of(
         ("language", language.to_string()),
     ];
     with_server_rows(api, db, user_id, &query, official)
+}
+
+/// The rows of [`with_server_rows_of`] with the server's unlocks taken back
+/// out: the game page shows them ([`with_unlocks_shown`]), but they never
+/// reach the memory store, which the watcher uploads to official Hydra from.
+pub fn with_server_rows_apart(
+    api: &HydraApi,
+    db: &Db,
+    user_id: &str,
+    shop: &str,
+    object_id: &str,
+    language: &str,
+    official: Vec<Value>,
+) -> (Vec<Value>, Vec<StoredUnlock>) {
+    let official_unlocked: HashSet<String> = official
+        .iter()
+        .filter(|row| unlock_time(row).is_some())
+        .map(|row| text(row, "name").to_uppercase())
+        .collect();
+    let rows = with_server_rows_of(api, db, user_id, shop, object_id, language, official);
+    split_server_unlocks(rows, &official_unlocked)
+}
+
+/// Splits the unlocks of names official had none for out of `rows`; a row
+/// added for its unlock alone goes with it.
+pub fn split_server_unlocks(
+    rows: Vec<Value>,
+    official_unlocked: &HashSet<String>,
+) -> (Vec<Value>, Vec<StoredUnlock>) {
+    let mut unlocks = Vec::new();
+    let mut kept = Vec::with_capacity(rows.len());
+    for mut row in rows {
+        let name = text(&row, "name");
+        if let Some(time) = unlock_time(&row)
+            && !official_unlocked.contains(&name.to_uppercase())
+        {
+            unlocks.push(StoredUnlock::new(name, time as i64));
+            if let Some(map) = row.as_object_mut() {
+                map.remove("unlockTime");
+                map.remove("unlocked");
+                if map.len() == 1 {
+                    continue;
+                }
+            }
+        }
+        kept.push(row);
+    }
+    (kept, unlocks)
+}
+
+/// The page's unlocks with the server's added for names it lacks (display
+/// only).
+pub fn with_unlocks_shown(
+    mut unlocked: Vec<StoredUnlock>,
+    server: &[StoredUnlock],
+) -> Vec<StoredUnlock> {
+    let names: HashSet<String> = unlocked.iter().map(|u| u.name.to_uppercase()).collect();
+    unlocked.extend(
+        server
+            .iter()
+            .filter(|u| !names.contains(&u.name.to_uppercase()))
+            .cloned(),
+    );
+    unlocked
 }
 
 static BACKOFFS: Mutex<Option<HashMap<String, (u32, Instant)>>> = Mutex::new(None);
@@ -293,7 +358,6 @@ pub fn combined(
 mod tests {
     use super::*;
     use crate::self_hosted::{State, test_server, with_test_state};
-    use std::collections::HashSet;
 
     fn names(rows: &[Value]) -> HashSet<String> {
         rows.iter()
@@ -351,6 +415,35 @@ mod tests {
     }
 
     #[test]
+    fn the_servers_unlocks_are_shown_but_kept_apart() {
+        let rows = vec![
+            json!({ "name": "A", "unlockTime": 5, "unlocked": true }),
+            json!({ "name": "B", "unlockTime": 7, "unlocked": true, "imageUrl": "b.png" }),
+            json!({ "name": "C", "unlockTime": 9, "unlocked": true }),
+            json!({ "name": "D", "imageUrl": "d.png" }),
+        ];
+        let official: HashSet<String> = ["A".to_string()].into();
+        let (kept, unlocks) = split_server_unlocks(rows, &official);
+        assert_eq!(
+            kept,
+            vec![
+                json!({ "name": "A", "unlockTime": 5, "unlocked": true }),
+                json!({ "name": "B", "imageUrl": "b.png" }),
+                json!({ "name": "D", "imageUrl": "d.png" }),
+            ]
+        );
+        assert_eq!(
+            unlocks,
+            vec![StoredUnlock::new("B", 7), StoredUnlock::new("C", 9)]
+        );
+        let shown = with_unlocks_shown(vec![StoredUnlock::new("b", 1)], &unlocks);
+        assert_eq!(
+            shown,
+            vec![StoredUnlock::new("b", 1), StoredUnlock::new("C", 9)]
+        );
+    }
+
+    #[test]
     fn the_server_is_asked_only_for_what_it_offers_and_never_for_epic() {
         let (base, log) = test_server::serve_requests(|_| {
             (
@@ -359,7 +452,7 @@ mod tests {
             )
         });
         let api = HydraApi::for_tests(&base, "u7");
-        let db = test_server::temp_db();
+        let db = api.db();
         let query = |shop: &str| {
             vec![
                 ("shop", shop.to_string()),
@@ -368,15 +461,15 @@ mod tests {
             ]
         };
         with_test_state(State::default(), || {
-            assert!(with_server_rows(&api, &db, "u7", &query("steam"), vec![]).is_empty());
+            assert!(with_server_rows(&api, db, "u7", &query("steam"), vec![]).is_empty());
         });
         with_test_state(test_server::server_state(&base, &[UNLOCKS_FEATURE]), || {
-            assert!(with_server_rows(&api, &db, "u7", &query("epic"), vec![]).is_empty());
-            let rows = with_server_rows(&api, &db, "u7", &query("steam"), vec![]);
+            assert!(with_server_rows(&api, db, "u7", &query("epic"), vec![]).is_empty());
+            let rows = with_server_rows(&api, db, "u7", &query("steam"), vec![]);
             assert_eq!(rows[0]["name"], "X");
             // a reset on its way to the server: its unlocks aren't read
-            super::super::mirror::reset(api.auth_context(), &keys::game("steam", "10"), "R", true);
-            assert!(with_server_rows(&api, &db, "u7", &query("steam"), vec![]).is_empty());
+            super::super::mirror::reset(&api, &keys::game("steam", "10"), "R", true);
+            assert!(with_server_rows(&api, db, "u7", &query("steam"), vec![]).is_empty());
         });
         let sent = test_server::requests(&log);
         assert_eq!(sent.len(), 1);

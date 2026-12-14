@@ -614,14 +614,14 @@ pub fn start(origin: Origin) -> SteamSync {
             persist_achievement_counts(&db, app, schema, unlocked)
         };
         let merge = |progress: &(dyn Fn(usize, usize) + Sync)| {
-            super::library_sync::merge_blocking(
+            let merged = super::library_sync::merge_blocking(
                 &db,
                 &api,
                 generation,
                 can_reconcile,
                 Some(progress),
             );
-            super::self_hosted::mirror_steam(&api, &mirrored, dry); // fork
+            super::self_hosted::mirror_steam(&api, &mirrored, dry, generation, merged); // fork
             crate::ui_thread::invoke(crate::shell::reload_library);
         };
         // the imported games' executables get linked (in the achievement batch)
@@ -866,6 +866,7 @@ fn publish_and_merge(
     app: &str,
     payload: &Value,
 ) -> Result<bool, SteamError> {
+    let generation = api.auth_generation(); // fork: the server's copy's account
     let hydra = Hydra {
         api: api.clone(),
         dry_run: dry_run(),
@@ -884,7 +885,8 @@ fn publish_and_merge(
                 Some(collection_order_revision),
             );
         });
-    super::self_hosted::mirror_steam(api, &std::sync::Mutex::new(vec![app.into()]), hydra.dry_run); // fork
+    let read = std::sync::Mutex::new(vec![app.into()]); // fork
+    super::self_hosted::mirror_steam(api, &read, hydra.dry_run, generation, updated.is_ok()); // fork
     Ok(matches!(updated, Ok(Some(_))))
 }
 

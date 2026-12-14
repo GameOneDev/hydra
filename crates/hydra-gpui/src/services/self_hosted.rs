@@ -279,6 +279,12 @@ pub fn stores_v2(shop: &str, object_id: &str) -> bool {
 
 /// The hooks the ported features need on a change of server or features.
 fn register_hooks(cx: &mut App) {
+    // the achievement resets the server hasn't got yet go again
+    on_server_change(cx, |change, _| {
+        if change.url_changed || change.appeared.contains(self_hosted::mirror::FEATURE) {
+            self_hosted::mirror::retry_resets(&app::api());
+        }
+    });
     // the game page's cloud save panel re-reads its eligibility
     on_server_change(cx, |change, _| {
         let cloud = |set: &BTreeSet<String>| set.iter().any(|f| f.starts_with("cloud-saves-v2"));
@@ -323,17 +329,21 @@ pub fn steam_read(read: &std::sync::Mutex<Vec<String>>, app: &str) {
 }
 
 /// The server's copies of the Steam unlocks of the games `read` holds,
-/// after the library merge gave them their remote ids (not in a dry run).
+/// after the library merge gave them their remote ids: only when the merge
+/// ran for the account the sync started with (`generation`), never in a dry
+/// run.
 pub fn mirror_steam(
     api: &hydra_core::api::HydraApi,
     read: &std::sync::Mutex<Vec<String>>,
     dry_run: bool,
+    generation: u64,
+    merged: bool,
 ) {
     let apps = read
         .lock()
         .map(|mut r| std::mem::take(&mut *r))
         .unwrap_or_default();
-    if !dry_run {
+    if !dry_run && merged && api.is_generation_current(generation) {
         self_hosted::mirror::steam(api.auth_context(), apps);
     }
 }

@@ -414,20 +414,23 @@ fn fetch_souvenirs(
         &[
             ("shop", shop.to_string()),
             ("objectId", object_id.to_string()),
-            ("language", language),
+            ("language", language.clone()),
         ],
         Options::default(),
     ) {
-        Ok(Value::Array(remote)) => remote
-            .iter()
-            .filter_map(|a| {
-                let url = a
-                    .get("imageUrl")
-                    .and_then(Value::as_str)
-                    .filter(|u| !u.is_empty())?;
-                Some((text(a, "name").to_uppercase(), url.to_string()))
-            })
-            .collect(),
+        // fork: the server's souvenir images too
+        Ok(Value::Array(remote)) => hydra_core::self_hosted::achievements::with_server_rows_of(
+            api, db, &user_id, shop, object_id, &language, remote,
+        )
+        .iter()
+        .filter_map(|a| {
+            let url = a
+                .get("imageUrl")
+                .and_then(Value::as_str)
+                .filter(|u| !u.is_empty())?;
+            Some((text(a, "name").to_uppercase(), url.to_string()))
+        })
+        .collect(),
         Ok(_) => HashMap::new(),
         Err(e) => {
             log::error!("Failed to fetch achievement souvenirs {object_id}: {e}");

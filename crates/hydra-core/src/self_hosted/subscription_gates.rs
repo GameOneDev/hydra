@@ -125,9 +125,15 @@ pub const GATES: &[Gate] = &[
     },
     Gate {
         file: "crates/hydra-gpui/src/big_picture/pages/profile/mod.rs",
-        reader: "own subscribed (recent achievements, souvenirs)",
+        reader: "can_view_achievements (subscribed || server_recent)",
+        needs: Needs::RealOrServer("achievements"),
+        why: "official's recent achievements for a subscriber; without one, the server's (self_hosted_recent, when it offers achievements)",
+    },
+    Gate {
+        file: "crates/hydra-gpui/src/big_picture/pages/profile/mod.rs",
+        reader: "own subscribed (souvenirs)",
         needs: Needs::RealUntilPorted("souvenirs"),
-        why: "the own achievements and souvenirs are read from official Hydra",
+        why: "the own souvenirs are read from official Hydra",
     },
     Gate {
         file: "crates/hydra-gpui/src/pages/profile/edit.rs",

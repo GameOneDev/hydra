@@ -169,7 +169,7 @@ pub fn unlocked_achievements_with_revision(
             Err(_) => (Vec::new(), true),
         }
     };
-    let remote = crate::self_hosted::achievements::with_server_rows_of(
+    let (remote, server_unlocks) = crate::self_hosted::achievements::with_server_rows_apart(
         api,
         db,
         &user_id,
@@ -211,6 +211,8 @@ pub fn unlocked_achievements_with_revision(
         remote_unlocked,
         shop != "epic" || unavailable,
     );
+    let unlocked_list =
+        crate::self_hosted::achievements::with_unlocks_shown(unlocked_list, &server_unlocks); // fork
 
     if shop == "steam" || shop == "epic" {
         let combined = crate::self_hosted::achievements::combined(
