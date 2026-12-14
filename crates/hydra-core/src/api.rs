@@ -883,6 +883,40 @@ mod self_hosted_tests {
     }
 
     #[test]
+    fn removing_one_download_source_tells_the_server_its_url() {
+        let api = api("http://127.0.0.1:1");
+        api.db
+            .put_in(
+                hydra_db::keys::DOWNLOAD_SOURCES,
+                "AbCd",
+                &serde_json::json!({ "url": "https://x.example/a b.json" }),
+            )
+            .expect("put");
+        let server = State {
+            url: Some("https://cloud.example.com".into()),
+            capabilities: None,
+        };
+        let one = self_hosted::with_test_state(server.clone(), || {
+            self_hosted::download_sources_delete_path(&api.db, Some("AbCd"))
+        });
+        assert_eq!(
+            one,
+            "/profile/download-sources?all=false&downloadSourceId=AbCd&url=https%3A%2F%2Fx.example%2Fa+b.json"
+        );
+        let all = self_hosted::with_test_state(server, || {
+            self_hosted::download_sources_delete_path(&api.db, None)
+        });
+        assert_eq!(all, "/profile/download-sources?all=true");
+        // official Hydra gets the query v5 always sent
+        let official = self_hosted::with_test_state(State::default(), || {
+            self_hosted::download_sources_delete_path(&api.db, Some("AbCd"))
+        });
+        assert_eq!(
+            official,
+            "/profile/download-sources?all=false&downloadSourceId=AbCd"
+        );
+    }
+    #[test]
     fn a_401_from_the_server_keeps_the_session() {
         let official = test_server::serve(|_| (200, "{}".into()));
         let server = test_server::serve(|_| (401, r#"{"message":"no"}"#.into()));

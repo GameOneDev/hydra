@@ -462,6 +462,28 @@ pub fn test_url(raw: &str) -> probe::Probe {
     probe::probe(&probe::client(), &url)
 }
 
+/// `DELETE /profile/download-sources` for one source (`id`) or all of them.
+/// v5 sends the local id, which for a source added on this device is
+/// official Hydra's catalogue id; the server keeps its own ids, so while one
+/// is set up the request also carries the source's URL (read it before the
+/// local record is deleted).
+pub fn download_sources_delete_path(db: &Db, id: Option<&str>) -> String {
+    let encode =
+        |value: &str| ::url::form_urlencoded::byte_serialize(value.as_bytes()).collect::<String>();
+    let mut query = format!("all={}", id.is_none());
+    if let Some(id) = id {
+        query.push_str(&format!("&downloadSourceId={}", encode(id)));
+        let source_url = is_enabled()
+            .then(|| db.get_in::<Value>(keys::DOWNLOAD_SOURCES, id))
+            .flatten()
+            .and_then(|source| source.get("url")?.as_str().map(str::to_string));
+        if let Some(source_url) = source_url {
+            query.push_str(&format!("&url={}", encode(&source_url)));
+        }
+    }
+    format!("/profile/download-sources?{query}")
+}
+
 /// Where one request goes (`api.rs`): the table, the forced host, and the
 /// state, after the first probe when the table needs the server.
 pub(crate) fn route_request(path: &str) -> router::Route {

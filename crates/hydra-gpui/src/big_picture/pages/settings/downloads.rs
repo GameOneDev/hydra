@@ -276,11 +276,11 @@ fn sync(cx: &mut App) {
 fn remove_blocking(subscribed: bool, all: bool, id: Option<&str>) -> bool {
     if subscribed {
         let api = crate::app::api();
-        let mut query = format!("all={all}");
-        if let Some(id) = id {
-            query.push_str(&format!("&downloadSourceId={id}"));
-        }
-        let path = format!("/profile/download-sources?{query}");
+        // fork: with the source's URL for the self-hosted server
+        let path = hydra_core::self_hosted::download_sources_delete_path(
+            &crate::app::db(),
+            id.filter(|_| !all),
+        );
         std::thread::spawn(move || {
             let _ = api.delete(&path, hydra_core::api::Options::default());
         });

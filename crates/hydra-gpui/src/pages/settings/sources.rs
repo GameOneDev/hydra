@@ -182,14 +182,10 @@ impl SettingsPage {
             "sources-remove",
             move || {
                 if subscribed {
-                    let mut query = format!("all={all}");
-                    if let Some(id) = &id {
-                        query.push_str(&format!("&downloadSourceId={id}"));
-                    }
-                    let _ = api.delete(
-                        &format!("/profile/download-sources?{query}"),
-                        Options::default(),
-                    );
+                    // fork: with the source's URL for the self-hosted server
+                    let path =
+                        hydra_core::self_hosted::download_sources_delete_path(&db, id.as_deref());
+                    let _ = api.delete(&path, Options::default());
                 }
                 match &id {
                     Some(id) => {
