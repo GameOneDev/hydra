@@ -177,16 +177,18 @@ fn confirm() {
     hydra_update::health::confirm(&updater_dir(), hydra_core::config::app_version());
 }
 
-/// POST /neo/releases/health with what the updater saw, unless the user
-/// turned the reports off.
+/// POST the health reports (`HYDRA_UPDATE_HEALTH_URL`) with what the updater
+/// saw, unless the user turned the reports off or the build has no URL.
 fn send_reports(enabled: bool) {
+    // fork: only to the fork's own endpoint, never hydra-api's
+    let Some(url) = hydra_update::health_url() else {
+        return;
+    };
     let dir = updater_dir();
     let reports = hydra_update::health::take_reports(&dir);
     if reports.is_empty() || !enabled {
         return;
     }
-    let api = hydra_core::config::api_url();
-    let url = format!("{}/neo/releases/health", api.trim().trim_end_matches('/'));
     std::thread::Builder::new()
         .name("update: reports".into())
         .spawn(move || {

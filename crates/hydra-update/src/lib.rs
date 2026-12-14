@@ -1,9 +1,11 @@
 //! Hydra's auto-updater.
 //!
-//! - **Release feed** (first choice): hydra-api's `GET /neo/releases`, the
-//!   signed manifests of the newest stable release and prerelease, with the
-//!   rollout decided here ([`releases`]). `HYDRA_UPDATE_RELEASES_FEED`
-//!   overrides its URL; `off` turns it off.
+//! - **Release feed** (first choice): the signed manifests of the newest
+//!   stable release and prerelease, with the rollout decided here
+//!   ([`releases`]). Fork: its URL is `HYDRA_UPDATE_RELEASES_FEED` at build
+//!   time, overridden at run time by the same variable (`off` turns it off);
+//!   empty = no release feed. Upstream's default, hydra-api's
+//!   `GET /neo/releases`, would install official Hydra over the fork.
 //! - **Rollback** ([`health`]): the old files stay until the new build ran a
 //!   minute or quit cleanly; one that keeps dying is undone.
 //! - **Feed** (fallback, when the release feed fails): a folder (any static
@@ -54,6 +56,25 @@ fn configured(name: &str, built: &str) -> Option<String> {
     (!value.is_empty()).then_some(value)
 }
 
+/// The release feed's URL: the run-time value (`off` turns it off), else the
+/// build's. Fork: never derived from the API URL.
+fn releases_feed(runtime: Option<&str>, built: &str) -> Option<String> {
+    let value = runtime
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .unwrap_or(built.trim());
+    (!value.is_empty() && value != "off").then(|| value.to_string())
+}
+
+/// Where the updater's health reports go (`HYDRA_UPDATE_HEALTH_URL`, build
+/// time, overridable at run time); None = they aren't sent.
+pub fn health_url() -> Option<String> {
+    configured(
+        "HYDRA_UPDATE_HEALTH_URL",
+        env!("HYDRA_BUILD_HYDRA_UPDATE_HEALTH_URL"),
+    )
+}
+
 impl Config {
     pub fn from_env() -> Result<Config, String> {
         let feed_url = configured(
@@ -68,15 +89,10 @@ impl Config {
             "HYDRA_UPDATE_RELEASES_URL",
             env!("HYDRA_BUILD_HYDRA_UPDATE_RELEASES_URL"),
         );
-        let releases_feed = match std::env::var("HYDRA_UPDATE_RELEASES_FEED") {
-            Ok(url) if url.trim() == "off" => None,
-            Ok(url) if !url.trim().is_empty() => Some(url.trim().to_string()),
-            _ => {
-                let api = hydra_core::config::api_url();
-                let api = api.trim().trim_end_matches('/');
-                (!api.is_empty()).then(|| format!("{api}/neo/releases"))
-            }
-        };
+        let releases_feed = releases_feed(
+            std::env::var("HYDRA_UPDATE_RELEASES_FEED").ok().as_deref(),
+            env!("HYDRA_BUILD_HYDRA_UPDATE_RELEASES_FEED"),
+        );
         Ok(Config {
             releases_feed,
             feed_url,
@@ -271,4 +287,26 @@ pub fn check(
         file_name,
         info,
     }))
+}
+
+#[cfg(test)]
+mod fork_feed_tests {
+    use super::releases_feed;
+
+    #[test]
+    fn no_feed_unless_one_is_configured() {
+        assert_eq!(releases_feed(None, ""), None);
+        assert_eq!(releases_feed(Some("  "), ""), None);
+    }
+
+    #[test]
+    fn the_build_feed_and_its_run_time_override() {
+        let built = "https://example.test/feed.json";
+        assert_eq!(releases_feed(None, built).as_deref(), Some(built));
+        assert_eq!(
+            releases_feed(Some("https://other.test/f"), built).as_deref(),
+            Some("https://other.test/f")
+        );
+        assert_eq!(releases_feed(Some("off"), built), None);
+    }
 }

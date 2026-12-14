@@ -13,6 +13,12 @@ const KEYS: &[&str] = &[
     "HYDRA_UPDATE_PUBLIC_KEY",
     // the page the "manual only" card opens (else derived from a GitHub feed)
     "HYDRA_UPDATE_RELEASES_URL",
+    // fork: the signed release feed (the envelope of the newest stable and
+    // beta manifests); empty = no release feed. Never hydra-api's: that one
+    // carries upstream's releases.
+    "HYDRA_UPDATE_RELEASES_FEED",
+    // fork: where the updater's health reports go; empty = not sent
+    "HYDRA_UPDATE_HEALTH_URL",
 ];
 
 fn main() {
