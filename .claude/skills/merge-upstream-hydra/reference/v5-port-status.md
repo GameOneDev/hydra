@@ -30,6 +30,8 @@ Decisions made by the owner:
 | `23904ae75` | Removing the server strips the synthetic subscription from the stored user; `Session.has_real_subscription`. |
 | `6838f26f9` | Settings form: test results tied to the URL, save errors reported correctly. |
 | `0d00fe6e5` | Gates whose flow still runs on official Hydra use the real subscription (souvenirs, achievement compare/points, banner, avatar, custom-artwork reconcile, account display, title-bar mark); `subscription_gates.rs` lists each, `RealUntilPorted(cap)` for those a port switches back. |
+| `669bfaf60` | Review fixes: Big Picture own-profile artwork on the synthetic subscription; artwork reconcile also off for real subscribers while a server is set (`library_sync::can_reconcile_custom_artwork`); stale test no longer sticks "Testing…"; a late injected `/profile/me` can't restore the synthetic after removal; backoff restarts per URL. |
+| `dffcad4df` | The self-hosted log lines reach the log files (the logger drops non-`hydra*` targets); lines start with `self-hosted:`. |
 
 hydra-server (`a033f70` and earlier): CS-01 stable snapshot id, CS-10 409 on a
 stale commit, emulation `fileName` never null, download-source DELETE aliases
@@ -104,7 +106,7 @@ owner's OK.
 - [x] Status probe/monitor and title-bar pill (desktop)
 - [ ] Big Picture settings entry and status
 - [x] Routing and fail-closed capabilities
-- [x] Synthetic subscription with real carve-outs (see the gate list below)
+- [x] Synthetic subscription with real carve-outs (`self_hosted/subscription_gates.rs`)
 - [ ] Cloud saves v2 (+epic, +recompilation) and cloud-saves-by-default
 - [ ] Cloud Save Manager (v2 versions, restore a kept version, legacy list/delete/restore)
 - [x] ~~Save sharing~~ (dropped)
@@ -126,6 +128,26 @@ owner's OK.
 - [ ] Updater to the fork's feed, including a Windows ARM64 channel
 - [ ] Win ARM64 and macOS builds (CI job exists; never run)
 - [ ] README
+
+## Still owed from Steps 1 and 3
+- The Rust e2e harness (`tests/e2e/README.md` in hydra-server says so): no v5
+  launcher request has reached a real hydra-server with a real official
+  token. Cloud saves, emulation saves and download sources are routed but
+  unproven end to end. Only the probe, the settings panel and the status
+  pill were checked in the running app, against a local server.
+- On a URL change the user is fetched again, but the library and the
+  download sources are not re-synced.
+- That the v5 import (`hydra-db/src/import.rs`) carries `selfHostedCloudUrl`
+  over from a v4 install is assumed, not checked.
+- hydra-server's README says the launcher mirrors
+  `/profile/games/achievements` to both servers. v5 doesn't yet (Step 4).
+
+## Running CI for the first time
+GitHub Actions is disabled on GameOneDev/hydra. Once the owner enables it:
+dispatch `torrent-bridge-prebuilt.yml` on this branch first (it commits the
+missing `arm64-osx`, `x64-osx` and `arm64-windows-static` bridges), then
+`build.yml`. Until those prebuilts exist the macOS and Windows ARM64 jobs
+fail in hydra-torrent's build script (they are `continue-on-error`).
 
 ## Open findings from the review of this branch (deferred)
 - `api.rs` `send()` and the three hand-rolled senders take the official
