@@ -1127,16 +1127,19 @@ impl ProfilePage {
             })
         };
         // fork: the custom artwork (stored on the self-hosted server) follows
-        // the synthetic subscription for the own profile, and shows for
-        // another user whose library has artwork on the server
+        // the synthetic subscription for the own profile; another user's
+        // recent games show it when their library has artwork on the
+        // server, and their carousel row by row
         let prefer_custom = if own {
             crate::services::library_sync::has_active_subscription()
         } else {
             subscribed
-                || data.remote_library.as_ref().is_some_and(|(rows, _)| {
-                    hydra_core::self_hosted::artwork::has_server_artwork(rows)
-                })
         };
+        let recent_custom = prefer_custom
+            || (!own
+                && data.remote_library.as_ref().is_some_and(|(rows, _)| {
+                    hydra_core::self_hosted::artwork::has_server_artwork(rows)
+                }));
 
         // the profile's games: the own library grouped (not concealed), or
         // the other user's remote library
@@ -1161,7 +1164,7 @@ impl ProfilePage {
                 .unwrap_or(0.)
         };
         let activity: Vec<sections::Activity> = if own {
-            recent_games(&library_rows, prefer_custom)
+            recent_games(&library_rows, recent_custom)
         } else {
             let remote = data.remote_recent.clone().unwrap_or_default();
             let source: Vec<Presentation> = if remote.is_empty() {
@@ -1169,11 +1172,11 @@ impl ProfilePage {
             } else {
                 remote.iter().filter_map(remote_presentation).collect()
             };
-            recent_games(&source, prefer_custom)
+            recent_games(&source, recent_custom)
         };
         let carousel_rows: Vec<Presentation> = library_rows
             .iter()
-            .map(|row| carousel_presentation(row, prefer_custom))
+            .map(|row| server_artwork_presentation(row, prefer_custom)) // fork
             .collect();
 
         // the souvenirs
@@ -2462,6 +2465,29 @@ fn play_time_amount(language: &str, seconds: f64) -> String {
 /// A library row as a profile carousel game: with Hydra Cloud the custom
 /// cover (library, then cover) leads; without it the selected artwork is
 /// stripped, the custom pictures and the achievement counts are left out.
+/// Fork: [`carousel_presentation`], keeping the custom artwork of a row whose
+/// artwork came from the self-hosted server for a viewer without a
+/// subscription (its achievement counts stay hidden).
+fn server_artwork_presentation(row: &Presentation, subscribed: bool) -> Presentation {
+    let marked = row
+        .game
+        .get(hydra_core::self_hosted::artwork::MARK)
+        .and_then(Value::as_bool)
+        == Some(true);
+    if subscribed || !marked {
+        return carousel_presentation(row, subscribed);
+    }
+    let presented = carousel_presentation(row, true);
+    let mut map = (*presented.game.0).clone();
+    for key in ["achievementCount", "unlockedAchievementCount"] {
+        map.insert(key.into(), Value::Null);
+    }
+    Presentation {
+        game: LibraryGame(std::sync::Arc::new(map)),
+        ..presented
+    }
+}
+
 fn carousel_presentation(row: &Presentation, subscribed: bool) -> Presentation {
     let mut map = (*row.game.0).clone();
     let get = |m: &serde_json::Map<String, Value>, k: &str| {

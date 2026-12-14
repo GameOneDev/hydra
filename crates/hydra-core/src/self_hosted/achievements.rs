@@ -105,7 +105,8 @@ pub fn merge_rows(official: Vec<Value>, server: &[Value], wants: Wants) -> Vec<V
     rows
 }
 
-/// Which of the server's data this game's page takes.
+/// Which of the server's data this game's page takes (none while the
+/// server's last probe failed). Worker threads.
 pub fn wants(db: &Db, user_id: &str, shop: &str, object_id: &str) -> Wants {
     if shop == "epic" || shop == "custom" || user_id.is_empty() {
         return Wants {
@@ -114,8 +115,8 @@ pub fn wants(db: &Db, user_id: &str, shop: &str, object_id: &str) -> Wants {
         };
     }
     Wants {
-        images: super::offers(IMAGES_FEATURE),
-        unlocks: super::offers(UNLOCKS_FEATURE)
+        images: super::offers_answering(IMAGES_FEATURE),
+        unlocks: super::offers_answering(UNLOCKS_FEATURE)
             && !crate::subscription::has_real_active_subscription(db)
             && !super::mirror::reset_pending(user_id, &keys::game(shop, object_id)),
     }
@@ -252,7 +253,9 @@ pub fn combined(
     options: Options,
 ) -> Result<Value, ApiError> {
     let official = api.get(path, query, options);
-    if official.as_ref().is_ok_and(|v| groups(v).is_some()) || !super::offers(COMBINED_FEATURE) {
+    if official.as_ref().is_ok_and(|v| groups(v).is_some())
+        || !super::offers_answering(COMBINED_FEATURE)
+    {
         return official;
     }
     let value = |key: &str| {

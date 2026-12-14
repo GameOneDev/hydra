@@ -567,6 +567,7 @@ pub fn delete_cloud(api: &HydraApi, shop: &str, object_id: &str, asset_type: &st
         ),
         Options::default(),
     );
+    crate::self_hosted::artwork::delete_on_official(api, shop, object_id, kind(asset_type)); // fork
 }
 
 /// Subscribers: upload URL, PUT the bytes, then point the artwork at the

@@ -712,10 +712,7 @@ pub fn update_profile(
             }
         }
     }
-    if removing_banner {
-        crate::self_hosted::banner::mirror_removal(api); // fork
-    }
-    crate::self_hosted::banner::patch_profile(api, payload, server_banner) // fork
+    crate::self_hosted::banner::patch_profile(api, payload, server_banner, removing_banner) // fork
 }
 
 /// The cached user details after an update: they keep the fields

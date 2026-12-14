@@ -4,10 +4,13 @@
 //! it there (the router sends the artwork writes), and reads it back here:
 //!
 //! - the own library (`GET /profile/games/artwork`) in the library merge:
-//!   the server's image wins, official's stays the fallback, and with
-//!   neither the field is null (a removal on another device reaches this
-//!   one). Only then does the merge reconcile custom artwork with a server
-//!   set (a failed read changes nothing).
+//!   the server's image wins; with neither the field is null (a removal on
+//!   another device reaches this one). Official's image is the fallback for
+//!   a real subscriber only, whose artwork deletes go to official too
+//!   ([`delete_on_official`]); for anyone else official's stale image is
+//!   left out of the merge (the local one stays), or a removal would come
+//!   back from it. Only then does the merge reconcile custom artwork with a
+//!   server set (a failed read changes nothing).
 //! - someone's library on their profile (`GET /profile/games/artwork/{id}`):
 //!   a server image replaces official's, nothing else changes.
 
@@ -68,22 +71,40 @@ pub fn parse(body: &Value) -> Option<ArtworkMap> {
 }
 
 /// The own library: the server's image, else official's, else null.
-pub fn apply_own(rows: &mut [Value], map: &ArtworkMap) {
+pub fn apply_own(rows: &mut [Value], map: &ArtworkMap, keep_official: bool) {
     for row in rows {
         let server = key_of(row).and_then(|key| map.get(&key));
         let Some(fields) = row.as_object_mut() else {
             continue;
         };
         for (kind, field) in FIELDS {
-            let value = match server.and_then(|s| s.get(kind)) {
-                Some(url) => Value::String(url.clone()),
-                None => match fields.get(field) {
-                    Some(Value::String(s)) => Value::String(s.clone()),
-                    _ => Value::Null,
-                },
-            };
-            fields.insert(field.to_string(), value);
+            if let Some(url) = server.and_then(|s| s.get(kind)) {
+                fields.insert(field.to_string(), Value::String(url.clone()));
+                continue;
+            }
+            let official = matches!(fields.get(field), Some(Value::String(s)) if !s.is_empty());
+            if !official {
+                fields.insert(field.to_string(), Value::Null);
+            } else if !keep_official {
+                fields.remove(field);
+            }
         }
+    }
+}
+
+/// A real subscriber's artwork delete, which the router sent to the
+/// server, goes to official Hydra too (the request v5 sends without a
+/// server), so official's copy can't bring the image back.
+pub fn delete_on_official(api: &HydraApi, shop: &str, object_id: &str, kind: &str) {
+    if !super::offers(FEATURE) || !crate::subscription::has_real_active_subscription(api.db()) {
+        return;
+    }
+    let path = format!("/profile/games/{shop}/{object_id}/artwork/{kind}");
+    let deleted = super::router::with_target(super::router::Target::Official, || {
+        api.delete(&path, Options::default())
+    });
+    if let Err(error) = deleted {
+        log::warn!("self-hosted: couldn't delete official's copy of the artwork: {error}");
     }
 }
 
@@ -131,7 +152,8 @@ pub fn overlay_own_library(api: &HydraApi, rows: &mut [Value]) -> bool {
     match api.get("/profile/games/artwork", &[], options) {
         Ok(body) => match parse(&body) {
             Some(map) => {
-                apply_own(rows, &map);
+                let real = crate::subscription::has_real_active_subscription(api.db());
+                apply_own(rows, &map, real);
                 true
             }
             None => {
@@ -159,6 +181,9 @@ pub fn reconciling<'a>(ctx: &MergeContext<'a>, overlaid: bool) -> MergeContext<'
 }
 
 const CACHE_TTL: Duration = Duration::from_secs(30);
+/// A failed read is kept only this long (so a dead server doesn't hold
+/// every page of a profile, and a live one is asked again soon).
+const FAILED_TTL: Duration = Duration::from_secs(5);
 
 /// The last user's artwork (v4 kept it 30 s), shared by a profile's pages.
 struct Cached {
@@ -171,10 +196,11 @@ struct Cached {
 static CACHE: Mutex<Option<Cached>> = Mutex::new(None);
 
 /// `user_id`'s artwork on the server (`None`: no server offering it,
-/// signed out, or the read failed). Cached 30 s, real answers only.
+/// signed out, or the read failed). Cached 30 s (a failure 5 s); skipped
+/// while the server's last probe failed. Worker threads.
 pub fn for_user(api: &HydraApi, user_id: &str) -> Option<ArtworkMap> {
     let server = super::url()?;
-    if !super::offers(FEATURE) || !api.is_logged_in() || user_id.is_empty() {
+    if !api.is_logged_in() || user_id.is_empty() || !super::offers_answering(FEATURE) {
         return None;
     }
     {
@@ -182,7 +208,12 @@ pub fn for_user(api: &HydraApi, user_id: &str) -> Option<ArtworkMap> {
         if let Some(c) = cache.as_ref()
             && c.server == server
             && c.user_id == user_id
-            && c.at.elapsed() < CACHE_TTL
+            && c.at.elapsed()
+                < if c.map.is_some() {
+                    CACHE_TTL
+                } else {
+                    FAILED_TTL
+                }
         {
             return c.map.clone();
         }
@@ -261,9 +292,16 @@ mod tests {
                    "customIconUrl": "https://official/icon.png"}),
             json!({"shop": "steam", "objectId": 440, "customLogoImageUrl": null}),
         ];
-        apply_own(&mut rows, &parse(&artwork()).unwrap());
+        let both = rows.clone();
+        apply_own(&mut rows, &parse(&artwork()).unwrap(), true);
         assert_eq!(rows[0]["customLibraryImageUrl"], "https://s/620-grid.png");
         assert_eq!(rows[0]["customIconUrl"], "https://official/icon.png");
+        // without a real subscription official's image is left out (the
+        // local one stays): a removal made on the server can't come back
+        let mut other = both;
+        apply_own(&mut other, &parse(&artwork()).unwrap(), false);
+        assert!(other[0].get("customIconUrl").is_none());
+        assert_eq!(other[0]["customLogoImageUrl"], Value::Null);
         assert_eq!(rows[0]["customLogoImageUrl"], Value::Null);
         assert_eq!(
             rows[1]["customLibraryHeroImageUrl"],

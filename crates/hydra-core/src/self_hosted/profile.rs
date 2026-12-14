@@ -22,9 +22,14 @@ fn options() -> Options {
     }
 }
 
-/// A server is set, has answered, and the viewer is signed in.
+/// A server is set and answering (after its first probe), and the viewer
+/// is signed in. Worker threads only.
 fn can_ask(api: &HydraApi) -> bool {
-    super::is_enabled() && super::has_capabilities() && api.is_logged_in()
+    if !super::is_enabled() || !api.is_logged_in() {
+        return false;
+    }
+    super::wait_for_first_probe();
+    super::has_capabilities() && super::status().error.is_none()
 }
 
 /// `user_id` is on the viewer's server (`GET /profile/members/{id}`).
@@ -63,6 +68,9 @@ pub fn filled(api: &HydraApi, user_id: &str, mut profile: Value) -> Value {
 /// `/profile/me` doesn't know it).
 pub fn with_banner_of(me: Option<Value>, profile: Option<&Value>) -> Option<Value> {
     let mut me = me?;
+    if !super::is_enabled() {
+        return Some(me);
+    }
     let banner = |v: &Value| {
         v.get("backgroundImageUrl")
             .and_then(Value::as_str)
@@ -92,7 +100,10 @@ pub fn fill_stats(api: &HydraApi, user_id: &str, query: &[(&str, String)], stats
     let missing = stats
         .get("unlockedAchievementSum")
         .is_none_or(Value::is_null);
-    if !missing || !stats.is_object() || !super::offers("achievements") || !api.is_logged_in() {
+    if !missing || !stats.is_object() || !api.is_logged_in() {
+        return;
+    }
+    if !super::offers_answering("achievements") {
         return;
     }
     match api.get(
@@ -164,14 +175,21 @@ mod tests {
         let own = json!({"id": "u1", "backgroundImageUrl": "https://cloud/b.png"});
         let other = json!({"id": "u2", "backgroundImageUrl": "https://cloud/o.png"});
         let with = |p: &Value| with_banner_of(Some(me.clone()), Some(p)).unwrap();
-        assert_eq!(with(&own)["backgroundImageUrl"], "https://cloud/b.png");
-        assert_eq!(with(&other)["backgroundImageUrl"], Value::Null);
-        let official = json!({"id": "u1", "backgroundImageUrl": "https://official/b.png"});
-        assert_eq!(
-            with_banner_of(Some(official.clone()), Some(&own)).unwrap(),
-            official
-        );
-        assert!(with_banner_of(None, Some(&own)).is_none());
+        // no server: the details as they are
+        with_test_state(State::default(), || {
+            assert_eq!(with(&own)["backgroundImageUrl"], Value::Null);
+        });
+        let server = test_server::server_state("https://cloud.example.com", &[]);
+        with_test_state(server, || {
+            assert_eq!(with(&own)["backgroundImageUrl"], "https://cloud/b.png");
+            assert_eq!(with(&other)["backgroundImageUrl"], Value::Null);
+            let official = json!({"id": "u1", "backgroundImageUrl": "https://official/b.png"});
+            assert_eq!(
+                with_banner_of(Some(official.clone()), Some(&own)).unwrap(),
+                official
+            );
+            assert!(with_banner_of(None, Some(&own)).is_none());
+        });
     }
 
     #[test]

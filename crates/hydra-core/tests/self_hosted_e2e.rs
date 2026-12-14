@@ -95,7 +95,9 @@ fn custom_artwork_comes_back_for_the_library_and_for_other_users() {
     ];
     assert!(artwork::overlay_own_library(&owner.api, &mut rows));
     assert_eq!(rows[0]["customLibraryImageUrl"], url.as_str());
-    assert_eq!(rows[0]["customIconUrl"], "https://official/icon.png");
+    // no real subscription: official's stale image is left out of the
+    // merge (the local one stays)
+    assert!(rows[0].get("customIconUrl").is_none(), "{rows:?}");
     assert_eq!(rows[0]["customLogoImageUrl"], Value::Null);
 
     // another user of the server sees it on the owner's profile
@@ -164,7 +166,17 @@ fn a_banner_without_a_real_subscription_lives_on_the_server() {
     assert_eq!(filled["backgroundImageUrl"], url.as_str());
     assert!(profile::is_marked_member(&filled));
 
-    banner::mirror_removal(&env.api);
+    // the removal: deleted on the server, no official PATCH (the stub
+    // refuses one)
+    let answer = update_profile(
+        &env.api,
+        &reqwest::blocking::Client::new(),
+        serde_json::Map::new(),
+        ImageChange::Keep,
+        ImageChange::Remove,
+    )
+    .expect("removed on the server");
+    assert_eq!(answer["backgroundImageUrl"], Value::Null);
     assert_eq!(banner::fallback(&env.api, &env.user_id), None);
 }
 

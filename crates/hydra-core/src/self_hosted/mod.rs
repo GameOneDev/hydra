@@ -261,6 +261,14 @@ pub fn offers_after_probe(feature: &str) -> bool {
     offers(feature)
 }
 
+/// [`offers_after_probe`], unless the server's last probe failed: the
+/// fork's optional reads on the way to a page (profile fills, read-backs)
+/// skip a server known to be down instead of holding the page for their
+/// timeouts. Worker threads only.
+pub fn offers_answering(feature: &str) -> bool {
+    offers_after_probe(feature) && status().error.is_none()
+}
+
 /// See [`State::has_capabilities`].
 pub fn has_capabilities() -> bool {
     state().has_capabilities()
