@@ -369,11 +369,22 @@ pub fn link_detected(db: &Db, api: &HydraApi) -> Linked {
     if ids.is_empty() || paths.libraries.is_empty() {
         return Linked::default();
     }
-    // the catalogue fallback reads the executables store, which the
-    // library sync may not have filled yet
+    let resolver = SteamResolver::new(&paths, ids.clone());
+    let mut linked = link_launch_through_steam(db, &paths.libraries, &resolver);
+    if linked.unresolved == 0 {
+        return linked;
+    }
+    // the catalogue fallback reads the executables store: signed in, the
+    // library sync fills it (wait for it, as the watcher does, bounded by
+    // the store's own wait), then ask for what it lacks, and try again
+    while executables::is_waiting_for_library(api) {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
     executables::ensure_games(api, ids.iter().map(String::as_str), false);
-    let resolver = SteamResolver::new(&paths, ids);
-    link_launch_through_steam(db, &paths.libraries, &resolver)
+    let again = link_launch_through_steam(db, &paths.libraries, &resolver);
+    linked.linked.extend(again.linked);
+    linked.unresolved = again.unresolved;
+    linked
 }
 
 #[cfg(test)]

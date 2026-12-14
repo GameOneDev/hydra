@@ -30,12 +30,24 @@ pub const GAME_ICON_SIZE: u32 = 12;
 #[derive(Default)]
 pub struct OnlineFriends {
     pub friends: Vec<UserFriend>,
+    /// The session (`HydraApi::auth_generation`) the list was fetched for.
+    auth: u64,
     /// Loaded pictures by URL (avatars and game icons).
     pub images: HashMap<String, Arc<RenderImage>>,
     requested: std::collections::HashSet<String>,
 }
 
 impl OnlineFriends {
+    /// The friends to draw in the session `auth`: none from another one (a
+    /// sign-out or another account's sign-in never shows the last list).
+    pub fn shown(&self, auth: u64) -> &[UserFriend] {
+        if self.auth == auth {
+            &self.friends
+        } else {
+            &[]
+        }
+    }
+
     /// The picture at `url`, asked for once.
     pub fn image(&self, url: Option<&str>) -> Option<Arc<RenderImage>> {
         self.images.get(url?).cloned()
@@ -93,8 +105,9 @@ pub fn on_online_count(count: u32, cx: &mut App) {
         g.get()
     });
     let api = app::api();
+    let auth = api.auth_generation();
     if next(count, api.is_logged_in()) == Next::Clear {
-        set(&entity, Vec::new(), cx);
+        set(&entity, Vec::new(), auth, cx);
         return;
     }
     if hydra_core::test_mode::skip("online friends (GET /profile/friends)") {
@@ -113,8 +126,12 @@ pub fn on_online_count(count: u32, cx: &mut App) {
             .and_then(|answer| serde_json::from_value::<ProfileFriends>(answer).ok())
         },
         move |page, cx| {
-            // a newer count was reported, or the session ended meanwhile
-            if GENERATION.with(Cell::get) != generation || !app::api().is_logged_in() {
+            // a newer count was reported, or the session ended (or another
+            // account signed in) meanwhile
+            if GENERATION.with(Cell::get) != generation
+                || !app::api().is_generation_current(auth)
+                || !app::api().is_logged_in()
+            {
                 return;
             }
             // a failed request keeps what is shown; the next count retries
@@ -122,17 +139,18 @@ pub fn on_online_count(count: u32, cx: &mut App) {
             let Some(state) = self::entity(cx) else {
                 return;
             };
-            set(&state, online_only(page.friends), cx);
+            set(&state, online_only(page.friends), auth, cx);
         },
     );
 }
 
-fn set(entity: &Entity<OnlineFriends>, friends: Vec<UserFriend>, cx: &mut App) {
+fn set(entity: &Entity<OnlineFriends>, friends: Vec<UserFriend>, auth: u64, cx: &mut App) {
     let mut wanted = Vec::new();
     entity.update(cx, |state, cx| {
-        if state.friends == friends {
+        if state.friends == friends && state.auth == auth {
             return;
         }
+        state.auth = auth;
         for friend in &friends {
             let avatar = friend
                 .profile_image_url
@@ -190,6 +208,17 @@ mod tests {
         ];
         let ids: Vec<_> = online_only(page).into_iter().map(|f| f.id).collect();
         assert_eq!(ids, ["a", "e"]);
+    }
+
+    #[test]
+    fn a_list_shows_only_in_the_session_it_was_fetched_for() {
+        let state = OnlineFriends {
+            friends: vec![friend("a", Some(true), false)],
+            auth: 4,
+            ..Default::default()
+        };
+        assert_eq!(state.shown(4).len(), 1);
+        assert!(state.shown(5).is_empty());
     }
 
     #[test]

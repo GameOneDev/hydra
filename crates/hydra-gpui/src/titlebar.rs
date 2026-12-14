@@ -824,7 +824,8 @@ impl Render for TitleBar {
             });
 
         // fork: the online friends bar, left of the self-hosted pill
-        let friends_bar = crate::online_friends_bar::render(self.signed_in, window, cx);
+        let friends_bar =
+            crate::online_friends_bar::render(self.signed_in, self.sidebar_width(), window, cx);
         div()
             .id("title-bar")
             .relative()
@@ -847,11 +848,7 @@ impl Render for TitleBar {
             .child(
                 div()
                     .flex_1()
-                    .min_w(px(if friends_bar.is_some() {
-                        crate::online_friends_bar::SEARCH_ROOM // fork
-                    } else {
-                        64.
-                    }))
+                    .min_w(px(64.))
                     .h_full()
                     .flex()
                     .items_center()

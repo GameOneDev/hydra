@@ -5,8 +5,11 @@
 //! [`crate::services::online_friends`]; signed out or with nobody online
 //! the bar is not drawn.
 //!
-//! The bar takes at most half the window and never squeezes the search
-//! under [`SEARCH_ROOM`]: past that it scrolls sideways (wheel included).
+//! The bar takes at most half the window and only the room left beside the
+//! brand, a search of [`SEARCH_ROOM`] and the buttons on the right
+//! ([`max_width`]): past that it scrolls sideways (wheel included), and
+//! with too little room it isn't drawn. It never widens the title bar: it
+//! can shrink to nothing, and the search keeps upstream's minimum.
 
 use gpui::{
     App, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
@@ -20,6 +23,18 @@ use crate::theme::{self, hex, white};
 
 /// The room the search keeps beside the bar (v4 4cacf591d).
 pub const SEARCH_ROOM: f32 = 260.;
+/// What the title bar's right side takes at most (the self-hosted pill,
+/// feedback, Big Picture, the window buttons, margins): an estimate.
+const RIGHT_SIDE: f32 = 440.;
+/// Less room than this and the bar isn't drawn.
+const MIN_ROOM: f32 = 60.;
+
+/// The bar's widest, in a window `window_width` wide whose brand (as wide
+/// as the sidebar) is `brand_width`; None when there is too little room.
+fn max_width(window_width: f32, brand_width: f32) -> Option<f32> {
+    let room = (window_width - brand_width - SEARCH_ROOM - RIGHT_SIDE).min(window_width * 0.5);
+    (room >= MIN_ROOM).then_some(room)
+}
 
 /// v4's game colour (#4ade80).
 const PLAYING: u32 = 0x4ade80;
@@ -71,17 +86,23 @@ fn tip(friend: &hydra_core::chat::UserFriend) -> gpui::SharedString {
 }
 
 /// The bar, or None when there is nothing to show.
-pub fn render(signed_in: bool, window: &Window, cx: &App) -> Option<impl IntoElement> {
+pub fn render(
+    signed_in: bool,
+    brand_width: f32,
+    window: &Window,
+    cx: &App,
+) -> Option<impl IntoElement> {
     if !signed_in {
         return None;
     }
+    let max_width = max_width(f32::from(window.viewport_size().width), brand_width)?;
     let state = online_friends::entity(cx)?;
     let state = state.read(cx);
-    if state.friends.is_empty() {
+    let friends = state.shown(crate::app::api().auth_generation());
+    if friends.is_empty() {
         return None;
     }
-    let max_width = (f32::from(window.viewport_size().width) * 0.5).max(0.);
-    let items = state.friends.iter().map(|friend| {
+    let items = friends.iter().map(|friend| {
         let avatar = div()
             .relative()
             .flex_none()
@@ -172,7 +193,17 @@ pub fn render(signed_in: bool, window: &Window, cx: &App) -> Option<impl IntoEle
 
 #[cfg(test)]
 mod tests {
-    use super::split;
+    use super::{max_width, split};
+
+    #[test]
+    fn the_bar_takes_only_the_room_left() {
+        // a wide window: half of it at most, or what's left
+        assert_eq!(max_width(3000., 250.), Some(1500.));
+        assert_eq!(max_width(1600., 250.), Some(650.));
+        // the minimum window with a wide sidebar: no bar
+        assert_eq!(max_width(1024., 450.), None);
+        assert_eq!(max_width(1024., 250.), Some(74.));
+    }
 
     #[test]
     fn a_session_counts_at_least_a_minute() {

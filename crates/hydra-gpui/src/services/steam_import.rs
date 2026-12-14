@@ -133,6 +133,11 @@ pub fn import(cx: &mut App) {
             } else {
                 toast::warning(tr("library.import_steam_games_none_found"), cx);
             }
+            if added == 0 && imported.failed > 0 {
+                // the warning toast said it; "no results" would be wrong
+                cx.refresh_windows();
+                return;
+            }
             let (title, description) = if added > 0 {
                 (
                     "notifications.steam_import_complete_title",

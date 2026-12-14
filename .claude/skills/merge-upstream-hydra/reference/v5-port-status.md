@@ -38,46 +38,108 @@ stale commit, emulation `fileName` never null, download-source DELETE aliases
 (`all`, `downloadSourceId`), souvenir shop repair, catalogue enrichment,
 version 5.0.1. The server must be deployed before any fork v5 release.
 
-## Routing today (`self_hosted/router.rs`)
+## Routing (`self_hosted/router.rs`)
 
-A request goes to the server only when its whole flow runs there:
-- `/profile/cloud-saves/*` (capability `cloud-saves-v2`)
-- `/profile/emulation-saves*`
-- `/profile/download-sources*`
-- `/profile/games/{shop}/{id}/artwork*` writes and `GET /profile/games/artwork`
-- rows v5 doesn't call yet: banner(s), hidden-games, playtime, stats, members,
-  game-links, hd-screenshots
+A request goes to the server only when its whole flow runs there, matched by
+exact path shape:
+- `Feature` (the server when one is set and offers it, else official):
+  `/profile/cloud-saves/*` (`cloud-saves-v2`), `/profile/emulation-saves*`,
+  `/profile/download-sources*`, `/profile/games/{shop}/{id}/artwork*`
+  (`custom-artwork`).
+- `ServerOnly` (refused, never sent to official, without a server that
+  offers it; forcing official refuses them too): all-snapshots and snapshots
+  by id (`cloud-saves-v2`), `/profile/games/artifacts*`
+  (`cloud-saves-legacy`), `/profile/games/artwork[/{userId}]`, banner(s),
+  hidden-games, playtime, stats and `/profile/achievements/{userId}`
+  (`achievements`), members, game-links (`achievements-combined`),
+  hd-screenshots (`screenshots-hd`).
+- Dual writes and server-only reads of a path official also has go through
+  `router::with_target(Target::SelfHosted, ..)`: the achievements mirror
+  (`self_hosted/mirror.rs`), the souvenir host (`self_hosted/souvenirs.rs`,
+  chosen in `route_request`), the banner presign (`self_hosted/banner.rs`).
+- The gate for any new fork call is `self_hosted::offers(cap)` (UI),
+  `offers_after_probe` (workers) or `offers_answering` (also skips a server
+  whose last probe failed). `supports()` alone is true with no server.
+- Server requests have their own `api_gate` slots (4, 2 background), so a
+  slow server never holds official's.
 
-Deliberately official until their port adds the mirrors:
-- Souvenirs.
-- `GET /users/{me}/games/achievements`. The server only learns of unlocks from
-  `PUT /profile/games/achievements`, which must keep reaching official Hydra.
-- `POST /presigned-urls/background-image`. Its URL is saved by official
-  `PATCH /profile`.
+Gate registry (`self_hosted/subscription_gates.rs`): `Real` (official-only
+features), `RealOrServer(cap)` (the ported features), `RealUntilPorted` is no
+longer used by any gate. After every upstream merge, check each new
+subscription reader against it.
 
-The gates for these features use the real subscription for now
-(`self_hosted/subscription_gates.rs`, `Needs::RealUntilPorted`): when a port
-lands, switch its gates back to the synthetic subscription
-(`Session.has_subscription`, `library_sync::has_active_subscription`,
-`hydra_core::subscription::has_active_subscription`).
+## Step 4: feature ports (done)
 
-## Step 4: feature ports (one commit each, gated on the capability)
+| Commit | What |
+| --- | --- |
+| `31325c4e3` | Foundation: ServerOnly router rows, `offers*`, capabilities kept through a failed re-probe, server `api_gate` slots, test harness (`HydraApi::for_tests`, `test_server`), `ServerChange` hooks, Rust e2e tests (`#[ignore]`). |
+| `32c1c6ddb` | Download sources registered on official and re-keyed; hidden-games mirror and v4 migration; library/download-source resync on a server or feature change. |
+| `ea88107a4` `59e624b5e` `78294be57` | Cloud saves: per-shop v2 features, emulation saves hidden without the feature, Cloud Save Manager (desktop Settings > Cloud saves: v2 snapshots and kept versions; v1 list, unpin, delete, restore with Ludusavi mapping), review fixes. |
+| `b426db03c` | Custom artwork overlay: own library merge, others' profiles, Big Picture. |
+| `5e4364241` `facdca243` | Banner on the server, `/profile/banners/{id}` fallback, same-server member badge, achievement sum from `/profile/stats/{id}`, review fixes. |
+| `89f3357dd` `987436294` `3bad3a9dd` | Achievements: mirror worker (watcher sync, reset, Steam, Epic, game links), reset checkbox "Also delete souvenirs" (desktop and BP), server read-back of unlocks and images, combined fallback, >10 unlocks collapse to one notice, BP recent achievements, review fixes. |
+| `b71dccf1a` `5389546fc` | Souvenirs: upload host (Server / Official / Hold / NoSubscription), list server-first, writes follow the listing host, visibility mirror, gates `RealOrServer("souvenirs")`, review fixes. |
+| `0d2d52bfb` `b937703ac` | Playtime mirror (after official accepted, own thread, quit waits ≤ 2 s), untracked Steam/Epic time, 13-week heatmap; 1080p HD screenshot copies with a delete queue; review fixes. |
+| `8624b4491` `8fcb1fc5d` | Sidebar pins the running game; online friends bar in the title bar (one `/profile/friends?take=50` only when the online count > 0). |
+| `567f0999a` `371524ae1` | Steam: v4 `launchThroughSteam` games get their executable at startup; unresolved ones keep a `steam://rungameid` fallback; one-click Steam import button (every OS); review fixes. |
+| `72291c31f` | Steam playtime of marked games from `localconfig.vdf`; Hydra stops counting its own time for them when run from the Steam library. |
+| `a6758ece1` `c6053d96a` | Big Picture self-hosted settings, a section at the end of the Integrations tab (status, URL via the virtual keyboard, test, save, check again, remove). |
 
-| Feature | Hook points in v5 | Capability |
-| --- | --- | --- |
-| Cloud saves v2 | `hydra-cloud-save/src/ctx.rs` gates follow the injected subscription plus per-shop capabilities (`-epic`, `-recompilation`); `enableCloudSavesByDefault`; settings snapshot manager (list, delete, restore a kept version) and legacy backups list/delete/restore | `cloud-saves-v2*` |
-| Emulation saves | routed; gates `emulation_saves/mod.rs`, `memory_cards.rs`, BP `game_settings/mod.rs` | `emulation-saves` |
-| Download sources | routed; re-register synced URLs on official `/download-sources` | `download-sources` |
-| Custom artwork | overlay `GET /profile/games/artwork` (server) into the library merge (`hydra-core/src/library_sync.rs`, `CUSTOM_ASSETS`, `reconcile_custom_asset`). Until then the reconcile must not run on the synthetic subscription (an official null would overwrite server-only artwork). Others' artwork: `/artwork/{userId}`. | `custom-artwork` |
-| Banners | route the background presign to the server without a real subscription; `PATCH /profile` retry without the banner; DELETE mirror; `/profile/banners/{id}` fallback in profile + BP | `banners` |
-| Achievements | after the official `PUT /profile/games/achievements` (`achievement_watcher.rs` ~1715, `souvenir_worker/host.rs` `synchronize`), mirror to the server with `router::with_target(Target::SelfHosted, ..)` including `shop/objectId/hasActiveSteamImport`; reset mirror (`option_actions.rs` ~492); Steam/Epic mirrors; combined fallback (`achievements.rs` ~207) + `PUT /profile/game-links` | `achievements`, `achievements-combined` |
-| Souvenirs | needs the achievements mirror first: the server's PUT claims the reservation. Then route presign/list/visibility to the server (own user only), the server copy carries the souvenir claim, the official copy drops it. Gates = real or (server and `souvenirs`). Paused records stamped with the synthetic expiry (2999) never auto-resume (`souvenir_worker/mod.rs` ~1113); stamp `None` or resume on the capability coming back. | `souvenirs` |
-| Hidden games | mirror after `set_visibility` (`library_actions.rs` ~329); reconcile in the library merge honouring v4's `self-hosted-hidden-games-migration` sublevel | `hidden-games` |
-| Playtime + heatmap | mirror POST after `watcher.rs` ~989 (+ untracked Steam/Epic sessions); 13-week heatmap on the profile | `playtime` |
-| Profile stats / badge | fill `unlockedAchievementSum` from `/profile/stats/{id}`; same-server badge via `/profile/members/{id}` | none |
-| HD screenshots | after `upload.rs` ~629 (STANDARD tier, no real subscription) upload the 1080p copy with backoff state; URL rewrite on screenshot GETs; visibility/delete mirror | `screenshots-hd` |
-| Steam import | library action (`library.rs` ~1393) with `steam_apps.rs`; `launchThroughSteam` via `steam_protocol.rs`; Steam playtime from `localconfig.vdf` | none |
-| Friends bar / sidebar | online friends bar in the title bar (`hydra_core::chat::ProfileFriends`); pin the running game in the sidebar | none |
+hydra-server (same branch): `DELETE /profile/games/achievements/{id}?removeSouvenirs=true`
+deletes the game's souvenirs and their images; without the parameter v4
+launchers keep today's behaviour.
+
+### Deliberate decisions (official requests stay as v5 sends them)
+- Banner: the server's URL never goes to official; official's `PATCH /profile`
+  is skipped when nothing else is left; a removal without a real
+  subscription sends only the server's DELETE.
+- Cloud Save Manager: server-only, shown only while a server is set.
+- A non-subscriber's own unlocks are read back from the server (display
+  only: kept out of the watcher's memory store, never uploaded to official).
+- Epic mirror keeps v4's `externalId` names.
+- Legacy (v1) backups: list, unpin, delete, restore. Creating and renaming
+  them, and the legacy automatic sync, are dropped.
+- Steam-managed (marked) games run from the Steam library don't count Hydra
+  playtime (v4 never did); their session time still reaches the heatmap.
+- Save sharing: dropped.
+- Already in v5 (checked): cloud saves on by default (v2 sync), the silent
+  first-merge achievement baseline, catalogue error logging.
+
+### Accepted limits
+- A real subscriber is Held (no souvenir upload) while their server is down.
+- Cloud saves v2 commits send two sequential PUTs (official contract).
+- A server that is down falls back to official's souvenir list.
+- `game/data.rs` is not hooked for the server read-back (the page is).
+- Playtime backlog lands on the day it is sent; the heatmap's levels are
+  fixed, not scaled per user.
+- HD copies made on other devices aren't deleted from this one.
+- Emulator watchers already running keep the tracking they started with
+  when souvenirs appear.
+- A lapsed subscriber with no server no longer sends the souvenir presign
+  (official answered 403; same end state, paused).
+- The hidden-games import/scan exclusion is one-way.
+- steam:// fallback games aren't tracked by the process watcher (no
+  executable); their Steam playtime refreshes at startup and after an
+  import. Steam installs and uninstalls of marked games aren't watched live
+  (`steam_install_watch` follows account-import games); the library row
+  stops counting a game Steam no longer has at the next library load.
+- A marked game Hydra already counted time for, with no resolvable
+  executable, may show its earlier sessions twice (Hydra's + Steam's).
+- The friends bar takes the room left beside the sidebar-wide brand, a
+  260 px search and an estimate of the right side (440 px); with less than
+  60 px it isn't drawn. The search keeps upstream's minimum, so the bar
+  never widens the title bar.
+- Banner removal without a real subscription: a lapsed subscriber's
+  official banner may come back, if official still returns it.
+- Saved achievement resets are retried at the mirror worker's start and on
+  a server or feature change, not on another account's sign-in.
+- Batch notes with the line-level detail: the review-fix commit messages
+  above.
+
+### Not done
+- Dimming non-playable rows in the library (optional, H1).
+- Big Picture has no title-bar status pill (desktop only); its status shows
+  in the Integrations section.
 
 ## Step 5: updater and releases
 - Wire `HYDRA_UPDATE_RELEASES_FEED`, `HYDRA_UPDATE_HEALTH_URL` and
@@ -104,43 +166,41 @@ owner's OK.
 
 - [x] Server setting, test, live switch
 - [x] Status probe/monitor and title-bar pill (desktop)
-- [ ] Big Picture settings entry and status
+- [x] Big Picture settings entry and status (Integrations section)
 - [x] Routing and fail-closed capabilities
 - [x] Synthetic subscription with real carve-outs (`self_hosted/subscription_gates.rs`)
-- [ ] Cloud saves v2 (+epic, +recompilation) and cloud-saves-by-default
-- [ ] Cloud Save Manager (v2 versions, restore a kept version, legacy list/delete/restore)
+- [x] Cloud saves v2 (+epic, +recompilation) and cloud-saves-by-default
+- [x] Cloud Save Manager (v2 versions, restore a kept version, legacy list/delete/unpin/restore)
 - [x] ~~Save sharing~~ (dropped)
-- [ ] Emulation saves (routed; gates to check end to end)
-- [ ] Download sources (routed; delete fixed; re-registration to check)
-- [ ] Custom artwork (own, others, BP)
-- [ ] Banners
-- [ ] Hidden-games mirror and migration
-- [ ] Playtime mirror, untracked sessions, heatmap
-- [ ] Profile stats fill, same-server badge, BP profile server data
-- [ ] Achievements dual write, Steam and Epic mirrors, reset
-- [ ] Combined fallback and game-links
-- [ ] Souvenirs (gates, profile fallback, visibility)
-- [ ] Silent first-merge achievement baseline and >10 unlock notification collapse (check v5)
-- [ ] HD screenshots
-- [ ] Steam import, launch via Steam, Steam playtime
-- [ ] Online friends bar; running game pinned in the sidebar
-- [ ] Catalogue error logging (check v5)
-- [ ] Updater to the fork's feed, including a Windows ARM64 channel
+- [x] Emulation saves (e2e round trip)
+- [x] Download sources (delete fixed; re-registration on official)
+- [x] Custom artwork (own, others, BP)
+- [x] Banners
+- [x] Hidden-games mirror and migration
+- [x] Playtime mirror, untracked sessions, heatmap
+- [x] Profile stats fill, same-server badge, BP profile server data
+- [x] Achievements dual write, Steam and Epic mirrors, reset (+ souvenir checkbox)
+- [x] Combined fallback and game-links
+- [x] Souvenirs (gates, profile fallback, visibility)
+- [x] Silent first-merge achievement baseline (in v5) and >10 unlock notification collapse (ported)
+- [x] HD screenshots
+- [x] Steam import, launch via Steam (steam:// fallback), Steam playtime
+- [x] Online friends bar; running game pinned in the sidebar
+- [x] Catalogue error logging (in v5)
+- [ ] Updater to the fork's feed, including a Windows ARM64 channel (Step 5)
 - [ ] Win ARM64 and macOS builds (CI job exists; never run)
-- [ ] README
+- [ ] README (Step 6)
 
 ## Still owed from Steps 1 and 3
-- The Rust e2e harness (`tests/e2e/README.md` in hydra-server says so): no v5
+- The Rust e2e harness exists (`#[ignore]` tests in hydra-core,
+  hydra-cloud-save, hydra-emulators: run with `HYDRA_E2E_SERVER` and
+  `HYDRA_E2E_OFFICIAL` against hydra-server and
+  `tests/e2e/stub-official-api.mjs`), but only against the stub: no v5
   launcher request has reached a real hydra-server with a real official
-  token. Cloud saves, emulation saves and download sources are routed but
-  unproven end to end. Only the probe, the settings panel and the status
-  pill were checked in the running app, against a local server.
-- On a URL change the user is fetched again, but the library and the
-  download sources are not re-synced.
-- That the v5 import (`hydra-db/src/import.rs`) carries `selfHostedCloudUrl`
-  over from a v4 install is assumed, not checked.
-- hydra-server's README says the launcher mirrors
-  `/profile/games/achievements` to both servers. v5 doesn't yet (Step 4).
+  token.
+- `selfHostedCloudUrl` from a v4 install: v5's import copies the whole
+  Electron database, so a URL kept in v4's user preferences comes along.
+  Not checked with a real v4 database.
 
 ## Running CI for the first time
 GitHub Actions is disabled on GameOneDev/hydra. Once the owner enables it:
@@ -150,22 +210,15 @@ missing `arm64-osx`, `x64-osx` and `arm64-windows-static` bridges), then
 fail in hydra-torrent's build script (they are `continue-on-error`).
 
 ## Open findings from the review of this branch (deferred)
-- `api.rs` `send()` and the three hand-rolled senders take the official
-  `api_gate` slot for server-routed requests too: an unreachable server can
-  hold official calls for up to 20 s each. Fix: no official slot (or a
-  separate one) for `Route::SelfHosted`, a short connect timeout, and
-  `refresh_soon()` on a network error from the server.
 - `self_hosted/mod.rs` `refresh()`: the URL check and the status write are not
   atomic with `apply_url`, so a stale probe can briefly show the old server's
   status (routing is safe).
-- Own profile (`pages/profile/mod.rs` `subscribed()`, `souvenirs.rs` ~946/1049,
-  `library.rs` ~361/404/986) reads official `/users/{me}.hasActiveSubscription`,
-  which the synthetic subscription never reaches; Big Picture's own profile
-  uses the session. Decide with the souvenirs/achievements port.
 - `hydra-torrent/build.rs` panics when the prebuilt is missing, which breaks
   `cargo check` on aarch64 Linux (no `arm64-linux` leg) and on Windows ARM64
   until its prebuilt is committed.
-- Big Picture has no self-hosted settings or status.
+
+(Fixed in Step 4: the server's own `api_gate` slots, the own-profile
+subscription readers, Big Picture settings.)
 
 ## Not verified (no runner or service here)
 - GitHub Actions is disabled on GameOneDev/hydra: no CI run of this branch yet.
@@ -173,3 +226,12 @@ fail in hydra-torrent's build script (they are `continue-on-error`).
 - Requests against the official API with a signed-in user (the contract is
   inferred from v5's code).
 - The torrent bridge at runtime.
+- The official API's real answers for the Step 4 flows (Steam/Epic merges,
+  official reset semantics, URL normalisation of download sources); the e2e
+  tests use a stub.
+- On screen: the friends bar (the stub has no realtime WebSocket), a real
+  Steam import (no Steam installed here), the Cloud Save Manager's v1
+  restore on Windows, the reset checkbox and the heatmap (unit-tested
+  only). Checked under Xvfb against a local hydra-server and the stub: the
+  desktop and Big Picture self-hosted settings, the Cloud Save Manager
+  (v2 and v1 rows), the Steam import button and its empty toast.

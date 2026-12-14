@@ -101,8 +101,11 @@ fn test(url: String, cx: &mut App) {
     );
 }
 
-/// Saves the URL (blank removes the server) and applies it at once.
-fn save(url: Option<String>, cx: &mut App) {
+/// Saves the URL (blank removes the server) and applies it at once. From a
+/// button (`window`), the focus then moves to what stays: Check again, or
+/// the URL field once the server is removed (the button itself turns
+/// disabled or goes, which would drop the focus to the region's start).
+fn save(url: Option<String>, window: Option<&mut Window>, cx: &mut App) {
     use crate::big_picture::components::toast;
     let removing = url.as_deref().is_none_or(|u| u.trim().is_empty());
     match self_hosted::set_url(&crate::app::db(), url.as_deref()) {
@@ -118,6 +121,14 @@ fn save(url: Option<String>, cx: &mut App) {
                     }
                     cx.notify();
                 });
+            }
+            if let Some(window) = window {
+                let next = if text.is_empty() {
+                    URL_INPUT
+                } else {
+                    CHECK_AGAIN
+                };
+                nav::request_focus_when_available(next, window);
             }
             if removing {
                 toast::show_success(tr("settings.self_hosted_removed"), settings_toast(), cx);
@@ -165,7 +176,7 @@ pub fn render(state: &SelfHostedState, window: &mut Window, cx: &App) -> AnyElem
     let url = typed.trim().to_string();
     let dirty = url != saved;
     let testing = state.testing;
-    let invalid = state.invalid.as_deref() == Some(typed.as_str());
+    let invalid = state.invalid.as_deref() == Some(url.as_str());
     let test_result = state
         .test
         .as_ref()
@@ -209,7 +220,7 @@ pub fn render(state: &SelfHostedState, window: &mut Window, cx: &App) -> AnyElem
             let submitted = url.clone();
             input.info_mut().submit = Some(Handler::new(move |_, cx| {
                 if submitted != saved_url() {
-                    save(Some(submitted.clone()), cx);
+                    save(Some(submitted.clone()), None, cx);
                 }
             }));
             InputField {
@@ -245,7 +256,8 @@ pub fn render(state: &SelfHostedState, window: &mut Window, cx: &App) -> AnyElem
         .variant(Variant::Secondary)
         .icon("arrows-clockwise", 18.)
         .loading(testing)
-        .disabled(testing || url.is_empty())
+        // not disabled while testing: a disabled button loses the focus
+        .disabled(url.is_empty())
         .full_width()
         .navigation_overrides(
             FocusOverrides::new()
@@ -257,7 +269,7 @@ pub fn render(state: &SelfHostedState, window: &mut Window, cx: &App) -> AnyElem
         .on_click({
             let url = url.clone();
             Handler::new(move |_, cx| {
-                if !url.is_empty() {
+                if !url.is_empty() && !testing {
                     test(url.clone(), cx);
                 }
             })
@@ -276,7 +288,7 @@ pub fn render(state: &SelfHostedState, window: &mut Window, cx: &App) -> AnyElem
             )
             .on_click({
                 let url = url.clone();
-                Handler::new(move |_, cx| save(Some(url.clone()), cx))
+                Handler::new(move |window, cx| save(Some(url.clone()), Some(window), cx))
             })
             .render(window);
 
@@ -314,7 +326,7 @@ pub fn render(state: &SelfHostedState, window: &mut Window, cx: &App) -> AnyElem
                         .with(FocusDirection::Left, item(CHECK_AGAIN))
                         .with(FocusDirection::Down, FocusOverrideTarget::Block),
                 )
-                .on_click(Handler::new(|_, cx| save(None, cx)))
+                .on_click(Handler::new(|window, cx| save(None, Some(window), cx)))
                 .render(window);
             div()
                 .flex()
