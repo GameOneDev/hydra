@@ -17,6 +17,10 @@ pub enum Needs {
     /// runs against official Hydra), so the real subscription for now. The
     /// port of the named capability switches the gate to the synthetic one.
     RealUntilPorted(&'static str),
+    /// The real subscription, or the synthetic one when the server offers
+    /// the named capability (`self_hosted::offers`): the feature works
+    /// against either.
+    RealOrServer(&'static str),
 }
 
 /// One reader: the file, the function or expression, and why.
@@ -140,25 +144,25 @@ pub const GATES: &[Gate] = &[
     Gate {
         file: "crates/hydra-gpui/src/services/library_sync.rs",
         reader: "can_reconcile_custom_artwork (custom-artwork reconcile)",
-        needs: Needs::RealUntilPorted("custom-artwork"),
-        why: "the reconcile reads official rows, which lack the server's artwork (a null would overwrite it)",
+        needs: Needs::Real,
+        why: "real && no server: the official rows' reconcile (they lack the server's artwork, a null would overwrite it); with a server the merge reconciles itself once the server's artwork is on the rows (self_hosted::artwork)",
     },
     Gate {
         file: "crates/hydra-gpui/src/services/steam_sync.rs",
         reader: "can_reconcile",
-        needs: Needs::RealUntilPorted("custom-artwork"),
+        needs: Needs::Real,
         why: "as library_sync",
     },
     Gate {
         file: "crates/hydra-gpui/src/pages/settings/integrations_steam.rs",
         reader: "can_reconcile",
-        needs: Needs::RealUntilPorted("custom-artwork"),
+        needs: Needs::Real,
         why: "as library_sync",
     },
     Gate {
         file: "crates/hydra-gpui/src/services/epic.rs",
         reader: "has_subscription",
-        needs: Needs::RealUntilPorted("custom-artwork"),
+        needs: Needs::Real,
         why: "as library_sync",
     },
     Gate {

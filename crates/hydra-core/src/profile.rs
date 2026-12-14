@@ -147,7 +147,9 @@ pub fn get_user_library(
     query: &[(&str, String)],
     options: Options,
 ) -> Result<Value, ApiError> {
-    api.get(&format!("/users/{user_id}/library"), query, options)
+    let mut library = api.get(&format!("/users/{user_id}/library"), query, options)?;
+    crate::self_hosted::artwork::overlay_library_response(api, user_id, &mut library); // fork
+    Ok(library)
 }
 
 /// A library page, the request retried once when it fails.

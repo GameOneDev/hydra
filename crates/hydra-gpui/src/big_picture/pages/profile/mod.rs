@@ -1116,11 +1116,15 @@ impl ProfilePage {
             })
         };
         // fork: the custom artwork (stored on the self-hosted server) follows
-        // the synthetic subscription for the own profile
+        // the synthetic subscription for the own profile, and shows for
+        // another user whose library has artwork on the server
         let prefer_custom = if own {
             crate::services::library_sync::has_active_subscription()
         } else {
             subscribed
+                || data.remote_library.as_ref().is_some_and(|(rows, _)| {
+                    hydra_core::self_hosted::artwork::has_server_artwork(rows)
+                })
         };
 
         // the profile's games: the own library grouped (not concealed), or

@@ -14,6 +14,8 @@
 //!   the real one beside it for the features only official Hydra provides
 //!   ([`subscription_gates`] lists both kinds).
 //!
+//! - [`artwork`]: the custom artwork the server keeps, read back into the
+//!   own library and onto profiles.
 //! - [`cloud_saves`]: which v2 cloud saves the server stores, by shop.
 //! - [`download_sources`]: sources synced from the server get official
 //!   Hydra's ids.
@@ -22,6 +24,7 @@
 //!
 //! The state is process-wide: both `HydraApi` instances route by it.
 
+pub mod artwork;
 pub mod cloud_saves;
 pub mod download_sources;
 pub mod hidden_games;

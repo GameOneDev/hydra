@@ -74,7 +74,8 @@ pub fn has_real_active_subscription() -> bool {
 /// official `/profile/games` rows: a real subscriber whose artwork official
 /// Hydra stores. With a self-hosted server set up the artwork goes to the
 /// server, so the official rows don't have it (and a null there would
-/// overwrite it).
+/// overwrite it): the merge reconciles itself once the server's artwork is
+/// on the rows (`hydra_core::self_hosted::artwork`).
 pub fn can_reconcile_custom_artwork() -> bool {
     has_real_active_subscription() && !hydra_core::self_hosted::is_enabled()
 }

@@ -1191,7 +1191,10 @@ pub fn merge_with_remote_games(
     }
     let hydra_revision = library_actions::hydra_playtime_revision(None);
     let collection_order_revision = library_actions::collection_order_revision(None);
-    let remote_games = fetch_remote_profile_games(api).map_err(MergeStop::Api)?;
+    let mut remote_games = fetch_remote_profile_games(api).map_err(MergeStop::Api)?;
+    // fork: the self-hosted server's custom artwork, then reconciled
+    let overlaid = crate::self_hosted::artwork::overlay_own_library(api, &mut remote_games);
+    let ctx = &crate::self_hosted::artwork::reconciling(ctx, overlaid); // fork
     if !(ctx.current)() {
         return Err(MergeStop::Stale);
     }

@@ -6,7 +6,7 @@
 //!   loses the synthetic subscription;
 //! - a new server (once it answers), its removal, or a feature the library
 //!   sync depends on appearing: the library (upload, the hidden-games
-//!   migration and reconcile in its merge) and the download sources are
+//!   migration and reconcile and the server's artwork in its merge) and the download sources are
 //!   synced again ([`Resync`]), after the user;
 //! - either change: every hook registered with [`on_server_change`] runs
 //!   (the ported features resync: they re-read the server, resume what they
@@ -91,7 +91,7 @@ fn snapshot() -> (Option<String>, bool, BTreeSet<String>) {
 }
 
 /// The features whose appearance resyncs the library at the same URL.
-const LIBRARY_FEATURES: [&str; 2] = ["download-sources", "hidden-games"];
+const LIBRARY_FEATURES: [&str; 3] = ["download-sources", "hidden-games", "custom-artwork"];
 
 /// When the library and the download sources are synced again. The startup
 /// URL is the baseline (the startup sync follows it, and its server
@@ -354,6 +354,14 @@ mod tests {
             &b,
             true,
             &set(&["souvenirs", "banners", "hidden-games"]),
+            false
+        ));
+        r.ran();
+        // so does the server's artwork (the merge reads it)
+        assert!(r.step(
+            &b,
+            true,
+            &set(&["souvenirs", "banners", "hidden-games", "custom-artwork"]),
             false
         ));
         r.ran();

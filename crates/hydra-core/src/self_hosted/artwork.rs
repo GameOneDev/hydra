@@ -1,0 +1,369 @@
+//! Fork: custom game artwork a self-hosted server keeps (capability
+//! `custom-artwork`), as v4's self-hosted-artwork did. Official Hydra syncs
+//! custom artwork only for subscribers; with a server the launcher uploads
+//! it there (the router sends the artwork writes), and reads it back here:
+//!
+//! - the own library (`GET /profile/games/artwork`) in the library merge:
+//!   the server's image wins, official's stays the fallback, and with
+//!   neither the field is null (a removal on another device reaches this
+//!   one). Only then does the merge reconcile custom artwork with a server
+//!   set (a failed read changes nothing).
+//! - someone's library on their profile (`GET /profile/games/artwork/{id}`):
+//!   a server image replaces official's, nothing else changes.
+
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+
+use crate::api::{HydraApi, Options};
+use crate::library_sync::MergeContext;
+
+pub const FEATURE: &str = "custom-artwork";
+
+/// The server's artwork kinds and the profile rows' fields.
+const FIELDS: [(&str, &str); 4] = [
+    ("grids", "customLibraryImageUrl"),
+    ("heroes", "customLibraryHeroImageUrl"),
+    ("logos", "customLogoImageUrl"),
+    ("icons", "customIconUrl"),
+];
+
+/// `shop:objectId` -> kind -> URL.
+pub type ArtworkMap = HashMap<String, HashMap<String, String>>;
+
+/// A row's `shop:objectId` (as the library merge keys it: a numeric
+/// objectId counts).
+fn key_of(row: &Value) -> Option<String> {
+    let part = |key: &str| match row.get(key) {
+        Some(Value::String(s)) if !s.is_empty() => Some(s.clone()),
+        Some(Value::Number(n)) => Some(n.to_string()),
+        _ => None,
+    };
+    Some(hydra_db::keys::game(&part("shop")?, &part("objectId")?))
+}
+
+/// `{artwork: [{shop, objectId, kind, url}]}`; `None` for anything else (a
+/// 2xx that isn't the server's answer must not empty the artwork).
+pub fn parse(body: &Value) -> Option<ArtworkMap> {
+    let mut map = ArtworkMap::new();
+    for entry in body.get("artwork")?.as_array()? {
+        let text = |k: &str| {
+            entry
+                .get(k)
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+        };
+        let (Some(key), Some(kind), Some(url)) = (key_of(entry), text("kind"), text("url")) else {
+            continue;
+        };
+        if FIELDS.iter().any(|(k, _)| *k == kind) {
+            map.entry(key)
+                .or_default()
+                .insert(kind.to_string(), url.to_string());
+        }
+    }
+    Some(map)
+}
+
+/// The own library: the server's image, else official's, else null.
+pub fn apply_own(rows: &mut [Value], map: &ArtworkMap) {
+    for row in rows {
+        let server = key_of(row).and_then(|key| map.get(&key));
+        let Some(fields) = row.as_object_mut() else {
+            continue;
+        };
+        for (kind, field) in FIELDS {
+            let value = match server.and_then(|s| s.get(kind)) {
+                Some(url) => Value::String(url.clone()),
+                None => match fields.get(field) {
+                    Some(Value::String(s)) => Value::String(s.clone()),
+                    _ => Value::Null,
+                },
+            };
+            fields.insert(field.to_string(), value);
+        }
+    }
+}
+
+/// The mark of a row whose artwork came from the server (Big Picture shows
+/// custom artwork for those even when the owner has no subscription).
+pub const MARK: &str = "selfHostedArtwork";
+
+/// Any of `rows` carries the server's artwork.
+pub fn has_server_artwork(rows: &[Value]) -> bool {
+    rows.iter()
+        .any(|row| row.get(MARK).and_then(Value::as_bool) == Some(true))
+}
+
+/// Someone's library: a server image replaces official's (and marks the
+/// row).
+pub fn apply_other(rows: &mut [Value], map: &ArtworkMap) {
+    for row in rows {
+        let Some(server) = key_of(row).and_then(|key| map.get(&key)) else {
+            continue;
+        };
+        let Some(fields) = row.as_object_mut() else {
+            continue;
+        };
+        for (kind, field) in FIELDS {
+            if let Some(url) = server.get(kind) {
+                fields.insert(field.to_string(), Value::String(url.clone()));
+                fields.insert(MARK.to_string(), Value::Bool(true));
+            }
+        }
+    }
+}
+
+/// Overlays the server's artwork on the own library rows (the merge, a
+/// worker thread: the router waits for the server's first answer and
+/// refuses the read when the server lacks the feature). True when the
+/// rows carry it.
+pub fn overlay_own_library(api: &HydraApi, rows: &mut [Value]) -> bool {
+    if !super::is_enabled() {
+        return false;
+    }
+    let options = Options {
+        needs_auth: true,
+        timeout: Some(Duration::from_secs(10)),
+    };
+    match api.get("/profile/games/artwork", &[], options) {
+        Ok(body) => match parse(&body) {
+            Some(map) => {
+                apply_own(rows, &map);
+                true
+            }
+            None => {
+                log::warn!("self-hosted: unexpected artwork answer; the library keeps its own");
+                false
+            }
+        },
+        Err(error) => {
+            log::warn!("self-hosted: couldn't read the library's artwork: {error}");
+            false
+        }
+    }
+}
+
+/// The merge's context, reconciling custom artwork when the server's
+/// artwork is on the rows (only official's rows when it isn't).
+pub fn reconciling<'a>(ctx: &MergeContext<'a>, overlaid: bool) -> MergeContext<'a> {
+    MergeContext {
+        can_reconcile_custom_artwork: ctx.can_reconcile_custom_artwork || overlaid,
+        auth: ctx.auth.clone(),
+        current: ctx.current,
+        progress: ctx.progress,
+        epic_connection_id: ctx.epic_connection_id,
+    }
+}
+
+const CACHE_TTL: Duration = Duration::from_secs(30);
+
+/// The last user's artwork (v4 kept it 30 s), shared by a profile's pages.
+struct Cached {
+    server: String,
+    user_id: String,
+    at: Instant,
+    map: Option<ArtworkMap>,
+}
+
+static CACHE: Mutex<Option<Cached>> = Mutex::new(None);
+
+/// `user_id`'s artwork on the server (`None`: no server offering it,
+/// signed out, or the read failed). Cached 30 s, real answers only.
+pub fn for_user(api: &HydraApi, user_id: &str) -> Option<ArtworkMap> {
+    let server = super::url()?;
+    if !super::offers(FEATURE) || !api.is_logged_in() || user_id.is_empty() {
+        return None;
+    }
+    {
+        let cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(c) = cache.as_ref()
+            && c.server == server
+            && c.user_id == user_id
+            && c.at.elapsed() < CACHE_TTL
+        {
+            return c.map.clone();
+        }
+    }
+    let options = Options {
+        needs_auth: true,
+        timeout: Some(Duration::from_secs(5)),
+    };
+    let path = format!(
+        "/profile/games/artwork/{}",
+        crate::library_sync::encode_component(user_id)
+    );
+    let map = match api.get(&path, &[], options) {
+        Ok(body) => parse(&body),
+        Err(error) => {
+            log::warn!("self-hosted: couldn't read a profile's artwork: {error}");
+            None
+        }
+    };
+    *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Cached {
+        server,
+        user_id: user_id.to_string(),
+        at: Instant::now(),
+        map: map.clone(),
+    });
+    map
+}
+
+/// Overlays `user_id`'s server artwork on a `/users/{id}/library` answer
+/// (its `library` and `pinnedGames`). True when the server has artwork for
+/// any of the user's games.
+pub fn overlay_library_response(api: &HydraApi, user_id: &str, response: &mut Value) -> bool {
+    let Some(map) = for_user(api, user_id) else {
+        return false;
+    };
+    for list in ["library", "pinnedGames"] {
+        if let Some(rows) = response.get_mut(list).and_then(Value::as_array_mut) {
+            apply_other(rows, &map);
+        }
+    }
+    !map.is_empty()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::self_hosted::{State, test_server, with_test_state};
+    use serde_json::json;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn artwork() -> Value {
+        json!({"artwork": [
+            {"shop": "steam", "objectId": "620", "kind": "grids", "url": "https://s/620-grid.png"},
+            {"shop": "steam", "objectId": 440, "kind": "heroes", "url": "https://s/440-hero.png"},
+            {"shop": "steam", "objectId": "620", "kind": "unknown", "url": "https://s/x.png"},
+        ]})
+    }
+
+    #[test]
+    fn only_the_servers_answer_counts() {
+        assert!(parse(&Value::Null).is_none());
+        assert!(parse(&json!({"artwork": "no"})).is_none());
+        assert_eq!(parse(&json!({"artwork": []})), Some(ArtworkMap::new()));
+        let map = parse(&artwork()).unwrap();
+        assert_eq!(map["steam:620"].len(), 1);
+        // a numeric objectId keys as the merge does
+        assert_eq!(map["steam:440"]["heroes"], "https://s/440-hero.png");
+    }
+
+    #[test]
+    fn the_own_library_takes_the_server_then_official_then_nothing() {
+        let mut rows = vec![
+            json!({"shop": "steam", "objectId": "620",
+                   "customLibraryImageUrl": "https://official/grid.png",
+                   "customIconUrl": "https://official/icon.png"}),
+            json!({"shop": "steam", "objectId": 440, "customLogoImageUrl": null}),
+        ];
+        apply_own(&mut rows, &parse(&artwork()).unwrap());
+        assert_eq!(rows[0]["customLibraryImageUrl"], "https://s/620-grid.png");
+        assert_eq!(rows[0]["customIconUrl"], "https://official/icon.png");
+        assert_eq!(rows[0]["customLogoImageUrl"], Value::Null);
+        assert_eq!(
+            rows[1]["customLibraryHeroImageUrl"],
+            "https://s/440-hero.png"
+        );
+        assert_eq!(rows[1]["customLibraryImageUrl"], Value::Null);
+    }
+
+    #[test]
+    fn someone_elses_library_keeps_officials_values() {
+        let mut rows = vec![json!({"shop": "steam", "objectId": "620",
+            "customIconUrl": "https://official/icon.png"})];
+        apply_other(&mut rows, &parse(&artwork()).unwrap());
+        assert_eq!(rows[0]["customLibraryImageUrl"], "https://s/620-grid.png");
+        assert_eq!(rows[0]["customIconUrl"], "https://official/icon.png");
+        assert!(rows[0].get("customLogoImageUrl").is_none());
+        assert!(has_server_artwork(&rows));
+        assert!(!has_server_artwork(&[
+            json!({"shop": "steam", "objectId": "1"})
+        ]));
+    }
+
+    #[test]
+    fn the_own_overlay_needs_the_servers_answer() {
+        let (server, log) = test_server::serve_requests(|request| match request.path.as_str() {
+            "/profile/games/artwork" => (200, artwork().to_string()),
+            _ => (404, "{}".into()),
+        });
+        let api = HydraApi::for_tests(&server, "u1");
+        let rows = || {
+            vec![
+                json!({"shop": "steam", "objectId": "620", "customLibraryImageUrl": "https://official/g.png"}),
+            ]
+        };
+
+        // no server: nothing sent, nothing changed
+        let mut plain = rows();
+        assert!(!with_test_state(State::default(), || overlay_own_library(
+            &api, &mut plain
+        )));
+        assert_eq!(plain, rows());
+        assert!(log.lock().unwrap().is_empty());
+
+        let mut overlaid = rows();
+        assert!(with_test_state(
+            test_server::server_state(&server, &[FEATURE]),
+            || overlay_own_library(&api, &mut overlaid)
+        ));
+        assert_eq!(
+            overlaid[0]["customLibraryImageUrl"],
+            "https://s/620-grid.png"
+        );
+
+        // a 2xx that isn't the server's answer leaves the rows alone
+        let (html, _) = test_server::serve_requests(|_| (200, "<html>portal</html>".into()));
+        let api = HydraApi::for_tests(&html, "u1");
+        let mut kept = rows();
+        assert!(!with_test_state(
+            test_server::server_state(&html, &[FEATURE]),
+            || { overlay_own_library(&api, &mut kept) }
+        ));
+        assert_eq!(kept, rows());
+    }
+
+    #[test]
+    fn a_profiles_artwork_is_read_once_and_only_from_a_server_offering_it() {
+        let reads = Arc::new(AtomicUsize::new(0));
+        let counted = reads.clone();
+        let (server, _) = test_server::serve_requests(move |request| {
+            if request.path == "/profile/games/artwork/friend%201" {
+                counted.fetch_add(1, Ordering::SeqCst);
+                (200, artwork().to_string())
+            } else {
+                (404, "{}".into())
+            }
+        });
+        let api = HydraApi::for_tests(&server, "u1");
+        let response = || json!({"library": [{"shop": "steam", "objectId": "620"}], "pinnedGames": [{"shop": "steam", "objectId": "620"}]});
+
+        let mut lacking = response();
+        assert!(!with_test_state(
+            test_server::server_state(&server, &[]),
+            || { overlay_library_response(&api, "friend 1", &mut lacking) }
+        ));
+        assert_eq!(reads.load(Ordering::SeqCst), 0);
+
+        with_test_state(test_server::server_state(&server, &[FEATURE]), || {
+            let mut first = response();
+            assert!(overlay_library_response(&api, "friend 1", &mut first));
+            assert_eq!(
+                first["library"][0]["customLibraryImageUrl"],
+                "https://s/620-grid.png"
+            );
+            assert_eq!(
+                first["pinnedGames"][0]["customLibraryImageUrl"],
+                "https://s/620-grid.png"
+            );
+            let mut again = response();
+            assert!(overlay_library_response(&api, "friend 1", &mut again));
+        });
+        assert_eq!(reads.load(Ordering::SeqCst), 1, "cached");
+    }
+}
