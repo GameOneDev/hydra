@@ -2279,7 +2279,8 @@
     "self_hosted_status_disabled": "No server configured",
     "self_hosted_disconnect": "Remove server",
     "self_hosted_check_again": "Check again",
-    "self_hosted_removed": "Self-hosted server removed. Everything runs on official Hydra again."
+    "self_hosted_removed": "Self-hosted server removed. Everything runs on official Hydra again.",
+    "self_hosted_save_failed": "Couldn't save the server ({{error}})."
   },
   "notifications": {
     "download_complete": "Download complete",

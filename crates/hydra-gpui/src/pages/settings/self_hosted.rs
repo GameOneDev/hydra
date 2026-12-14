@@ -17,13 +17,13 @@ use crate::components::{ButtonTheme, button, toast};
 use crate::theme::{self, hex};
 use crate::ui_thread;
 
-/// The form: the URL being edited, a test or save in flight, the last test.
+/// The form: the URL being edited, a test in flight, the last test (for
+/// the text it tested: editing the URL drops it).
 pub struct Form {
     url: Entity<EditableTextState>,
     url_text: String,
     invalid: bool,
     testing: bool,
-    saving: bool,
     test: Option<Probe>,
     _subs: Vec<gpui::Subscription>,
 }
@@ -107,6 +107,7 @@ impl SettingsPage {
                     if let Some(form) = page.self_hosted.as_mut() {
                         form.url_text = text;
                         form.invalid = false;
+                        form.test = None;
                     }
                     cx.notify();
                 },
@@ -120,7 +121,6 @@ impl SettingsPage {
                 url_text: saved,
                 invalid: false,
                 testing: false,
-                saving: false,
                 test: None,
                 _subs: vec![edited, status],
             });
@@ -136,6 +136,7 @@ impl SettingsPage {
         form.testing = true;
         form.test = None;
         let url = form.url_text.clone();
+        let tested = url.clone();
         let weak = cx.entity().downgrade();
         ui_thread::spawn(
             "self-hosted-test",
@@ -144,8 +145,15 @@ impl SettingsPage {
                 let _ = weak.update(cx, |page, cx| {
                     if let Some(form) = page.self_hosted.as_mut() {
                         form.testing = false;
-                        form.invalid = probe.error.as_deref() == Some("INVALID_URL");
-                        form.test = Some(probe);
+                        // an answer about text since edited, saved or removed
+                        if form.url_text != tested {
+                            return;
+                        }
+                        if probe.error.as_deref() == Some("INVALID_URL") {
+                            form.invalid = true;
+                        } else {
+                            form.test = Some(probe);
+                        }
                     }
                     cx.notify();
                 });
@@ -156,10 +164,6 @@ impl SettingsPage {
 
     /// Saves the URL (blank removes the server) and applies it at once.
     fn self_hosted_save(&mut self, url: Option<String>, cx: &mut Context<Self>) {
-        let form = self.self_hosted_form(cx);
-        if form.saving {
-            return;
-        }
         let removing = url.as_deref().is_none_or(|u| u.trim().is_empty());
         match self_hosted::set_url(&app::db(), url.as_deref()) {
             Ok(saved) => {
@@ -181,9 +185,20 @@ impl SettingsPage {
                     );
                 }
             }
-            Err(_) => {
+            Err(error) if error == "INVALID_URL" => {
                 self.self_hosted_form(cx).invalid = true;
                 toast::error(tr("settings.self_hosted_invalid_url"), cx);
+            }
+            // the preference couldn't be written: the server isn't applied
+            Err(error) => {
+                log::error!(target: "self-hosted", "couldn't save the server: {error}");
+                toast::error(
+                    tr_with(
+                        "settings.self_hosted_save_failed",
+                        &[("error", error.as_str().into())],
+                    ),
+                    cx,
+                );
             }
         }
         cx.notify();
