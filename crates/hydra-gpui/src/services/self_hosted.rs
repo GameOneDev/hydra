@@ -34,6 +34,7 @@ pub fn install(cx: &mut App) {
             });
             // a new server (or none): the synthetic subscription follows
             if url_changed {
+                app::reapply_stored_user(cx);
                 app::reload_user(cx);
             }
         });

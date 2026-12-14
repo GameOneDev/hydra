@@ -358,6 +358,9 @@ pub struct Session {
     /// The `profileImageUrl` that `avatar` is (empty when the user has none).
     pub avatar_url: SharedString,
     pub has_subscription: bool,
+    /// Fork: `has_subscription` without the self-hosted server's synthetic
+    /// subscription, for the features only official Hydra provides.
+    pub has_real_subscription: bool,
     pub unread_notifications: u32,
     pub friends_online: u32,
     pub unread_chat: u32,
@@ -471,6 +474,14 @@ pub fn reload_user_then(cx: &mut App, done: impl FnOnce(&mut App) + 'static) {
     );
 }
 
+/// Fork: applies the stored user again (the self-hosted server changed, so
+/// what its subscription counts as changed), before it is fetched again.
+pub fn reapply_stored_user(cx: &mut App) {
+    if let Some(cached) = user_details() {
+        apply_user(&cached, cx);
+    }
+}
+
 fn store_user(user: &Value) {
     storage_set("userDetails", &user.to_string());
     if let Err(error) = db().put(keys::USER, user) {
@@ -487,12 +498,10 @@ fn apply_user(user: &Value, cx: &mut App) {
             .into()
     };
     let name = text("displayName");
-    let subscription_expires_at = user
-        .get("subscription")
-        .and_then(|s| s.get("expiresAt"))
-        .and_then(Value::as_str)
-        .and_then(hydra_core::library::parse_iso_millis);
-    let subscription_active = subscription_expires_at.is_some_and(|expires| expires > now_ms());
+    // fork: through hydra-core, so the synthetic subscription counts only
+    // while a self-hosted server is set up
+    let subscription_active = hydra_core::subscription::is_active(user);
+    let real_subscription_active = hydra_core::subscription::is_real_active(user);
     let avatar_url = text("profileImageUrl");
     // a cached user without a session is signed out (reload_user says so next)
     let id = text("id");
@@ -506,6 +515,7 @@ fn apply_user(user: &Value, cx: &mut App) {
         s.user_id = text("id");
         s.display_name = name;
         s.has_subscription = subscription_active;
+        s.has_real_subscription = real_subscription_active;
         s.details = Some(user.clone());
         // another account, or a removed or changed picture: drop the old one
         // rather than show it until (or instead of) the new one

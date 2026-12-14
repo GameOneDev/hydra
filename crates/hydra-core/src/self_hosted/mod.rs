@@ -268,8 +268,32 @@ pub fn set_url(db: &Db, raw: Option<&str>) -> Result<Option<String>, String> {
     );
     db.put(keys::USER_PREFERENCES, &prefs)
         .map_err(|error| error.to_string())?;
+    if url.is_none() {
+        strip_stored_subscription(db);
+    }
     apply_url(url.clone());
     Ok(url)
+}
+
+/// The server is gone: the stored user loses the synthetic subscription now,
+/// not only once `/profile/me` is fetched again (that can fail, and the
+/// readers that parse `expiresAt` themselves would keep seeing it).
+fn strip_stored_subscription(db: &Db) {
+    let stored = db
+        .get_in::<String>(keys::LOCAL_STORAGE, "userDetails")
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok());
+    if let Some(mut user) = stored
+        && subscription::strip(&mut user)
+        && let Err(error) = db.put_in(keys::LOCAL_STORAGE, "userDetails", &user.to_string())
+    {
+        log::error!(target: "self-hosted", "couldn't update the stored user: {error}");
+    }
+    if let Some(mut user) = db.get::<Value>(keys::USER)
+        && subscription::strip(&mut user)
+        && let Err(error) = db.put(keys::USER, &user)
+    {
+        log::error!(target: "self-hosted", "couldn't update the stored user: {error}");
+    }
 }
 
 /// Points the router at `url`. Capabilities read from another URL go at

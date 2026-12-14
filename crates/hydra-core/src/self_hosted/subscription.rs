@@ -51,6 +51,21 @@ pub fn inject(me: &mut Value) {
     user.insert("subscription".into(), synthetic());
 }
 
+/// Takes the synthetic subscription back out of a stored user (the server
+/// was removed): the official one kept under [`REAL_KEY`] returns. True when
+/// it changed `user`.
+pub fn strip(user: &mut Value) -> bool {
+    let Some(map) = user.as_object_mut() else {
+        return false;
+    };
+    if !map.get("subscription").is_some_and(is_synthetic) {
+        return false;
+    }
+    let real = map.remove(REAL_KEY).unwrap_or(Value::Null);
+    map.insert("subscription".into(), real);
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -88,6 +103,22 @@ mod tests {
         inject(&mut first);
         inject(&mut second);
         assert_eq!(first, second);
+    }
+
+    #[test]
+    fn stripping_brings_the_real_one_back() {
+        let expired = json!({ "id": "sub", "expiresAt": "2001-01-01T00:00:00.000Z" });
+        let mut me = json!({ "id": "u1", "subscription": expired.clone() });
+        inject(&mut me);
+        assert!(strip(&mut me));
+        assert_eq!(me["subscription"], expired);
+        assert!(me.get(REAL_KEY).is_none());
+        // nothing to strip from a real one
+        assert!(!strip(&mut me));
+        let mut none = json!({ "id": "u1" });
+        inject(&mut none);
+        assert!(strip(&mut none));
+        assert_eq!(none["subscription"], Value::Null);
     }
 
     #[test]
