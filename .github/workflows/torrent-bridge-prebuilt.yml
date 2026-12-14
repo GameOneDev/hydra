@@ -122,6 +122,28 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y build-essential cmake ninja-build pkg-config curl zip unzip tar autoconf automake libtool
 
+      # Fork: prebuilt.ps1 names the Visual Studio generator after vswhere's
+      # productLineVersion, which is "18" rather than a year on Visual
+      # Studio 2026 ("Visual Studio 18 18" doesn't exist). The script reads
+      # CMAKE_GENERATOR first, so name it here (editing the script would
+      # change every bundle's input hash).
+      - name: Name the Visual Studio generator
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+          $installation = @(& $vswhere -latest -products "*" -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -format json | Out-String | ConvertFrom-Json)[0]
+          if (-not $installation) { throw "No Visual Studio C++ toolchain found." }
+          $major = $installation.installationVersion.Split('.')[0]
+          $year = "$($installation.catalog.productLineVersion)"
+          if ($year -notmatch '^\d{4}$') {
+            $year = @{ "15" = "2017"; "16" = "2019"; "17" = "2022"; "18" = "2026" }[$major]
+          }
+          if (-not $year) { throw "Unknown Visual Studio version $($installation.installationVersion)" }
+          $generator = "Visual Studio $major $year"
+          Write-Output "CMake generator: $generator"
+          "CMAKE_GENERATOR=$generator" >> $env:GITHUB_ENV
+
       # The checkout carries every platform's committed bundle; drop them so
       # this job's artifact holds only the one it builds.
       - name: Build torrent bridge
