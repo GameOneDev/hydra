@@ -347,6 +347,12 @@ fn check_download_sources() {
         "download-sources-check",
         move || {
             if !hydra_core::test_mode::skip("download source migration (POST /download-sources)") {
+                // fork: sources synced from a self-hosted server get official ids
+                hydra_core::self_hosted::download_sources::register_on_official(
+                    &db,
+                    &api,
+                    sync::dry_run(),
+                );
                 hydra_core::download_sources_changes::migrate(&db, &api, sync::dry_run());
             }
             hydra_core::download_sources_changes::check(&db, &api)
@@ -405,6 +411,14 @@ pub fn sync_download_sources_from_api(subscribed: bool) {
                 Ok(()) => log::info!("Synced download source from profile: {url}"),
                 Err(error) => log::error!("Failed to sync download source {url}: {error}"),
             }
+        }
+        // fork: the self-hosted server's ids become official ones
+        if !hydra_core::test_mode::skip("download source registration (POST /download-sources)") {
+            hydra_core::self_hosted::download_sources::register_on_official(
+                &db,
+                &api,
+                sync::dry_run(),
+            );
         }
     });
 }

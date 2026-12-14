@@ -4,6 +4,10 @@
 //!
 //! - a URL change: the user is fetched again, so `/profile/me` gains or
 //!   loses the synthetic subscription;
+//! - a new server (once it answers), its removal, or a feature the library
+//!   sync depends on appearing: the library (upload, the hidden-games
+//!   migration and reconcile in its merge) and the download sources are
+//!   synced again ([`Resync`]), after the user;
 //! - either change: every hook registered with [`on_server_change`] runs
 //!   (the ported features resync: they re-read the server, resume what they
 //!   held, re-prepare what depends on a feature that appeared).
@@ -11,6 +15,7 @@
 //! Views that depend on a feature observe [`status`] and read
 //! [`SelfHostedStatus::offers`].
 
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
@@ -85,6 +90,90 @@ fn snapshot() -> (Option<String>, bool, BTreeSet<String>) {
     (state.url, ready, offered)
 }
 
+/// The features whose appearance resyncs the library at the same URL.
+const LIBRARY_FEATURES: [&str; 2] = ["download-sources", "hidden-games"];
+
+/// When the library and the download sources are synced again. The startup
+/// URL is the baseline (the startup sync follows it, and its server
+/// requests wait for the first probe), and so is its first answer, unless
+/// it came after the startup sync stopped waiting. Then: another URL once
+/// its server has answered (or at once, for none), and at the same URL a
+/// library feature it didn't offer before. A server that comes back with
+/// the same features changes nothing. A resync stays owed until it runs
+/// (the user's fetch before it can fail).
+#[derive(Default)]
+struct Resync {
+    /// The URL the library was last synced against.
+    synced: Option<String>,
+    /// What that server offered at the last answer (`None`: no answer yet).
+    known: Option<BTreeSet<String>>,
+    /// Due, not run yet.
+    owed: bool,
+}
+
+impl Resync {
+    fn baseline(url: Option<String>) -> Resync {
+        Resync {
+            synced: url,
+            known: None,
+            owed: false,
+        }
+    }
+
+    /// Takes in the router's view; true when a resync is due now (it stays
+    /// due until [`Resync::ran`]). `late`: the startup sync no longer
+    /// waits for the first answer.
+    fn step(
+        &mut self,
+        url: &Option<String>,
+        ready: bool,
+        offered: &BTreeSet<String>,
+        late: bool,
+    ) -> bool {
+        if !ready {
+            return false;
+        }
+        let library = |set: &BTreeSet<String>| LIBRARY_FEATURES.iter().any(|f| set.contains(*f));
+        let due = if *url != self.synced {
+            self.synced = url.clone();
+            true
+        } else {
+            match &self.known {
+                Some(known) => LIBRARY_FEATURES
+                    .iter()
+                    .any(|f| offered.contains(*f) && !known.contains(*f)),
+                // the first answer: the startup sync used it, unless late
+                None => late && library(offered),
+            }
+        };
+        self.known = Some(offered.clone());
+        self.owed |= due;
+        self.owed
+    }
+
+    fn ran(&mut self) {
+        self.owed = false;
+    }
+}
+
+thread_local! {
+    /// UI thread only.
+    static RESYNC: RefCell<Resync> = RefCell::default();
+    /// When the startup sync began waiting for the first answer.
+    static STARTED: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+}
+
+/// The library and the download sources against the server now (the
+/// user was just fetched again, so the subscription follows it).
+fn resync_library(cx: &mut App) {
+    RESYNC.with(|r| r.borrow_mut().ran());
+    log::info!("self-hosted: syncing the library and download sources again");
+    super::library_sync::upload_games_batch(cx);
+    super::library_sync::sync_download_sources_from_api(
+        super::library_sync::has_active_subscription(),
+    );
+}
+
 /// What changed between two snapshots.
 fn diff(
     before: (&Option<String>, &BTreeSet<String>),
@@ -109,6 +198,7 @@ fn diff(
 /// Reads the configured server, starts the monitor, and keeps
 /// [`status`] current. Once, after `ui_thread::install`.
 pub fn install(cx: &mut App) {
+    STARTED.with(|s| s.set(Some(std::time::Instant::now())));
     let entity = cx.new(|_| SelfHostedStatus {
         status: Status::disabled(),
         url: None,
@@ -121,23 +211,31 @@ pub fn install(cx: &mut App) {
     self_hosted::on_change(|| {
         ui_thread::invoke(|cx| {
             let fresh = self_hosted::status();
-            let (url, _ready, offered) = snapshot();
+            let (url, ready, offered) = snapshot();
             let entity = status(cx);
             let change = {
                 let model = entity.read(cx);
                 diff((&model.url, &model.offered), (&url, &offered))
             };
+            let (url_now, offered_now) = (url.clone(), offered.clone());
             entity.update(cx, |model, cx| {
                 model.status = fresh;
                 model.url = url;
                 model.offered = offered;
                 cx.notify();
             });
+            let late = STARTED.with(|s| {
+                s.get()
+                    .is_none_or(|at| at.elapsed() > self_hosted::FIRST_PROBE_WAIT)
+            });
+            let resync = RESYNC.with(|r| r.borrow_mut().step(&url_now, ready, &offered_now, late));
             // a new server (or none): the synthetic subscription follows
             if change.url_changed {
                 app::reapply_stored_user(cx);
             }
-            if change.url_changed {
+            if resync && app::api().is_logged_in() {
+                app::reload_user_then(cx, resync_library);
+            } else if change.url_changed {
                 app::reload_user(cx);
             }
             if !change.is_empty() {
@@ -154,12 +252,14 @@ pub fn install(cx: &mut App) {
             }
         });
     });
+    self_hosted::hidden_games::install(app::api(), app::db());
     self_hosted::init(&app::db());
     // the startup URL is the baseline: the startup fetch of the user already
     // follows it, and the features' own startup work reads the server then.
     // Features the first probe brings in still count as appeared.
     let initial = self_hosted::status();
     let (url, _, _) = snapshot();
+    RESYNC.with(|r| *r.borrow_mut() = Resync::baseline(url.clone()));
     status(cx).update(cx, |model, _| {
         model.status = initial;
         model.url = url;
@@ -184,6 +284,60 @@ mod tests {
 
     fn set(features: &[&str]) -> BTreeSet<String> {
         features.iter().map(|f| f.to_string()).collect()
+    }
+
+    #[test]
+    fn the_library_resyncs_on_a_new_server_or_a_new_library_feature() {
+        let a = Some("https://a.example".to_string());
+        let b = Some("https://b.example".to_string());
+        let all = set(&["download-sources", "hidden-games", "souvenirs"]);
+        // the startup server's first answer is the baseline
+        let mut r = Resync::baseline(a.clone());
+        assert!(!r.step(&a, false, &set(&[]), false));
+        assert!(!r.step(&a, true, &all, false));
+        // the same answer, or the server coming back: nothing
+        assert!(!r.step(&a, true, &all, false));
+        // a new server waits for its answer, then resyncs once
+        assert!(!r.step(&b, false, &set(&[]), false));
+        assert!(r.step(&b, true, &set(&["souvenirs"]), false));
+        r.ran();
+        assert!(!r.step(&b, true, &set(&["souvenirs"]), false));
+        // an upgrade that adds a library feature resyncs; another doesn't
+        assert!(!r.step(&b, true, &set(&["souvenirs", "banners"]), false));
+        assert!(r.step(
+            &b,
+            true,
+            &set(&["souvenirs", "banners", "hidden-games"]),
+            false
+        ));
+        r.ran();
+        // removing the server resyncs at once
+        assert!(r.step(&None, true, &set(&[]), false));
+        r.ran();
+        // A, then B, then A again before B answered: nothing
+        let mut r = Resync::baseline(a.clone());
+        assert!(!r.step(&a, true, &all, false));
+        assert!(!r.step(&b, false, &set(&[]), false));
+        assert!(!r.step(&a, true, &all, false));
+        // no server at startup, one set up later
+        let mut r = Resync::baseline(None);
+        assert!(!r.step(&None, true, &set(&[]), false));
+        assert!(r.step(&a, true, &all, false));
+        r.ran();
+        // a first answer after the startup sync gave up waiting resyncs
+        let mut r = Resync::baseline(a.clone());
+        assert!(!r.step(&a, false, &set(&[]), true));
+        assert!(r.step(&a, true, &all, true));
+        r.ran();
+        // (one with no library feature doesn't)
+        let mut r = Resync::baseline(a.clone());
+        assert!(!r.step(&a, true, &set(&["souvenirs"]), true));
+        // a resync owed stays due until it ran (the user's fetch failed)
+        let mut r = Resync::baseline(None);
+        assert!(r.step(&a, true, &all, false));
+        assert!(r.step(&a, true, &all, false));
+        r.ran();
+        assert!(!r.step(&a, true, &all, false));
     }
 
     #[test]

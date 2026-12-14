@@ -1203,6 +1203,8 @@ pub fn merge_with_remote_games(
         hydra_revision,
         collection_order_revision,
     )
+    // fork: the self-hosted server's hidden games follow (its own thread)
+    .inspect(|_| crate::self_hosted::hidden_games::after_fetch(&remote_games))
 }
 
 /// The merge over rows already fetched (tests and dry runs reuse it).
@@ -1409,9 +1411,11 @@ pub fn upload_local_games(
     if !current() {
         return Ok(0);
     }
-    let games: Vec<(String, Obj)> = db.entries(keys::GAMES)?;
-    let candidates = upload_candidates(&games);
     let dry = dry_run();
+    // fork: v4's self-hosted hides wait for their migration (after a merge)
+    let hold_back = crate::self_hosted::hidden_games::HoldBack::read(db, api);
+    let games: Vec<(String, Obj)> = db.entries(keys::GAMES)?;
+    let candidates = hold_back.filter(upload_candidates(&games));
     let mut sent = 0;
     for chunk in candidates.chunks(UPLOAD_CHUNK_SIZE) {
         if !current() {
@@ -1428,6 +1432,7 @@ pub fn upload_local_games(
                     !truthy(game.get("isDeleted"))
                         && game.get("remoteId") == Some(&Value::Null)
                         && str_of(game, "source") != Some("epic")
+                        && !hold_back.holds(game) // fork
                 })
                 .collect();
             if latest.is_empty() || !api.is_logged_in() {

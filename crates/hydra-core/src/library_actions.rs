@@ -361,6 +361,8 @@ pub fn set_visibility(
         game.insert("isHiddenFromOthers".into(), Value::Bool(hidden));
         game.insert("isConcealed".into(), Value::Bool(concealed));
     })?;
+    // fork: the self-hosted server's list of hidden games follows
+    crate::self_hosted::hidden_games::mirror(api, shop, object_id, hidden, concealed);
     Ok((hidden, concealed))
 }
 

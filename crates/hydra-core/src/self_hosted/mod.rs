@@ -14,8 +14,15 @@
 //!   the real one beside it for the features only official Hydra provides
 //!   ([`subscription_gates`] lists both kinds).
 //!
+//! - [`download_sources`]: sources synced from the server get official
+//!   Hydra's ids.
+//! - [`hidden_games`]: the server's list of hidden games follows the
+//!   official visibility.
+//!
 //! The state is process-wide: both `HydraApi` instances route by it.
 
+pub mod download_sources;
+pub mod hidden_games;
 pub mod probe;
 pub mod router;
 pub mod subscription;
@@ -37,7 +44,7 @@ pub const URL_PREFERENCE: &str = "selfHostedCloudUrl";
 /// How often the server is probed again.
 pub const MONITOR_INTERVAL: Duration = Duration::from_secs(10 * 60);
 /// How long a request for the server waits for its first probe.
-const FIRST_PROBE_WAIT: Duration = Duration::from_secs(12);
+pub const FIRST_PROBE_WAIT: Duration = Duration::from_secs(12);
 /// After a failed probe the monitor tries again this soon, doubling up to
 /// [`MONITOR_INTERVAL`]: a server that was unreachable for a moment (Hydra
 /// started before the network, a wake from sleep) isn't off for 10 minutes.
