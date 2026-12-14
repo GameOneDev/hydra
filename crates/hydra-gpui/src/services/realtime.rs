@@ -279,6 +279,7 @@ pub fn refresh_friends_online(cx: &mut App) {
 }
 
 fn set_online(count: u32, cx: &mut App) {
+    super::online_friends::on_online_count(count, cx); // fork: the friends bar
     app::session(cx).update(cx, |s, cx| {
         if s.friends_online != count {
             s.friends_online = count;

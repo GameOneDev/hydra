@@ -208,6 +208,9 @@ pub fn install(cx: &mut App) {
         entity,
         hooks: Vec::new(),
     });
+    // the title bar's friends bar (fork, not self-hosted, installed here so
+    // upstream's startup stays untouched)
+    super::online_friends::install(cx);
     self_hosted::on_change(|| {
         ui_thread::invoke(|cx| {
             let fresh = self_hosted::status();

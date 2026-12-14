@@ -45,6 +45,7 @@ mod images;
 mod library;
 mod library_modals;
 mod nav;
+mod online_friends_bar; // fork
 mod overlay;
 mod pace;
 mod pages;
@@ -56,6 +57,7 @@ mod search;
 mod services;
 mod shell;
 mod sidebar;
+mod sidebar_running; // fork
 mod souvenir_capture;
 mod souvenir_sync;
 mod startup;

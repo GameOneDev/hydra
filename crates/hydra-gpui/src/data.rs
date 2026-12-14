@@ -778,6 +778,7 @@ pub fn sidebar_order(groups: &[Presentation], f: &SidebarFilters) -> Vec<Present
             groups.into_iter().partition(|g| g.game.flag("favorite"));
         groups = favorites.into_iter().chain(rest).collect();
     }
+    crate::sidebar_running::pin(&mut groups); // fork: the running game first
     groups
 }
 

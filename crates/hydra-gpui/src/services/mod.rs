@@ -56,6 +56,7 @@ pub mod mem_stats;
 pub mod network_watch;
 pub mod notifications;
 pub mod notify;
+pub mod online_friends; // fork
 pub mod package_probe;
 pub mod power_save;
 pub mod prefs;

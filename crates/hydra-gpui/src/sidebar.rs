@@ -183,6 +183,16 @@ impl Sidebar {
         }
         // the profile row follows the session (name, avatar, running game, unread)
         subs.push(cx.observe(&crate::app::session(cx), |_, _, cx| cx.notify()));
+        // fork: the running game moves to the top when it starts or stops
+        if let Some(games) = crate::services::games::entity(cx) {
+            subs.push(cx.observe(&games, |this: &mut Self, games, cx| {
+                let running = games.read(cx).running.clone();
+                if crate::sidebar_running::running_changed(&running) {
+                    let groups = this.groups.clone();
+                    this.set_library(&groups, cx);
+                }
+            }));
+        }
         if let Some(decky) = crate::services::decky::entity(cx) {
             subs.push(cx.observe(&decky, |_, _, cx| cx.notify()));
         }

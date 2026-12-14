@@ -177,6 +177,10 @@ impl TitleBar {
                 cx.notify()
             }),
         );
+        // fork: the online friends bar follows its list
+        if let Some(friends) = crate::services::online_friends::entity(cx) {
+            subs.push(cx.observe(&friends, |_, _, cx| cx.notify()));
+        }
         // Only a size or maximize change redraws the bar. Moves fire this
         // too, and a redraw per move made dragging the window lag.
         subs.push(cx.observe_window_bounds(window, |this, window, cx| {
@@ -819,6 +823,8 @@ impl Render for TitleBar {
                 )
             });
 
+        // fork: the online friends bar, left of the self-hosted pill
+        let friends_bar = crate::online_friends_bar::render(self.signed_in, window, cx);
         div()
             .id("title-bar")
             .relative()
@@ -841,7 +847,11 @@ impl Render for TitleBar {
             .child(
                 div()
                     .flex_1()
-                    .min_w(px(64.))
+                    .min_w(px(if friends_bar.is_some() {
+                        crate::online_friends_bar::SEARCH_ROOM // fork
+                    } else {
+                        64.
+                    }))
                     .h_full()
                     .flex()
                     .items_center()
@@ -849,6 +859,7 @@ impl Render for TitleBar {
                     .px(px(16.))
                     .child(field),
             )
+            .children(friends_bar) // fork
             .children(self_hosted_pill(cx))
             .when(self.signed_in, |bar| {
                 let route = self.route.clone();
