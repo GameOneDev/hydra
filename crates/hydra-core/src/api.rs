@@ -472,7 +472,7 @@ impl HydraApi {
         (builder, route): (RequestBuilder, Route),
         options: Options,
     ) -> Result<Value, ApiError> {
-        let _slot = crate::api_gate::acquire();
+        let _slot = crate::api_gate::acquire_for(route.is_self_hosted());
         call.log_request();
         let response = builder.send().map_err(|e| call.network_error(&e))?;
         let status = response.status().as_u16();
@@ -592,7 +592,7 @@ impl HydraApi {
         }
         let (builder, route) = self.request(Method::GET, &path, options)?;
         let call = Call::new("get", &path, None);
-        let _slot = crate::api_gate::acquire();
+        let _slot = crate::api_gate::acquire_for(route.is_self_hosted());
         call.log_request();
         let response = builder.send().map_err(|e| call.network_error(&e))?;
         let status = response.status().as_u16();
@@ -631,7 +631,7 @@ impl HydraApi {
             builder = builder.header("If-None-Match", etag);
         }
         let call = Call::new("get", &path, None);
-        let _slot = crate::api_gate::acquire();
+        let _slot = crate::api_gate::acquire_for(route.is_self_hosted());
         call.log_request();
         let response = builder.send().map_err(|e| call.network_error(&e))?;
         let status = response.status().as_u16();
@@ -699,7 +699,7 @@ impl HydraApi {
             .map_err(|e| (e, None))?;
         let builder = with_body(builder, body);
         let call = Call::new("post", path, Some(body));
-        let _slot = crate::api_gate::acquire();
+        let _slot = crate::api_gate::acquire_for(route.is_self_hosted());
         call.log_request();
         let response = builder.send().map_err(|e| (call.network_error(&e), None))?;
         let status = response.status().as_u16();
@@ -837,21 +837,23 @@ pub struct AuthContext {
     pub user_id: String,
 }
 
+/// Fork: an API for tests, against `base`, signed in as `user_id` (the
+/// token is JWT-shaped, so `auth_context` reads its `userId`), with its own
+/// database folder (LevelDB locks its folder).
 #[cfg(test)]
-mod self_hosted_tests {
-    use super::*;
-    use crate::self_hosted::{self, Capabilities, State, test_server};
-
-    fn api(base: &str) -> HydraApi {
-        // a folder per test: LevelDB locks its folder
+impl HydraApi {
+    pub(crate) fn for_tests(base: &str, user_id: &str) -> HydraApi {
+        use base64::Engine;
+        use std::sync::atomic::AtomicU32;
+        static NEXT: AtomicU32 = AtomicU32::new(0);
         let dir = std::env::temp_dir().join(format!(
             "hydra-api-test-{}-{}-{}",
             std::process::id(),
-            rand_suffix(),
+            NEXT.fetch_add(1, Ordering::SeqCst),
             now_ms()
         ));
         let db = Arc::new(Db::open(&dir).expect("db"));
-        self_hosted::probe::ensure_crypto_provider();
+        crate::self_hosted::probe::ensure_crypto_provider();
         let api = HydraApi {
             client: Client::new(),
             base: base.to_string(),
@@ -861,25 +863,28 @@ mod self_hosted_tests {
             generation: AtomicU64::new(0),
             refreshing: Mutex::new(()),
         };
-        api.sign_in("token", "refresh", 3600.0);
+        let encode = |json: &str| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(json);
+        let token = format!(
+            "{}.{}.sig",
+            encode(r#"{"alg":"none"}"#),
+            encode(&serde_json::json!({ "userId": user_id }).to_string())
+        );
+        api.sign_in(&token, "refresh", 3600.0);
         api
     }
+}
 
-    fn rand_suffix() -> u32 {
-        use std::sync::atomic::AtomicU32;
-        static NEXT: AtomicU32 = AtomicU32::new(0);
-        NEXT.fetch_add(1, Ordering::SeqCst)
+#[cfg(test)]
+mod self_hosted_tests {
+    use super::*;
+    use crate::self_hosted::{self, State, test_server};
+
+    fn api(base: &str) -> HydraApi {
+        HydraApi::for_tests(base, "u1")
     }
 
     fn server_state(url: &str, features: &[&str]) -> State {
-        State {
-            url: Some(url.to_string()),
-            capabilities: Some(Capabilities {
-                url: url.to_string(),
-                version: None,
-                features: features.iter().map(|f| f.to_string()).collect(),
-            }),
-        }
+        test_server::server_state(url, features)
     }
 
     #[test]

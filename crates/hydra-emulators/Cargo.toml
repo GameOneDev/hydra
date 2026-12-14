@@ -51,3 +51,7 @@ unicode-normalization = "0.1"
 [target.'cfg(windows)'.dependencies]
 # a log file's identity (stats.ino) for the port trophy watcher
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+
+[dev-dependencies]
+# fork: the self-hosted e2e tests sign in with a JWT-shaped token
+base64.workspace = true

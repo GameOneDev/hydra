@@ -42,3 +42,7 @@ dirs.workspace = true
 known-folders = "=1.2.0"
 windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
 winreg.workspace = true
+
+[dev-dependencies]
+# fork: the self-hosted e2e tests sign in with a JWT-shaped token
+base64.workspace = true

@@ -91,7 +91,8 @@ pub enum ServerState {
     Checking,
     Online,
     /// It answered, but not as a working server (old, unhealthy, or not a
-    /// Hydra server): the features gated on it stay off.
+    /// Hydra server): before its first good answer the features gated on it
+    /// stay off; after one, they keep what it said last.
     Degraded,
     /// Nothing answered.
     Offline,
@@ -211,9 +212,34 @@ pub fn is_enabled() -> bool {
     state().is_enabled()
 }
 
-/// See [`State::supports`].
+/// See [`State::supports`]. True with no server: a fork call that only
+/// makes sense against the server checks [`offers`] instead.
 pub fn supports(feature: &str) -> bool {
     state().supports(feature)
+}
+
+/// A server is set up and advertises `feature`: the gate for the fork's own
+/// calls to the server (mirrors, read-backs, the fork-only pages). Doesn't
+/// wait: see [`offers_after_probe`] on worker threads.
+pub fn offers(feature: &str) -> bool {
+    let state = state();
+    state.is_enabled() && state.supports(feature)
+}
+
+/// [`offers`], after waiting for the current server's first probe (up to
+/// 12 s), so a call made at startup isn't skipped only because the server
+/// hasn't answered yet. Worker threads only.
+pub fn offers_after_probe(feature: &str) -> bool {
+    if !is_enabled() {
+        return false;
+    }
+    wait_for_first_probe();
+    offers(feature)
+}
+
+/// See [`State::has_capabilities`].
+pub fn has_capabilities() -> bool {
+    state().has_capabilities()
 }
 
 /// Called (on any thread) whenever the URL, the status or the capabilities
@@ -357,7 +383,10 @@ fn start_monitor() {
                     failures = 0;
                     failing = snapshot.url.clone();
                 }
-                failures = if !snapshot.is_enabled() || snapshot.has_capabilities() {
+                // the last probe failed (a failed probe keeps the last known
+                // capabilities, so they don't say it)
+                let failed = status().error.is_some();
+                failures = if !snapshot.is_enabled() || !failed {
                     0
                 } else {
                     failures.saturating_add(1)
@@ -428,11 +457,7 @@ pub fn refresh(client: &reqwest::blocking::Client) {
     }
     global().applied.store(sequence, Ordering::SeqCst);
     if let Ok(mut state) = global().state.write() {
-        state.capabilities = probe.error.is_none().then(|| Capabilities {
-            url: url.clone(),
-            version: probe.version.clone(),
-            features: probe.features.iter().cloned().collect(),
-        });
+        state.capabilities = next_capabilities(state.capabilities.take(), &url, &probe);
     }
     match &probe.error {
         None => log::info!(
@@ -444,7 +469,7 @@ pub fn refresh(client: &reqwest::blocking::Client) {
         ),
         Some(error) => {
             log::error!(
-                "self-hosted: server probe failed, the features gated on it stay off: {error}"
+                "self-hosted: server probe failed (its last known features stay as they were): {error}"
             )
         }
     }
@@ -458,6 +483,27 @@ pub fn refresh(client: &reqwest::blocking::Client) {
         checked_at: Some(chrono::Utc::now().timestamp_millis()),
     });
     settle(Some(url));
+}
+
+/// What a probe of `url` leaves the router with. A failed probe keeps what
+/// the same server said last (v4 did too): a short outage or a slow answer
+/// then fails the server's requests instead of switching its features off
+/// and back on (the souvenir, cloud-save and emulation gates would flap, and
+/// uploads would be counted as failures or held). Nothing is kept from
+/// another URL, and nothing is known before the first answer.
+fn next_capabilities(
+    current: Option<Capabilities>,
+    url: &str,
+    probe: &probe::Probe,
+) -> Option<Capabilities> {
+    if probe.error.is_none() {
+        return Some(Capabilities {
+            url: url.to_string(),
+            version: probe.version.clone(),
+            features: probe.features.iter().cloned().collect(),
+        });
+    }
+    current.filter(|caps| caps.url == url)
 }
 
 fn settle(url: Option<String>) {
@@ -531,10 +577,12 @@ pub(crate) fn route_request(path: &str) -> router::Route {
         snapshot = state();
     }
     let route = router::route(&snapshot, path, forced);
-    if matches!(route, router::Route::Refused(_))
-        && snapshot.is_enabled()
-        && !snapshot.has_capabilities()
-    {
+    // the server's state is unknown (refused for lack of an answer), or its
+    // last probe failed (the kept capabilities still route to it): probe
+    // again soon, so a server that is back is seen as back
+    let unknown = matches!(route, router::Route::Refused(_)) && !snapshot.has_capabilities();
+    let failing = route.is_self_hosted() && status().error.is_some();
+    if snapshot.is_enabled() && (unknown || failing) {
         nudge();
     }
     route
@@ -553,5 +601,61 @@ mod tests {
         assert_eq!(next_probe_in(6), Duration::from_secs(480));
         assert_eq!(next_probe_in(7), MONITOR_INTERVAL);
         assert_eq!(next_probe_in(u32::MAX), MONITOR_INTERVAL);
+    }
+
+    fn answered(features: &[&str]) -> probe::Probe {
+        let mut probe = probe::Probe::unprobable("x");
+        probe.error = None;
+        probe.version = Some("5.0.1".into());
+        probe.features = features.iter().map(|f| f.to_string()).collect();
+        probe
+    }
+
+    #[test]
+    fn a_failed_probe_keeps_what_the_same_server_said_last() {
+        let url = "https://cloud.example.com";
+        let first = next_capabilities(None, url, &answered(&["souvenirs"]));
+        assert!(first.as_ref().unwrap().features.contains("souvenirs"));
+        // the server is down for a moment: its features stay on
+        let kept = next_capabilities(first.clone(), url, &probe::Probe::unprobable("timeout"));
+        assert_eq!(kept, first);
+        // it answers again, with less: the new answer wins
+        let fewer = next_capabilities(kept, url, &answered(&[]));
+        assert!(fewer.unwrap().features.is_empty());
+        // another server's answer says nothing about this one
+        let other = next_capabilities(
+            first,
+            "https://other.example.com",
+            &probe::Probe::unprobable("x"),
+        );
+        assert_eq!(other, None);
+        // never answered: nothing is known
+        assert_eq!(
+            next_capabilities(None, url, &probe::Probe::unprobable("x")),
+            None
+        );
+    }
+
+    #[test]
+    fn offers_needs_a_server() {
+        // no server: official Hydra "supports" everything, the server offers nothing
+        with_test_state(State::default(), || {
+            assert!(supports("souvenirs"));
+            assert!(!offers("souvenirs"));
+            assert!(!offers_after_probe("souvenirs"));
+        });
+        let url = "https://cloud.example.com".to_string();
+        let with = |features: &[&str]| State {
+            url: Some(url.clone()),
+            capabilities: Some(Capabilities {
+                url: url.clone(),
+                version: None,
+                features: features.iter().map(|f| f.to_string()).collect(),
+            }),
+        };
+        with_test_state(with(&["souvenirs"]), || {
+            assert!(offers("souvenirs"));
+            assert!(!offers("banners"));
+        });
     }
 }

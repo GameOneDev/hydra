@@ -67,7 +67,7 @@ pub struct Endpoint {
 
 /// reqwest is built without a TLS provider: the app installs ring once
 /// (hydra-store); this does the same for a client made before it, or in tests.
-pub(crate) fn ensure_crypto_provider() {
+pub fn ensure_crypto_provider() {
     let _ = rustls::crypto::ring::default_provider().install_default();
 }
 
@@ -129,8 +129,8 @@ fn text(value: &Value, key: &str) -> Option<String> {
 
 /// The probe from both endpoints' answers. `/health` is the liveness signal:
 /// failing it, or reporting anything but `ok`, is a broken server. A healthy
-/// server with unreadable capabilities is degraded too: the features routed
-/// to it would stay off.
+/// server with unreadable capabilities is degraded too: its features stay
+/// off, or as it last said (see `next_capabilities`).
 pub fn summarize(health: &Endpoint, capabilities: &Endpoint) -> Probe {
     let status = text(&health.body, "status");
     let error = if health.status_code.is_none() {
