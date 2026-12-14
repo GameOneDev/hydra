@@ -753,9 +753,42 @@ jobs:
           # the bridge for this runner's arch (hydra-torrent's build.rs puts it there)
           cp target/release/libhydra_torrent_bridge.dylib target/Hydra.app/Contents/MacOS/
           lipo -archs target/Hydra.app/Contents/MacOS/libhydra_torrent_bridge.dylib
+          # FFmpeg, dav1d and what they link, from the runner's Homebrew, into
+          # the app, so it starts on a Mac without them (fork)
+          brew install dylibbundler
+          dylibbundler --overwrite-dir --create-dir --bundle-deps \
+            --fix-file target/Hydra.app/Contents/MacOS/hydra \
+            --dest-dir target/Hydra.app/Contents/Frameworks \
+            --install-path @executable_path/../Frameworks/
+          if otool -L target/Hydra.app/Contents/MacOS/hydra target/Hydra.app/Contents/MacOS/*.dylib target/Hydra.app/Contents/Frameworks/*.dylib | grep -E '^\s+/(opt/homebrew|usr/local)/'; then
+            echo "::error::Hydra.app still links libraries from Homebrew"
+            exit 1
+          fi
           codesign --force --deep --sign - target/Hydra.app
           mkdir -p dist
           ditto -c -k --keepParent target/Hydra.app "dist/Hydra-${{ matrix.artifact }}.zip"
+
+      # Starts the bundled app for 20 s and keeps its log (fork). Informational:
+      # the runners' GPUs are virtual, so a Metal failure here may not happen
+      # on a real Mac.
+      - name: Start Hydra.app once
+        if: runner.os == 'macOS'
+        continue-on-error: true
+        run: |
+          export HYDRA_USER_DATA="$RUNNER_TEMP/hydra-smoke"
+          export RUST_BACKTRACE=1
+          target/Hydra.app/Contents/MacOS/hydra > dist/smoke.log 2>&1 &
+          pid=$!
+          sleep 20
+          if kill -0 "$pid" 2>/dev/null; then
+            echo "Hydra is still running after 20 s"
+            kill "$pid"; status=0
+          else
+            status=0; wait "$pid" || status=$?
+            echo "::warning::Hydra exited within 20 s (status $status)"
+          fi
+          tail -n 80 dist/smoke.log
+          exit "$status"
 
       - name: Collect the Windows build
         if: runner.os == 'Windows'
