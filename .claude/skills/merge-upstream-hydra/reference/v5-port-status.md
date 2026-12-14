@@ -112,7 +112,10 @@ launchers keep today's behaviour.
 - `game/data.rs` is not hooked for the server read-back (the page is).
 - Playtime backlog lands on the day it is sent; the heatmap's levels are
   fixed, not scaled per user.
-- HD copies made on other devices aren't deleted from this one.
+- HD copies made on other devices aren't deleted from this one. A copy's
+  delete is queued for the server the copy is on (kept on the record) and
+  goes when that server is set up again; a copy uploaded before the record
+  kept its server is queued for the server set up at deletion time.
 - Emulator watchers already running keep the tracking they started with
   when souvenirs appear.
 - A lapsed subscriber with no server no longer sends the souvenir presign
