@@ -116,11 +116,14 @@ impl LibraryGame {
     }
     pub fn is_installed(&self) -> bool {
         self.executable_path().is_some()
+            || crate::steam_import::launches_through_steam(&self.0) // fork
             || self.get("installedSizeInBytes").is_some()
             || (self.shop() == "launchbox" && self.discs_len() > 0)
     }
     pub fn is_playable(&self) -> bool {
-        self.executable_path().is_some() || (self.shop() == "launchbox" && self.discs_len() > 0)
+        self.executable_path().is_some()
+            || crate::steam_import::launches_through_steam(&self.0) // fork
+            || (self.shop() == "launchbox" && self.discs_len() > 0)
     }
     fn discs_len(&self) -> usize {
         self.get("discs")

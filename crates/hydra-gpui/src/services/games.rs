@@ -300,6 +300,10 @@ pub fn play_member(
             .as_ref()
             .and_then(|g| g.get("epicInstallation"))
             .is_some_and(|i| !i.is_null());
+    // fork: a v4 Steam game without an executable plays through Steam
+    if super::steam_import::play_through_steam(game.as_ref(), cx) {
+        return;
+    }
     // the game launcher window
     crate::game_launcher::open(shop, object_id, cx);
     if managed_epic {

@@ -67,6 +67,7 @@ pub mod social;
 pub mod souvenir_sync;
 pub mod souvenir_worker;
 pub mod steam_apps;
+pub mod steam_import; // fork
 pub mod steam_link;
 pub mod steam_shortcuts;
 pub mod steam_store_rpc;

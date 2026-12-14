@@ -106,6 +106,7 @@ fn with_open<R>(f: impl FnOnce(&mut Open) -> R) -> Option<R> {
 fn can_play(group: &Presentation) -> bool {
     let game = &group.game;
     game.executable_path().is_some_and(|p| !p.is_empty())
+        || hydra_core::steam_import::launches_through_steam(&game.0) // fork
         || (game.shop() == "launchbox"
             && game
                 .get("discs")

@@ -61,6 +61,7 @@ mod sidebar_running; // fork
 mod souvenir_capture;
 mod souvenir_sync;
 mod startup;
+mod steam_import_button; // fork
 mod theme;
 mod titlebar;
 mod ui_thread;
@@ -591,6 +592,8 @@ fn main() {
                 services::library_sync::init(cx);
                 // the Steam library watch (installs and uninstalls Steam makes)
                 services::steam_install_watch::watch_libraries();
+                // fork: v4's launchThroughSteam games get their executables
+                services::steam_import::startup();
                 // the screenshots (the hotkey, captures, uploads)
                 screenshots::init();
                 game_overlay::start(cx);

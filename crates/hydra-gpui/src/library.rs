@@ -1391,7 +1391,11 @@ impl LibraryPage {
         // where scanning works (Windows, Linux), Scan games is the main action
         // and Add game an icon; elsewhere Add game is the primary button
         let actions: Vec<gpui::AnyElement> = if SCAN_SUPPORTED {
-            vec![add.into_any_element(), scan.into_any_element()]
+            vec![
+                crate::steam_import_button::render(cx), // fork
+                add.into_any_element(),
+                scan.into_any_element(),
+            ]
         } else {
             let fg = crate::custom_theme::apply::text_color(action_slot).unwrap_or(hex(0x000000));
             vec![
@@ -1427,6 +1431,7 @@ impl LibraryPage {
                             .child(tr("header.add_game")),
                     )
                     .into_any_element(),
+                crate::steam_import_button::render(cx), // fork
             ]
         };
         // the category switch, Filters and Sort show with games or when signed in

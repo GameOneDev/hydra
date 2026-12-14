@@ -2344,6 +2344,10 @@
     "cloud_saves_server_unreachable": "Your self-hosted server hasn't answered yet. Check that it is running, then refresh."
   },
   "notifications": {
+    "steam_import_complete_title": "Steam import finished",
+    "steam_import_complete_description": "{{count}} Steam games were added to your library",
+    "steam_import_no_results_title": "Steam import finished",
+    "steam_import_no_results_description": "No new Steam games were found",
     "download_complete": "Download complete",
     "game_ready_to_install": "{{title}} is ready to install",
     "repack_list_updated": "Repack list updated",
@@ -2805,6 +2809,11 @@
     "no_reviews": "No reviews yet"
   },
   "library": {
+    "import_steam_games_tooltip": "Import installed Steam games",
+    "import_steam_games_success": "{{count}} Steam games added to your library",
+    "import_steam_games_up_to_date": "Your Steam games are already in your library",
+    "import_steam_games_none_found": "No installed Steam games were found",
+    "import_steam_games_scan_running": "Wait for the game scan to finish",
     "library": "Library",
     "hidden_games": "Concealed games",
     "hidden_from_others_tooltip": "Only you can see this game on your profile and in your library.",

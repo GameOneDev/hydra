@@ -69,6 +69,7 @@ pub mod self_hosted;
 pub mod social;
 pub mod steam_browser;
 pub mod steam_executable_check;
+pub mod steam_import; // fork
 pub mod steam_install_watch;
 pub mod steam_openid;
 #[cfg(target_os = "linux")]
