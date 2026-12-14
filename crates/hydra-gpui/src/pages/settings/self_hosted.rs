@@ -8,12 +8,13 @@ use gpui::{
     Styled, div, prelude::*, px,
 };
 use gpui_elements::editable_text::{EditableTextState, TextChanged};
-use hydra_core::self_hosted::{self, ServerState, probe::Probe};
+use hydra_core::self_hosted::{self, probe::Probe};
 
 use super::SettingsPage;
-use crate::app::{self, tr, tr_count, tr_with};
+use crate::app::{self, tr, tr_with};
 use crate::components::text_field::{FieldTheme, field, text_state};
 use crate::components::{ButtonTheme, button, toast};
+use crate::self_hosted_text::{Severity, details, status_line, test_line};
 use crate::theme::{self, hex};
 use crate::ui_thread;
 
@@ -32,65 +33,13 @@ fn saved_url() -> String {
     self_hosted::url().unwrap_or_default()
 }
 
-fn latency(ms: Option<u64>) -> SharedString {
-    tr_with(
-        "settings.self_hosted_latency",
-        &[("latency", (ms.unwrap_or_default() as i64).into())],
-    )
-}
-
-/// The status line the monitor's last probe calls for.
-fn status_line(status: &self_hosted::Status) -> (SharedString, u32) {
-    let error = status.error.clone().unwrap_or_default();
-    match status.state {
-        ServerState::Disabled => (tr("settings.self_hosted_status_disabled"), theme::MUTED),
-        ServerState::Checking => (tr("settings.self_hosted_status_checking"), theme::MUTED),
-        ServerState::Online => (tr("settings.self_hosted_status_online"), theme::SUCCESS),
-        ServerState::Degraded => (
-            tr_with(
-                "settings.self_hosted_status_degraded",
-                &[("error", error.as_str().into())],
-            ),
-            theme::WARNING,
-        ),
-        ServerState::Offline => (
-            tr_with(
-                "settings.self_hosted_status_offline",
-                &[("error", error.as_str().into())],
-            ),
-            theme::DANGER,
-        ),
-    }
-}
-
-/// What a connection test found, in a sentence.
-fn test_line(probe: &Probe) -> (SharedString, u32) {
-    let error = probe.error.clone().unwrap_or_default();
-    match probe.state() {
-        ServerState::Online => (
-            tr_with(
-                "settings.self_hosted_test_success",
-                &[(
-                    "latency",
-                    (probe.latency_ms.unwrap_or_default() as i64).into(),
-                )],
-            ),
-            theme::SUCCESS,
-        ),
-        ServerState::Degraded => (
-            tr_with(
-                "settings.self_hosted_test_degraded",
-                &[("error", error.as_str().into())],
-            ),
-            theme::WARNING,
-        ),
-        _ => (
-            tr_with(
-                "settings.self_hosted_test_unreachable",
-                &[("error", error.as_str().into())],
-            ),
-            theme::DANGER,
-        ),
+/// The color of a status or test sentence.
+fn color(severity: Severity) -> u32 {
+    match severity {
+        Severity::Muted => theme::MUTED,
+        Severity::Success => theme::SUCCESS,
+        Severity::Warning => theme::WARNING,
+        Severity::Danger => theme::DANGER,
     }
 }
 
@@ -216,29 +165,9 @@ impl SettingsPage {
         let test = form.test.clone();
         let saved = saved_url();
         let dirty = url_text != saved;
-        let (status_text, status_color) = status_line(&status);
-        let details: Vec<SharedString> = if status.state == ServerState::Online {
-            vec![
-                status
-                    .version
-                    .as_deref()
-                    .map(|v| {
-                        tr_with(
-                            "settings.self_hosted_server_version",
-                            &[("version", v.into())],
-                        )
-                    })
-                    .unwrap_or_else(|| tr("settings.self_hosted_version_unknown")),
-                latency(status.latency_ms),
-                tr_count(
-                    "settings.self_hosted_features_available",
-                    status.features.len() as f64,
-                    &[],
-                ),
-            ]
-        } else {
-            Vec::new()
-        };
+        let (status_text, severity) = status_line(&status);
+        let status_color = color(severity);
+        let details = details(&status);
         let body = |text: SharedString| div().text_color(hex(theme::BODY)).child(text);
         let url_row = div()
             .flex()
@@ -314,7 +243,8 @@ impl SettingsPage {
                 )
         });
         let test_row = test.as_ref().map(|probe| {
-            let (text, color) = test_line(probe);
+            let (text, severity) = test_line(probe);
+            let color = color(severity);
             div()
                 .id("self-hosted-test-result")
                 .text_size(px(12.))

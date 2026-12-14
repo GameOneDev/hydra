@@ -20,6 +20,7 @@ mod language_modal;
 mod notifications;
 mod screenshots;
 mod section;
+mod self_hosted; // fork
 
 use std::time::Instant;
 
@@ -56,6 +57,7 @@ const ALL_TABS: &[(&str, &str)] = &[
     ("integrations", "Integrations"),
     ("compatibility", "Compatibility"),
     ("account-privacy", "Account and Privacy"),
+    ("self-hosted", "Self-hosted server"), // fork
 ];
 
 pub struct SettingsPage {
@@ -81,6 +83,7 @@ pub struct SettingsPage {
     integrations: integrations::IntegrationsState,
     compatibility: compatibility::CompatibilityState,
     account_privacy: account_privacy::AccountPrivacyState,
+    pub(super) self_hosted: self_hosted::SelfHostedState, // fork
     language: language_modal::LanguageModalState,
     /// Add Directory's `FileExplorerModal`.
     file_picker: crate::big_picture::modals::file_explorer::FileExplorerModal,
@@ -106,6 +109,7 @@ impl SettingsPage {
             integrations: Default::default(),
             compatibility: Default::default(),
             account_privacy: Default::default(),
+            self_hosted: Default::default(), // fork
             language: Default::default(),
             file_picker: crate::big_picture::modals::file_explorer::FileExplorerModal::new(
                 |root| &mut root.pages.settings.file_picker,
@@ -264,6 +268,12 @@ impl SettingsPage {
         } else if self.account_privacy.requested {
             self.account_privacy = Default::default();
         }
+        // fork: the Self-hosted tab's field and status subscription
+        if self.shown.as_deref() == Some("self-hosted") {
+            self_hosted::mount(&mut self.self_hosted, cx);
+        } else if self.self_hosted.input.is_some() {
+            self.self_hosted = Default::default();
+        }
         // the new panel's focus, on the next frame
         if self.leaving.is_none()
             && let Some(id) = self.pending_focus.take()
@@ -326,6 +336,7 @@ impl SettingsPage {
         let integrations_state = &self.integrations;
         let compatibility_state = &self.compatibility;
         let account_privacy_state = &self.account_privacy;
+        let self_hosted_state = &self.self_hosted; // fork
         // an active subscription (the Content tab's souvenirs)
         let subscribed = {
             let session = crate::app::session(cx).read(cx);
@@ -385,6 +396,7 @@ impl SettingsPage {
                     "account-privacy" => {
                         account_privacy::render(account_privacy_state, content_w, window)
                     }
+                    "self-hosted" => self_hosted::render(self_hosted_state, window, app), // fork
                     _ => div().into_any_element(),
                 };
                 // the stack: as wide as its content, centered
@@ -508,6 +520,7 @@ fn initial_focus(tab: &str) -> Option<String> {
         "account-privacy" => crate::app::user_details()
             .is_some()
             .then(|| account_privacy::PRIVACY_SELECT_ID.into()),
+        "self-hosted" => Some(self_hosted::URL_INPUT.into()), // fork
         _ => None,
     }
 }

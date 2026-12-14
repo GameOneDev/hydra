@@ -54,6 +54,7 @@ mod screenshot_ui;
 mod screenshots;
 mod scroll;
 mod search;
+mod self_hosted_text; // fork
 mod services;
 mod shell;
 mod sidebar;
