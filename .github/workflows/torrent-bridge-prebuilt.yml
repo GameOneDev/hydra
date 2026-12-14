@@ -8,8 +8,10 @@ name: Torrent bridge prebuilts
 # commit wait for a maintainer to approve them in the Actions tab.
 #
 # Fork: GitHub-hosted runners, and three more bundles upstream doesn't build
-# (arm64-osx, x64-osx, arm64-windows-static). A missing bundle counts as out
-# of date, so the first run on a branch builds them.
+# (arm64-osx, x64-osx, arm64-windows-static). Only the bundles that are
+# missing or out of date are rebuilt, and the commit replaces only those, so
+# a current bundle (upstream's x64 ones included) keeps its bytes. A manual
+# run rebuilds every bundle only with "all".
 
 on:
   push:
@@ -21,6 +23,11 @@ on:
       - "!crates/hydra-torrent/bridge/prebuilt/**"
       - ".github/workflows/torrent-bridge-prebuilt.yml"
   workflow_dispatch:
+    inputs:
+      all:
+        description: "Rebuild every bundle, current ones too"
+        type: boolean
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -31,38 +38,51 @@ permissions:
 
 jobs:
   # MSVC output differs on every build, so rebuilding current bundles would
-  # only commit new bytes. Manual runs always rebuild.
+  # only commit new bytes.
   status:
     runs-on: ubuntu-24.04
 
     outputs:
-      stale: ${{ github.event_name == 'workflow_dispatch' || steps.verify.outcome == 'failure' }}
+      matrix: ${{ steps.verify.outputs.matrix }}
 
     steps:
       - name: Check out Git repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Verify prebuilt bridges
+      # the legs to run: each runner and the bundle it builds
+      - name: Find the bundles to rebuild
         id: verify
-        continue-on-error: true
-        run: |
-          pwsh -NoProfile -File crates/hydra-torrent/bridge/prebuilt.ps1 verify
-          for triplet in $TRIPLETS; do
-            if [ ! -d "crates/hydra-torrent/bridge/prebuilt/$triplet" ]; then
-              echo "Missing prebuilt torrent bridge: $triplet"
-              exit 1
-            fi
-          done
         env:
-          TRIPLETS: x64-windows-static x64-linux arm64-windows-static arm64-osx x64-osx
+          ALL: ${{ inputs.all == true }}
+          LEGS: |
+            windows-2025 x64-windows-static
+            ubuntu-24.04 x64-linux
+            windows-11-arm arm64-windows-static
+            macos-latest arm64-osx
+            macos-15-intel x64-osx
+        run: |
+          set -euo pipefail
+          report=$(pwsh -NoProfile -File crates/hydra-torrent/bridge/prebuilt.ps1 verify || true)
+          echo "$report"
+          stale=$(sed -n 's/^Out of date prebuilt torrent bridges: //p' <<< "$report" | tr -d ' ' | tr ',' ' ')
+          legs=()
+          while read -r os triplet; do
+            [ -n "$os" ] || continue
+            if [ "$ALL" = true ] || [ ! -d "crates/hydra-torrent/bridge/prebuilt/$triplet" ] ||
+              grep -qw -- "$triplet" <<< "$stale"; then
+              echo "Rebuild: $triplet ($os)"
+              legs+=("{\"os\":\"$os\",\"triplet\":\"$triplet\"}")
+            fi
+          done <<< "$LEGS"
+          echo "matrix=[$(IFS=,; echo "${legs[*]}")]" >> "$GITHUB_OUTPUT"
 
   bridge:
     needs: status
-    if: needs.status.outputs.stale == 'true'
+    if: needs.status.outputs.matrix != '[]'
 
     strategy:
       matrix:
-        os: [windows-2025, ubuntu-24.04, windows-11-arm, macos-latest, macos-15-intel]
+        include: ${{ fromJSON(needs.status.outputs.matrix) }}
       fail-fast: false
 
     runs-on: ${{ matrix.os }}
@@ -120,7 +140,7 @@ jobs:
       - name: Upload prebuilt bridge
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: torrent-bridge-${{ matrix.os }}
+          name: torrent-bridge-${{ matrix.triplet }}
           path: crates/hydra-torrent/bridge/prebuilt/
           if-no-files-found: error
 
@@ -135,16 +155,23 @@ jobs:
       - name: Check out Git repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # Replace every bundle, so files a new build no longer has go away too.
-      - name: Remove old prebuilt bridges
-        run: rm -rf crates/hydra-torrent/bridge/prebuilt
-
       - name: Download prebuilt bridges
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: torrent-bridge-*
           merge-multiple: true
-          path: crates/hydra-torrent/bridge/prebuilt
+          path: ${{ runner.temp }}/bridges
+
+      # Replace each rebuilt bundle whole, so files a new build no longer has
+      # go away too; the bundles this run didn't build stay as they are.
+      - name: Replace the rebuilt bundles
+        run: |
+          for dir in "$RUNNER_TEMP"/bridges/*/; do
+            triplet=$(basename "$dir")
+            rm -rf "crates/hydra-torrent/bridge/prebuilt/$triplet"
+            cp -R "$dir" "crates/hydra-torrent/bridge/prebuilt/$triplet"
+            echo "Replaced $triplet"
+          done
 
       - name: Verify prebuilt bridges
         run: pwsh -NoProfile -File crates/hydra-torrent/bridge/prebuilt.ps1 verify
