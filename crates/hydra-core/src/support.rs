@@ -222,7 +222,15 @@ pub fn identity_from_user(
         .get("username")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    let subscription = user.get("subscription").filter(|s| !s.is_null());
+    // fork: the official answer's own subscription, never the self-hosted
+    // server's synthetic one
+    let subscription = match user.get("subscription") {
+        Some(s) if crate::self_hosted::subscription::is_synthetic(s) => {
+            user.get(crate::self_hosted::subscription::REAL_KEY)
+        }
+        other => other,
+    }
+    .filter(|s| !s.is_null());
     let text = |key: &str| {
         user.get(key)
             .and_then(Value::as_str)

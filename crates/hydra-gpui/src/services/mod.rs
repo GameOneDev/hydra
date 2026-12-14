@@ -61,8 +61,10 @@ pub mod power_save;
 pub mod prefs;
 pub mod ps4_pkg;
 pub mod quit;
+// fork: the self-hosted server's status
 pub mod realtime;
 pub mod save_stats;
+pub mod self_hosted;
 pub mod social;
 pub mod steam_browser;
 pub mod steam_executable_check;

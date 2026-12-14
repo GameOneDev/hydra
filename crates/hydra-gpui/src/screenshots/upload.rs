@@ -197,7 +197,7 @@ pub fn enqueue(
     let quality = if retrying_standard {
         "STANDARD"
     } else {
-        upload_quality(service.has_active_subscription())
+        upload_quality(service.has_real_subscription())
     };
     let quality_change = screenshot
         .upload_quality
@@ -564,7 +564,7 @@ fn process(service: &Service, screenshot: LocalScreenshot, _owner: &str) {
     let quality = screenshot
         .upload_quality
         .clone()
-        .unwrap_or_else(|| upload_quality(service.has_active_subscription()).to_string());
+        .unwrap_or_else(|| upload_quality(service.has_real_subscription()).to_string());
     let upload_client_id = screenshot
         .upload_client_id
         .clone()

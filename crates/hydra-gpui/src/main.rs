@@ -352,6 +352,8 @@ fn main() {
                 _ => gpui::TextRenderingMode::Grayscale,
             });
             ui_thread::install(cx);
+            // fork: the self-hosted server (routing, status, its subscription)
+            services::self_hosted::install(cx);
             services::analytics::install(cx);
             services::mem_stats::install(cx);
             components::toast::install(cx);

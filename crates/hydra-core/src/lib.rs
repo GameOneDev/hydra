@@ -61,6 +61,8 @@ pub mod rival;
 pub mod save_gate;
 pub mod scan;
 pub mod screenshots;
+// fork: the self-hosted cloud server
+pub mod self_hosted;
 pub mod social;
 pub mod souvenir_sync;
 pub mod souvenir_worker;

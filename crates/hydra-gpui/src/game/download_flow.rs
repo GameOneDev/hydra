@@ -390,7 +390,9 @@ impl GamePage {
             premiumize_token: token("premiumizeApiToken"),
             all_debrid_token: token("allDebridApiToken"),
             torbox_token: token("torBoxApiToken"),
-            subscription: app::session(cx).read(cx).has_subscription,
+            // fork: the real subscription (VikingFile is official Hydra's)
+            subscription: app::user_details()
+                .is_some_and(|u| hydra_core::subscription::is_real_active(&u)),
             premiumize_feature: features::downloader_enabled(Downloader::Premiumize),
             all_debrid_feature: features::downloader_enabled(Downloader::AllDebrid),
         };

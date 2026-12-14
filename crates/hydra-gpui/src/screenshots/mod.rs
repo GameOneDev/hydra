@@ -119,6 +119,13 @@ impl Service {
             .is_some_and(|expires| expires > now_ms())
     }
 
+    /// Fork: a real Hydra Cloud subscription, for the CLOUD upload tier
+    /// (official Hydra stores it; the self-hosted server keeps HD copies its
+    /// own way).
+    pub fn has_real_subscription(&self) -> bool {
+        hydra_core::subscription::has_real_active_subscription(&self.db)
+    }
+
     pub fn has_tracked_games_running(&self) -> bool {
         !self
             .running

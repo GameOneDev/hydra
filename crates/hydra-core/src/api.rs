@@ -12,6 +12,7 @@ use reqwest::Method;
 use reqwest::blocking::{Client, RequestBuilder};
 use serde_json::{Value, json};
 
+use crate::self_hosted::router::Route;
 use crate::{config, log_payload};
 
 /// A dev-only stand-in for some API calls (`HYDRA_SCREENSHOTS_MOCK`): given
@@ -427,7 +428,36 @@ impl HydraApi {
         Ok(())
     }
 
-    fn request(&self, method: Method, path: &str, options: Options) -> RequestBuilder {
+    /// Fork: the host is the self-hosted router's choice (official Hydra,
+    /// or the server with the same official token); the route also says
+    /// whether a 401 signs out. A refused route isn't sent.
+    fn request(
+        &self,
+        method: Method,
+        path: &str,
+        options: Options,
+    ) -> Result<(RequestBuilder, Route), ApiError> {
+        // the user's own id, for the routes that depend on whose data it is
+        let own_user = path
+            .starts_with("/users/")
+            .then(|| self.auth_context().map(|context| context.user_id))
+            .flatten();
+        let route =
+            crate::self_hosted::route_request(method.as_str(), path, own_user.as_deref(), || {
+                crate::subscription::has_real_active_subscription(&self.db)
+            });
+        let base = match &route {
+            Route::Official => self.base.as_str(),
+            Route::SelfHosted(url) => url.as_str(),
+            Route::Refused(reason) => {
+                log::warn!(
+                    target: "network",
+                    "{method} {}: not sent, {reason}",
+                    log_payload::redact_url(path)
+                );
+                return Err(ApiError::Network(reason.clone()));
+            }
+        };
         let token = self
             .auth
             .lock()
@@ -435,19 +465,19 @@ impl HydraApi {
             .unwrap_or_default();
         let mut builder = self
             .client
-            .request(method, format!("{}{}", self.base, path))
+            .request(method, format!("{base}{path}"))
             .header("User-Agent", Self::user_agent())
             .header("Authorization", format!("Bearer {token}"));
         if let Some(timeout) = options.timeout {
             builder = builder.timeout(timeout);
         }
-        builder
+        Ok((builder, route))
     }
 
     fn send(
         &self,
         call: Call<'_>,
-        builder: RequestBuilder,
+        (builder, route): (RequestBuilder, Route),
         options: Options,
     ) -> Result<Value, ApiError> {
         let _slot = crate::api_gate::acquire();
@@ -461,7 +491,8 @@ impl HydraApi {
             return Ok(body.unwrap_or(Value::Null));
         }
         let error = ApiError::Status { status, body };
-        if options.needs_auth {
+        // fork: the self-hosted server's 401 isn't the official session's
+        if options.needs_auth && route.signs_out_on_401() {
             self.handle_unauthorized(&error);
         }
         Err(error)
@@ -482,8 +513,13 @@ impl HydraApi {
         if let Some(answer) = mocked("get", &path, None) {
             return answer;
         }
-        let builder = self.request(Method::GET, &path, options);
-        self.send(Call::new("get", &path, None), builder, options)
+        let request = self.request(Method::GET, &path, options)?;
+        let mut answer = self.send(Call::new("get", &path, None), request, options)?;
+        // fork: the synthetic subscription while a server is set up
+        if crate::self_hosted::subscription::is_me_path(&path) && crate::self_hosted::is_enabled() {
+            crate::self_hosted::subscription::inject(&mut answer);
+        }
+        Ok(answer)
     }
 
     /// `body` Null sends no body.
@@ -492,8 +528,9 @@ impl HydraApi {
         if let Some(answer) = mocked("post", path, Some(body)) {
             return answer;
         }
-        let builder = with_body(self.request(Method::POST, path, options), body);
-        self.send(Call::new("post", path, Some(body)), builder, options)
+        let (builder, route) = self.request(Method::POST, path, options)?;
+        let request = (with_body(builder, body), route);
+        self.send(Call::new("post", path, Some(body)), request, options)
     }
 
     pub fn put(&self, path: &str, body: &Value, options: Options) -> Result<Value, ApiError> {
@@ -501,8 +538,9 @@ impl HydraApi {
         if let Some(answer) = mocked("put", path, Some(body)) {
             return answer;
         }
-        let builder = with_body(self.request(Method::PUT, path, options), body);
-        self.send(Call::new("put", path, Some(body)), builder, options)
+        let (builder, route) = self.request(Method::PUT, path, options)?;
+        let request = (with_body(builder, body), route);
+        self.send(Call::new("put", path, Some(body)), request, options)
     }
 
     /// `put` with the JSON body gzipped (`Content-Encoding: gzip`), for routes
@@ -512,7 +550,7 @@ impl HydraApi {
         if let Some(answer) = mocked("put", path, Some(body)) {
             return answer;
         }
-        let builder = self.request(Method::PUT, path, options);
+        let (builder, route) = self.request(Method::PUT, path, options)?;
         let builder = match gzip_json(body) {
             Some(bytes) => builder
                 .header(reqwest::header::CONTENT_TYPE, "application/json")
@@ -520,7 +558,11 @@ impl HydraApi {
                 .body(bytes),
             None => with_body(builder, body),
         };
-        self.send(Call::new("put", path, Some(body)), builder, options)
+        self.send(
+            Call::new("put", path, Some(body)),
+            (builder, route),
+            options,
+        )
     }
 
     pub fn patch(&self, path: &str, body: &Value, options: Options) -> Result<Value, ApiError> {
@@ -528,8 +570,9 @@ impl HydraApi {
         if let Some(answer) = mocked("patch", path, Some(body)) {
             return answer;
         }
-        let builder = with_body(self.request(Method::PATCH, path, options), body);
-        self.send(Call::new("patch", path, Some(body)), builder, options)
+        let (builder, route) = self.request(Method::PATCH, path, options)?;
+        let request = (with_body(builder, body), route);
+        self.send(Call::new("patch", path, Some(body)), request, options)
     }
 
     pub fn delete(&self, path: &str, options: Options) -> Result<Value, ApiError> {
@@ -537,8 +580,8 @@ impl HydraApi {
         if let Some(answer) = mocked("delete", path, None) {
             return answer;
         }
-        let builder = self.request(Method::DELETE, path, options);
-        self.send(Call::new("delete", path, None), builder, options)
+        let request = self.request(Method::DELETE, path, options)?;
+        self.send(Call::new("delete", path, None), request, options)
     }
 
     /// A GET's body and one of its response headers (`x-hydra-cache` on the
@@ -555,7 +598,7 @@ impl HydraApi {
         if let Some(answer) = mocked("get", &path, None) {
             return answer.map(|body| (body, None));
         }
-        let builder = self.request(Method::GET, &path, options);
+        let (builder, route) = self.request(Method::GET, &path, options)?;
         let call = Call::new("get", &path, None);
         let _slot = crate::api_gate::acquire();
         call.log_request();
@@ -573,7 +616,8 @@ impl HydraApi {
             return Ok((body.unwrap_or(Value::Null), value));
         }
         let error = ApiError::Status { status, body };
-        if options.needs_auth {
+        // fork: the self-hosted server's 401 isn't the official session's
+        if options.needs_auth && route.signs_out_on_401() {
             self.handle_unauthorized(&error);
         }
         Err(error)
@@ -590,7 +634,7 @@ impl HydraApi {
     ) -> Result<Conditional, ApiError> {
         self.validate(options)?;
         let path = path_with_query(path, query)?;
-        let mut builder = self.request(Method::GET, &path, options);
+        let (mut builder, route) = self.request(Method::GET, &path, options)?;
         if let Some(etag) = if_none_match {
             builder = builder.header("If-None-Match", etag);
         }
@@ -618,7 +662,8 @@ impl HydraApi {
             });
         }
         let error = ApiError::Status { status, body };
-        if options.needs_auth {
+        // fork: the self-hosted server's 401 isn't the official session's
+        if options.needs_auth && route.signs_out_on_401() {
             self.handle_unauthorized(&error);
         }
         Err(error)
@@ -657,7 +702,10 @@ impl HydraApi {
                 None,
             ));
         }
-        let builder = with_body(self.request(Method::POST, path, options), body);
+        let (builder, route) = self
+            .request(Method::POST, path, options)
+            .map_err(|e| (e, None))?;
+        let builder = with_body(builder, body);
         let call = Call::new("post", path, Some(body));
         let _slot = crate::api_gate::acquire();
         call.log_request();
@@ -679,7 +727,8 @@ impl HydraApi {
             return Ok(body.unwrap_or(Value::Null));
         }
         let error = ApiError::Status { status, body };
-        if options.needs_auth {
+        // fork: the self-hosted server's 401 isn't the official session's
+        if options.needs_auth && route.signs_out_on_401() {
             self.handle_unauthorized(&error);
         }
         Err((error, retry_after))
@@ -794,4 +843,118 @@ pub enum Conditional {
 pub struct AuthContext {
     pub environment: String,
     pub user_id: String,
+}
+
+#[cfg(test)]
+mod self_hosted_tests {
+    use super::*;
+    use crate::self_hosted::{self, Capabilities, State, test_server};
+
+    fn api(base: &str) -> HydraApi {
+        // a folder per test: LevelDB locks its folder
+        let dir = std::env::temp_dir().join(format!(
+            "hydra-api-test-{}-{}-{}",
+            std::process::id(),
+            rand_suffix(),
+            now_ms()
+        ));
+        let db = Arc::new(Db::open(&dir).expect("db"));
+        self_hosted::probe::ensure_crypto_provider();
+        let api = HydraApi {
+            client: Client::new(),
+            base: base.to_string(),
+            db,
+            auth: Mutex::new(UserAuth::default()),
+            on_sign_out: Mutex::new(None),
+            generation: AtomicU64::new(0),
+            refreshing: Mutex::new(()),
+        };
+        api.sign_in("token", "refresh", 3600.0);
+        api
+    }
+
+    fn rand_suffix() -> u32 {
+        use std::sync::atomic::AtomicU32;
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        NEXT.fetch_add(1, Ordering::SeqCst)
+    }
+
+    fn server_state(url: &str, features: &[&str]) -> State {
+        State {
+            url: Some(url.to_string()),
+            capabilities: Some(Capabilities {
+                url: url.to_string(),
+                version: None,
+                features: features.iter().map(|f| f.to_string()).collect(),
+            }),
+        }
+    }
+
+    #[test]
+    fn a_401_from_the_server_keeps_the_session() {
+        let official = test_server::serve(|_| (200, "{}".into()));
+        let server = test_server::serve(|_| (401, r#"{"message":"no"}"#.into()));
+        let api = api(&official);
+        self_hosted::with_test_state(server_state(&server, &["emulation-saves"]), || {
+            let answer = api.get("/profile/emulation-saves", &[], Options::default());
+            assert!(matches!(answer, Err(ApiError::Status { status: 401, .. })));
+            assert!(api.is_logged_in());
+        });
+    }
+
+    #[test]
+    fn a_401_from_official_hydra_still_signs_out() {
+        let official = test_server::serve(|_| (401, "{}".into()));
+        let server = test_server::serve(|_| (200, "{}".into()));
+        let api = api(&official);
+        self_hosted::with_test_state(server_state(&server, &["emulation-saves"]), || {
+            let _ = api.get("/profile/friends", &[], Options::default());
+            assert!(!api.is_logged_in());
+        });
+    }
+
+    #[test]
+    fn requests_go_to_the_host_the_table_names() {
+        let official =
+            test_server::serve(|path| (200, format!(r#"{{"host":"official","path":"{path}"}}"#)));
+        let server =
+            test_server::serve(|path| (200, format!(r#"{{"host":"server","path":"{path}"}}"#)));
+        let api = api(&official);
+        self_hosted::with_test_state(server_state(&server, &["download-sources"]), || {
+            let answer = api
+                .get(
+                    "/profile/download-sources",
+                    &[("take", "20".to_string())],
+                    Options::default(),
+                )
+                .expect("server");
+            assert_eq!(answer["host"], "server");
+            assert_eq!(answer["path"], "/profile/download-sources?take=20");
+            let answer = api
+                .get("/profile/friends", &[], Options::default())
+                .expect("official");
+            assert_eq!(answer["host"], "official");
+            // the server lacks it: refused, not sent to official Hydra
+            let refused = api.get("/profile/emulation-saves", &[], Options::default());
+            assert!(matches!(refused, Err(ApiError::Network(_))));
+        });
+    }
+
+    #[test]
+    fn profile_me_carries_the_synthetic_subscription_only_with_a_server() {
+        let official = test_server::serve(|_| (200, r#"{"id":"u1","subscription":null}"#.into()));
+        let api = api(&official);
+        self_hosted::with_test_state(server_state("http://127.0.0.1:9", &[]), || {
+            let me = api
+                .get("/profile/me", &me_query(), Options::default())
+                .expect("me");
+            assert!(self_hosted::subscription::is_synthetic(&me["subscription"]));
+        });
+        self_hosted::with_test_state(State::default(), || {
+            let me = api
+                .get("/profile/me", &me_query(), Options::default())
+                .expect("me");
+            assert_eq!(me["subscription"], Value::Null);
+        });
+    }
 }

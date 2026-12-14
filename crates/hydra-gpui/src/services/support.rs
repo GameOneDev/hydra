@@ -156,8 +156,10 @@ pub fn friend() -> UserFriend {
 /// "Need help?" shows: signed in with a subscription, or with a support
 /// conversation already going.
 pub fn available() -> bool {
+    // fork: a real subscription (support is official Hydra's)
     app::api().is_logged_in()
-        && (super::library_sync::has_active_subscription() || has_conversation())
+        && (app::user_details().is_some_and(|user| hydra_core::subscription::is_real_active(&user))
+            || has_conversation())
 }
 
 pub fn has_conversation() -> bool {

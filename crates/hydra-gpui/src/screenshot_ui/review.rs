@@ -206,15 +206,10 @@ fn change_draft(s: &LocalScreenshot, f: impl FnOnce(&mut ReviewDraft), commit: b
     });
 }
 
+/// Fork: a real Hydra Cloud subscription (the CLOUD tier is official
+/// Hydra's), never the self-hosted server's synthetic one.
 fn has_active_subscription() -> bool {
-    crate::app::user_details()
-        .and_then(|u| {
-            u.get("subscription")?
-                .get("expiresAt")?
-                .as_str()
-                .and_then(hydra_core::library::parse_iso_millis)
-        })
-        .is_some_and(|expires| expires > crate::app::now_ms())
+    crate::app::user_details().is_some_and(|u| hydra_core::subscription::is_real_active(&u))
 }
 
 /// The Hydra Cloud badge: "Hydra Cloud" on the darkened teal-to-blue

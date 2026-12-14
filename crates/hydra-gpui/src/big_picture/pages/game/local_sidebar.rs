@@ -521,7 +521,9 @@ pub fn render(
     let can_upload = undecided || can_retry;
     let pending = STATE.with(|st| st.borrow().action.get(&client_id).copied());
     let busy = pending.is_some();
-    let subscribed = crate::services::library_sync::has_active_subscription();
+    // fork: the real subscription (the 1080p tier is official Hydra's)
+    let subscribed =
+        crate::app::user_details().is_some_and(|u| hydra_core::subscription::is_real_active(&u));
     let comments_feature = crate::screenshot_ui::comments_enabled();
     let ids = field_ids(&client_id);
     // the last review field's focus id

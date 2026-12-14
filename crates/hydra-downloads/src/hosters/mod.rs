@@ -73,13 +73,9 @@ pub(crate) async fn api_post(
 /// Whether the user's subscription is active: `subscription.expiresAt` of a
 /// fresh /profile/me is in the future.
 fn has_active_subscription(api: &HydraApi) -> bool {
-    let active = |user: &Value| {
-        user.get("subscription")
-            .and_then(|s| s.get("expiresAt"))
-            .and_then(Value::as_str)
-            .and_then(hydra_core::library::parse_iso_millis)
-            .is_some_and(|at| at > chrono::Utc::now().timestamp_millis())
-    };
+    // fork: the real subscription (VikingFile unlocks through Hydra's own
+    // hoster account; a self-hosted server can't stand in)
+    let active = |user: &Value| hydra_core::subscription::is_real_active(user);
     if !api.is_logged_in() {
         return false;
     }

@@ -89,7 +89,9 @@ impl DownloadGameModal {
         .filter(|flag| crate::services::features::enabled(flag))
         .map(str::to_string)
         .collect();
-        let subscribed = crate::services::library_sync::has_active_subscription();
+        // fork: the real subscription (VikingFile is official Hydra's)
+        let subscribed = crate::app::user_details()
+            .is_some_and(|u| hydra_core::subscription::is_real_active(&u));
         let available: Vec<(Downloader, Option<String>)> = downloader_availability_options(
             option,
             preferences.as_object(),
