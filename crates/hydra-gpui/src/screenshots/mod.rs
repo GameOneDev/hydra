@@ -382,6 +382,7 @@ pub fn init() {
             log::error!("Failed to back-fill local screenshot game ids: {error}");
         }
         upload::start();
+        hd_copy::wake(); // fork: the copies and deletes the last session left
         #[cfg(debug_assertions)]
         if let Ok(client_id) = std::env::var("HYDRA_DEV_SCREENSHOT_UPLOAD") {
             dev_upload_round_trip(&service, &client_id);

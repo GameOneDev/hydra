@@ -645,7 +645,7 @@ impl Watcher {
         let Some((delta, delta_to_sync, session)) = self.deltas(key, now, pending) else {
             return;
         };
-        record_untracked(key, now, &session); // fork
+        record_untracked(key, now, &session, scope.auth); // fork
         let last_played = now_iso();
         persist_playtime(
             &self.db,
@@ -724,7 +724,7 @@ impl Watcher {
         let Some((delta, delta_to_sync, session)) = self.deltas(key, now, pending) else {
             return;
         };
-        record_untracked(key, now, &session); // fork
+        record_untracked(key, now, &session, scope.auth); // fork
         hydra_core::self_hosted::playtime::flush_untracked(scope.auth, key, true); // fork
         self.sessions
             .lock()
@@ -809,16 +809,18 @@ impl Watcher {
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
         }
-        hydra_core::self_hosted::playtime::wait_until(deadline); // fork
+        // fork: the server's copies, briefly once official's are done
+        let copies = Instant::now() + hydra_core::self_hosted::playtime::QUIT_WAIT;
+        hydra_core::self_hosted::playtime::wait_until(deadline.min(copies));
     }
 }
 
 /// Fork: the time a session played without counting Hydra playtime, for
 /// the self-hosted server's heatmap.
-fn record_untracked(key: &str, now: Instant, session: &Session) {
+fn record_untracked(key: &str, now: Instant, session: &Session, auth: Option<AuthScope>) {
     if !session.count_hydra_playtime {
         let millis = now.duration_since(session.last_tick).as_millis() as f64;
-        hydra_core::self_hosted::playtime::record_untracked(key, millis);
+        hydra_core::self_hosted::playtime::record_untracked(auth, key, millis);
     }
 }
 

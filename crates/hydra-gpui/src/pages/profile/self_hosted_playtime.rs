@@ -43,6 +43,11 @@ pub(super) struct PlaytimeBox {
     width: Rc<Cell<Option<f32>>>,
     /// What the server offered when the box last loaded.
     offered: bool,
+    /// The server the box last loaded from.
+    url: Option<String>,
+    /// The last load found no heatmap while the server offered one (tried
+    /// again once the server answers).
+    failed: bool,
     watch: Option<Subscription>,
 }
 
@@ -129,11 +134,20 @@ impl ProfilePage {
     pub(super) fn load_self_hosted_playtime(&mut self, cx: &mut Context<Self>) {
         if self.self_hosted_playtime.watch.is_none() {
             let status = crate::services::self_hosted::status(cx);
-            self.self_hosted_playtime.offered = status.read(cx).offers(playtime::FEATURE);
+            let current = status.read(cx);
+            self.self_hosted_playtime.offered = current.offers(playtime::FEATURE);
+            self.self_hosted_playtime.url = current.url.clone();
             self.self_hosted_playtime.watch = Some(cx.observe(&status, |page, status, cx| {
-                let offered = status.read(cx).offers(playtime::FEATURE);
-                if offered != page.self_hosted_playtime.offered {
-                    page.self_hosted_playtime.offered = offered;
+                let current = status.read(cx);
+                let offered = current.offers(playtime::FEATURE);
+                let healthy = current.status.error.is_none();
+                let state = &mut page.self_hosted_playtime;
+                let changed = offered != state.offered || current.url != state.url;
+                // a load that failed while the server was down
+                let recovered = offered && healthy && state.failed;
+                if changed || recovered {
+                    state.offered = offered;
+                    state.url = current.url.clone();
                     page.load_self_hosted_playtime(cx);
                     cx.notify();
                 }
@@ -146,6 +160,7 @@ impl ProfilePage {
             .as_ref()
             .is_some_and(|profile| !hydra_core::profile::is_locked(profile, me));
         let state = &mut self.self_hosted_playtime;
+        state.failed = false;
         if !state.offered || !open {
             state.days = None;
             return;
@@ -160,6 +175,8 @@ impl ProfilePage {
                     if page.self_hosted_playtime.request != request {
                         return;
                     }
+                    let state = &mut page.self_hosted_playtime;
+                    state.failed = days.is_none() && state.offered;
                     // a failed reload keeps what was shown
                     if days.is_some() || !page.self_hosted_playtime.offered {
                         page.self_hosted_playtime.days = days;

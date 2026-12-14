@@ -39,8 +39,13 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 static API: OnceLock<Arc<HydraApi>> = OnceLock::new();
 /// The copies being sent, so quitting can wait for them.
 static IN_FLIGHT: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
-/// Untracked milliseconds by game key, carried until a whole second.
-static UNTRACKED: Mutex<Option<HashMap<String, f64>>> = Mutex::new(None);
+/// Untracked milliseconds by game key, carried until a whole second, with
+/// the account they were played under (time from before an account change
+/// is dropped, never sent for the next account).
+static UNTRACKED: Mutex<Option<HashMap<String, Untracked>>> = Mutex::new(None);
+
+/// An account's untracked milliseconds of one game.
+type Untracked = (Option<AuthScope>, f64);
 
 /// The app's API (at startup); without it no copy is sent.
 pub fn install(api: Arc<HydraApi>) {
@@ -77,7 +82,9 @@ pub fn send_now(api: &HydraApi, auth: AuthScope, shop: &str, object_id: &str, mi
     let Some(body) = body(shop, object_id, millis, &local_day(chrono::Local::now())) else {
         return false;
     };
-    if !super::offers_after_probe(FEATURE)
+    // a copy that fails is dropped, so a server known to be down gets none
+    // (and quitting doesn't wait for its timeout)
+    if !super::offers_answering(FEATURE)
         || crate::test_mode::skip("self-hosted playtime (POST /profile/playtime)")
     {
         return false;
@@ -124,11 +131,14 @@ pub fn mirror(auth: AuthScope, shop: &str, object_id: &str, millis: f64) {
 
 /// Sends a session's untracked whole seconds (all of it when it `ended`).
 pub fn flush_untracked(auth: Option<AuthScope>, key: &str, ended: bool) {
-    let millis = take_untracked(key, ended);
+    let millis = take_untracked(auth, key, ended);
     if let (Some(auth), Some((shop, object_id))) = (auth, key.split_once(':')) {
         mirror(auth, shop, object_id, millis);
     }
 }
+
+/// How long quitting waits for the copies once official's uploads are done.
+pub const QUIT_WAIT: Duration = Duration::from_secs(2);
 
 /// Before quitting: waits for the copies being sent, until `deadline`.
 pub fn wait_until(deadline: Instant) {
@@ -140,38 +150,43 @@ pub fn wait_until(deadline: Instant) {
     }
 }
 
-/// Time a session played without counting Hydra playtime (only with a
-/// server set, and never for custom games).
-pub fn record_untracked(key: &str, millis: f64) {
+/// Time a session played without counting Hydra playtime, under `auth`'s
+/// account (only with a server set, and never for custom games).
+pub fn record_untracked(auth: Option<AuthScope>, key: &str, millis: f64) {
     if !super::is_enabled() || key.starts_with("custom:") || millis.is_nan() || millis <= 0.0 {
         return;
     }
     let mut untracked = UNTRACKED.lock().unwrap_or_else(|e| e.into_inner());
-    *untracked
+    let entry = untracked
         .get_or_insert_with(HashMap::new)
         .entry(key.to_string())
-        .or_default() += millis;
+        .or_insert((auth, 0.0));
+    if entry.0 != auth {
+        // another account now: the earlier account's time isn't this one's
+        *entry = (auth, 0.0);
+    }
+    entry.1 += millis;
 }
 
-/// The whole seconds of untracked time to send now, in milliseconds; the
-/// rest is carried, unless the session `ended`.
-pub fn take_untracked(key: &str, ended: bool) -> f64 {
+/// The whole seconds of `auth`'s untracked time to send now, in
+/// milliseconds; the rest is carried, unless the session `ended`.
+pub fn take_untracked(auth: Option<AuthScope>, key: &str, ended: bool) -> f64 {
     let mut untracked = UNTRACKED.lock().unwrap_or_else(|e| e.into_inner());
     let Some(map) = untracked.as_mut() else {
         return 0.0;
     };
-    let total = if ended {
-        map.remove(key).unwrap_or(0.0)
-    } else {
-        map.get(key).copied().unwrap_or(0.0)
+    let Some(&(scope, total)) = map.get(key) else {
+        return 0.0;
     };
+    if scope != auth {
+        map.remove(key);
+        return 0.0;
+    }
     let whole = (total / 1000.0).trunc() * 1000.0;
-    if !ended {
-        if total - whole > 0.0 {
-            map.insert(key.to_string(), total - whole);
-        } else {
-            map.remove(key);
-        }
+    if ended || total - whole <= 0.0 {
+        map.remove(key);
+    } else {
+        map.insert(key.to_string(), (scope, total - whole));
     }
     whole
 }
@@ -268,7 +283,9 @@ pub fn load_heatmap(
     let answer = api
         .get(
             &heatmap_path(user_id, is_me),
-            &[("days", HEATMAP_DAYS.to_string())],
+            // a day more: the server counts days from its own (UTC) today,
+            // which can be a day ahead of the player's
+            &[("days", (HEATMAP_DAYS + 1).to_string())],
             Options {
                 needs_auth: true,
                 timeout: Some(Duration::from_secs(10)),
@@ -393,24 +410,59 @@ mod tests {
 
     #[test]
     fn untracked_time_is_sent_in_whole_seconds() {
+        let api = HydraApi::for_tests("http://127.0.0.1:9", "untracked-player");
+        let auth = Some(AuthScope::capture(&api));
         let state = test_server::server_state("http://127.0.0.1:9", &[FEATURE]);
         with_test_state(state, || {
             let key = "steam:untracked-test";
-            record_untracked(key, 1500.0);
-            record_untracked(key, 700.0);
-            assert_eq!(take_untracked(key, false), 2000.0);
-            record_untracked(key, 900.0);
+            record_untracked(auth, key, 1500.0);
+            record_untracked(auth, key, 700.0);
+            assert_eq!(take_untracked(auth, key, false), 2000.0);
+            record_untracked(auth, key, 900.0);
             // 200 carried + 900
-            assert_eq!(take_untracked(key, false), 1000.0);
-            assert_eq!(take_untracked(key, true), 0.0);
-            assert_eq!(take_untracked(key, false), 0.0);
-            record_untracked("custom:x", 5000.0);
-            assert_eq!(take_untracked("custom:x", true), 0.0);
+            assert_eq!(take_untracked(auth, key, false), 1000.0);
+            assert_eq!(take_untracked(auth, key, true), 0.0);
+            assert_eq!(take_untracked(auth, key, false), 0.0);
+            record_untracked(auth, "custom:x", 5000.0);
+            assert_eq!(take_untracked(auth, "custom:x", true), 0.0);
         });
         // nothing is recorded without a server
         with_test_state(State::default(), || {
-            record_untracked("steam:no-server", 5000.0);
-            assert_eq!(take_untracked("steam:no-server", true), 0.0);
+            record_untracked(auth, "steam:no-server", 5000.0);
+            assert_eq!(take_untracked(auth, "steam:no-server", true), 0.0);
         });
+    }
+
+    #[test]
+    fn untracked_time_stays_with_its_account() {
+        let api = HydraApi::for_tests("http://127.0.0.1:9", "first-player");
+        let first = Some(AuthScope::capture(&api));
+        api.clear_session();
+        let second = Some(AuthScope::capture(&api));
+        assert_ne!(first, second);
+        let state = test_server::server_state("http://127.0.0.1:9", &[FEATURE]);
+        with_test_state(state, || {
+            let key = "steam:untracked-accounts";
+            record_untracked(first, key, 5000.0);
+            // flushed for the next account: dropped, not sent as theirs
+            assert_eq!(take_untracked(second, key, false), 0.0);
+            assert_eq!(take_untracked(first, key, false), 0.0);
+            record_untracked(first, key, 5000.0);
+            record_untracked(second, key, 2000.0);
+            assert_eq!(take_untracked(second, key, true), 2000.0);
+        });
+    }
+
+    #[test]
+    fn a_server_known_to_be_down_gets_no_copy() {
+        let (server, log) = serve_requests(|_| (200, String::new()));
+        let api = HydraApi::for_tests("http://127.0.0.1:9", "player-down");
+        let auth = AuthScope::capture(&api);
+        let state = test_server::server_state(&server, &[FEATURE]);
+        let sent = crate::self_hosted::with_test_status_error(|| {
+            with_test_state(state, || send_now(&api, auth, "steam", "620", 61_500.0))
+        });
+        assert!(!sent);
+        assert!(requests(&log).is_empty());
     }
 }

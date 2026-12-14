@@ -424,12 +424,34 @@ fn a_720p_screenshot_gets_its_1080p_copy_on_the_server() {
     let bytes = reqwest::blocking::get(&url).unwrap().bytes().unwrap();
     assert!(bytes.starts_with(&[0xFF, 0xD8]), "a JPEG");
 
-    assert!(hd::delete(&env.api, &id));
+    assert_eq!(item["officialImageUrl"], "https://official.example/720.jpg");
+
+    // official deleted it: the queued delete reaches the server
+    assert!(hd::queue_deletes_of(
+        &store,
+        &env.db,
+        std::slice::from_ref(&id)
+    ));
+    assert!(!hd::send_deletes(&env.api), "nothing left waiting");
+    assert!(hd::queued_deletes(&env.api).is_empty());
     let mut page =
         json!({ "items": [{ "id": id, "imageUrl": "https://official.example/720.jpg" }] });
-    hd::prefer_copies(&env.api, "/profile/screenshots", &mut page);
+    // a fresh cooldown: an answer kept only because the lookup failed
+    // wouldn't prove the copy is gone
+    let cooldown = hd::Cooldown::new();
+    hd::prefer_copies_with(&env.api, "/profile/screenshots", &mut page, &cooldown);
     assert_eq!(
         page["items"][0]["imageUrl"],
         "https://official.example/720.jpg"
     );
+    let found = env
+        .api
+        .post(
+            "/profile/hd-screenshots/lookup",
+            &json!({ "screenshots": [{ "userId": env.user_id, "id": id }] }),
+            hydra_core::api::Options::default(),
+        )
+        .expect("lookup");
+    assert!(found["items"].get(&id).is_none(), "{found}");
+    assert!(hd::delete(&env.api, &id), "a copy it doesn't have is fine");
 }

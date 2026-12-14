@@ -14,12 +14,18 @@
 //! - Official requests are unchanged: the tier stays the real
 //!   subscription's, and the copies only replace `imageUrl`, `width` and
 //!   `height` in official's answers (never the thumbnail).
-//! - The lookup in front of a screenshot read waits at most 3 s, and after
-//!   a failure none is made for 30 s (the answer stays official's).
+//! - The lookup in front of a screenshot read waits at most 3 s once sent;
+//!   it is skipped while the server is known to be down or all its slots
+//!   are taken, and after a failure none is made on that server for 30 s
+//!   (the answer stays official's, kept as `officialImageUrl` when a copy
+//!   replaces it).
+//! - Every server step of a copy goes out for the account it started with.
+//! - Deleting a copy (official's screenshot deleted, moderation blocked it)
+//!   is queued on disk per account and sent until the server answers.
 //! - Copies made on another device have no local record here: deleting such
 //!   a screenshot from here leaves its copy on the server (as in v4).
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -30,8 +36,9 @@ use serde_json::{Map, Value, json};
 
 use super::router::{Target, with_target};
 use crate::api::{ApiError, HydraApi, Options};
+use crate::game_requests::AuthScope;
 use crate::screenshots::compression::compress_for_upload;
-use crate::screenshots::local::LocalScreenshot;
+use crate::screenshots::local::{LocalScreenshot, state as local_state};
 use crate::screenshots::store::LocalScreenshotStore;
 
 pub const FEATURE: &str = "screenshots-hd";
@@ -161,11 +168,14 @@ pub fn plan_after_failure(attempts: u32, now: i64, retryable: bool) -> HdCopy {
 }
 
 /// A failure a later attempt may not hit (no answer, a server error, a
-/// timeout, an upload not seen yet, too many requests).
+/// timeout, an upload not seen yet, too many requests, a token the server
+/// could not check).
 pub fn is_retryable(status: Option<u16>) -> bool {
     match status {
         None => true,
-        Some(status) => status >= 500 || matches!(status, 408 | 409 | 425 | 429),
+        // 401: the server could not check the token with official, which a
+        // refreshed token (or the owner's next sign-in) fixes
+        Some(status) => status >= 500 || matches!(status, 401 | 408 | 409 | 425 | 429),
     }
 }
 
@@ -220,17 +230,24 @@ fn copy_path(id: &str) -> String {
 }
 
 /// Makes the copy of a record whose attempt is due, on this thread.
+///
+/// Every server step goes out for the account the attempt started with: an
+/// account change meanwhile stops it, leaves the copy's state alone and
+/// gives the lease back, so the owner's next session tries again.
 pub fn attempt(store: &LocalScreenshotStore, api: &HydraApi, client_id: &str, now: i64) -> Outcome {
     let Some(record) = store.get(client_id) else {
         return Outcome::Untouched;
     };
+    let auth = AuthScope::capture(api);
     let viewer = api.auth_context().map(|context| context.user_id);
     if !is_due(&record, now) || record.owner_id.is_none() || record.owner_id != viewer {
         return Outcome::Untouched;
     }
     let id = record.screenshot_id.clone().unwrap_or_default();
+    let owner = record.owner_id.clone();
     let unchanged = |current: &LocalScreenshot| {
-        current.is_published()
+        current.owner_id == owner
+            && current.is_published()
             && current.screenshot_id.as_deref() == Some(id.as_str())
             && copy_of(current).is_some_and(|c| c.state == copy_state::PENDING)
     };
@@ -261,11 +278,19 @@ pub fn attempt(store: &LocalScreenshotStore, api: &HydraApi, client_id: &str, no
     if !leased.as_ref().is_some_and(unchanged) {
         return Outcome::Untouched;
     }
-    match upload(api, &record, &id, store, client_id) {
+    match upload(api, auth, &record, &id, store, client_id) {
         Ok(()) => {
+            // a local file deleted meanwhile leaves a tombstone that still
+            // stands for the published screenshot: it keeps the copy
+            let owns = |current: &LocalScreenshot| {
+                current.owner_id == owner
+                    && current.screenshot_id.as_deref() == Some(id.as_str())
+                    && (current.is_published() || current.state == local_state::DELETED)
+                    && copy_of(current).is_some_and(|c| c.state == copy_state::PENDING)
+            };
             let settled = store
                 .update(client_id, |current| {
-                    unchanged(current) && {
+                    owns(current) && {
                         let mut copy = copy_of(current).unwrap_or_else(HdCopy::pending);
                         copy.state = copy_state::UPLOADED.into();
                         copy.next_attempt_at = None;
@@ -275,11 +300,25 @@ pub fn attempt(store: &LocalScreenshotStore, api: &HydraApi, client_id: &str, no
                 })
                 .and_then(|record| copy_of(&record))
                 .is_some_and(|copy| copy.state == copy_state::UPLOADED);
-            if !settled {
-                // deleted or unpublished meanwhile: no copy without a record
-                delete(api, &id);
+            if !settled && let Some(owner) = owner.as_deref() {
+                // forgotten or unpublished meanwhile: no copy without a record
+                queue_delete(api.db(), owner, &id);
+                send_deletes(api);
             }
             Outcome::Uploaded
+        }
+        Err(_) if !auth.is_current(api) => {
+            // another account now: the lease goes back, nothing is counted
+            let before = copy_of(&record).and_then(|c| c.next_attempt_at);
+            store.update(client_id, |current| {
+                unchanged(current) && {
+                    let mut copy = copy_of(current).unwrap_or_else(HdCopy::pending);
+                    copy.next_attempt_at = before;
+                    set_copy(current, &copy);
+                    true
+                }
+            });
+            Outcome::Untouched
         }
         Err(failure) => {
             let attempts = copy_of(&record).map_or(0, |c| c.attempts) + 1;
@@ -300,6 +339,7 @@ pub fn attempt(store: &LocalScreenshotStore, api: &HydraApi, client_id: &str, no
             if !failure.silent {
                 report(
                     api,
+                    auth,
                     &id,
                     &failure,
                     attempts,
@@ -317,6 +357,7 @@ pub fn attempt(store: &LocalScreenshotStore, api: &HydraApi, client_id: &str, no
 
 fn upload(
     api: &HydraApi,
+    auth: AuthScope,
     record: &LocalScreenshot,
     id: &str,
     store: &LocalScreenshotStore,
@@ -337,14 +378,17 @@ fn upload(
     })?;
     drop(original);
     let path = copy_path(id);
-    let presign = with_target(Target::SelfHosted, || {
-        api.post(
-            &format!("{path}/upload-url"),
-            &json!({ "imageExt": "jpg", "imageLength": compressed.image.len() }),
-            options(Duration::from_secs(30)),
-        )
-    })
-    .map_err(|e| Failure::api("upload-url", &e))?;
+    let presign = auth
+        .request(api, || {
+            with_target(Target::SelfHosted, || {
+                api.post(
+                    &format!("{path}/upload-url"),
+                    &json!({ "imageExt": "jpg", "imageLength": compressed.image.len() }),
+                    options(Duration::from_secs(30)),
+                )
+            })
+        })
+        .map_err(|e| Failure::api("upload-url", &e))?;
     let (Some(upload_url), Some(image_url)) = (
         presign.get("presignedUrl").and_then(Value::as_str),
         presign.get("imageUrl").and_then(Value::as_str),
@@ -356,6 +400,9 @@ fn upload(
             silent: false,
         });
     };
+    if !auth.is_current(api) {
+        return Err(Failure::api("upload", &ApiError::NotLoggedIn));
+    }
     let response = super::probe::client()
         .put(upload_url)
         .timeout(UPLOAD_TIMEOUT)
@@ -378,29 +425,46 @@ fn upload(
         });
     }
     // the visibility now, which may have changed during the upload
-    let visibility = store
-        .get(client_id)
-        .map(|current| current.visibility)
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| "PUBLIC".into());
-    with_target(Target::SelfHosted, || {
-        api.put(
-            &path,
-            &json!({
-                "imageUrl": image_url,
-                "width": compressed.width,
-                "height": compressed.height,
-                "visibility": visibility,
-            }),
-            options(Duration::from_secs(30)),
-        )
+    let visibility_now = || {
+        store
+            .get(client_id)
+            .map(|current| current.visibility)
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| "PUBLIC".into())
+    };
+    let visibility = visibility_now();
+    auth.request(api, || {
+        with_target(Target::SelfHosted, || {
+            api.put(
+                &path,
+                &json!({
+                    "imageUrl": image_url,
+                    "width": compressed.width,
+                    "height": compressed.height,
+                    "visibility": visibility,
+                }),
+                options(Duration::from_secs(30)),
+            )
+        })
     })
     .map_err(|e| Failure::api("save", &e))?;
+    // a change mirrored while the save was out found no copy yet (404)
+    let current = visibility_now();
+    if current != visibility && auth.is_current(api) {
+        set_visibility(api, id, &current);
+    }
     Ok(())
 }
 
 /// The failure for the server's log (best effort).
-fn report(api: &HydraApi, id: &str, failure: &Failure, attempts: u32, will_retry: bool) {
+fn report(
+    api: &HydraApi,
+    auth: AuthScope,
+    id: &str,
+    failure: &Failure,
+    attempts: u32,
+    will_retry: bool,
+) {
     let mut body = json!({
         "stage": failure.stage,
         "message": failure.message,
@@ -410,12 +474,14 @@ fn report(api: &HydraApi, id: &str, failure: &Failure, attempts: u32, will_retry
     if let Some(status) = failure.status {
         body["status"] = json!(status);
     }
-    let _ = with_target(Target::SelfHosted, || {
-        api.post(
-            &format!("{}/failure", copy_path(id)),
-            &body,
-            options(Duration::from_secs(5)),
-        )
+    let _ = auth.request(api, || {
+        with_target(Target::SelfHosted, || {
+            api.post(
+                &format!("{}/failure", copy_path(id)),
+                &body,
+                options(Duration::from_secs(5)),
+            )
+        })
     });
 }
 
@@ -429,6 +495,95 @@ pub fn delete(api: &HydraApi, id: &str) -> bool {
         api.delete(&copy_path(id), options(Duration::from_secs(10)))
     })
     .is_ok()
+}
+
+/// The copies waiting to be deleted, per owner (screenshot ids), kept until
+/// the server answered: a delete that could not go out (no capabilities
+/// yet, the server down, another account signed in) goes later.
+const DELETES_SUBLEVEL: &str = "selfHostedHdCopyDeletes";
+static DELETES: Mutex<()> = Mutex::new(());
+
+/// Remembers that `owner`'s copy of `id` goes.
+pub fn queue_delete(db: &Db, owner: &str, id: &str) {
+    let _held = DELETES.lock().unwrap_or_else(|e| e.into_inner());
+    let mut ids: BTreeSet<String> = db.get_in(DELETES_SUBLEVEL, owner).unwrap_or_default();
+    if ids.insert(id.to_string())
+        && let Err(error) = db.put_in(DELETES_SUBLEVEL, owner, &ids)
+    {
+        log::warn!(target: "hydra/self-hosted", "HD copy delete of {id}: {error}");
+    }
+}
+
+/// The signed-in account's queued copies waiting to be deleted.
+pub fn queued_deletes(api: &HydraApi) -> Vec<String> {
+    let Some(owner) = api.auth_context().map(|context| context.user_id) else {
+        return Vec::new();
+    };
+    let ids: BTreeSet<String> = api
+        .db()
+        .get_in(DELETES_SUBLEVEL, &owner)
+        .unwrap_or_default();
+    ids.into_iter().collect()
+}
+
+/// Sends the signed-in account's queued deletes, on this thread; true when
+/// some are still waiting.
+pub fn send_deletes(api: &HydraApi) -> bool {
+    let Some(owner) = api.auth_context().map(|context| context.user_id) else {
+        return false;
+    };
+    let queued = queued_deletes(api);
+    if queued.is_empty() {
+        return false;
+    }
+    if !super::offers(FEATURE)
+        || super::status().error.is_some()
+        || crate::test_mode::skip("self-hosted HD screenshot delete")
+    {
+        return true;
+    }
+    let auth = AuthScope::capture(api);
+    let mut done = Vec::new();
+    for id in &queued {
+        let result = auth.request(api, || {
+            with_target(Target::SelfHosted, || {
+                api.delete(&copy_path(id), options(Duration::from_secs(10)))
+            })
+        });
+        match result {
+            Ok(_) | Err(ApiError::Status { status: 404, .. }) => done.push(id.clone()),
+            Err(error) => {
+                log::warn!(target: "hydra/self-hosted", "HD copy delete of {id}: {error}");
+                break;
+            }
+        }
+    }
+    let _held = DELETES.lock().unwrap_or_else(|e| e.into_inner());
+    let db = api.db();
+    let mut ids: BTreeSet<String> = db.get_in(DELETES_SUBLEVEL, &owner).unwrap_or_default();
+    for id in &done {
+        ids.remove(id);
+    }
+    let saved = if ids.is_empty() {
+        db.delete_in(DELETES_SUBLEVEL, &owner)
+    } else {
+        db.put_in(DELETES_SUBLEVEL, &owner, &ids)
+    };
+    if let Err(error) = saved {
+        log::warn!(target: "hydra/self-hosted", "HD copy deletes: {error}");
+    }
+    !ids.is_empty()
+}
+
+/// Before official's screenshots are forgotten here: the copies of those
+/// that have one are queued for deletion (true when any was).
+pub fn queue_deletes_of(store: &LocalScreenshotStore, db: &Db, ids: &[String]) -> bool {
+    let mut queued = false;
+    for (owner, id) in owned_copies(store, ids) {
+        queue_delete(db, &owner, &id);
+        queued = true;
+    }
+    queued
 }
 
 /// The copy's visibility follows the screenshot's (a screenshot without a
@@ -463,13 +618,14 @@ pub fn remember_visibility(store: &LocalScreenshotStore, id: &str, visibility: &
     }
 }
 
-/// Moderation blocked the screenshot: no copy, and the server's goes.
-pub fn on_blocked(store: &LocalScreenshotStore, api: &HydraApi, id: &str) {
+/// Moderation blocked the screenshot: no copy, and the server's goes (true
+/// when a delete was queued).
+pub fn on_blocked(store: &LocalScreenshotStore, db: &Db, id: &str) -> bool {
     let Some(record) = store.find_by_screenshot_id(id) else {
-        return;
+        return false;
     };
     let Some(mut copy) = copy_of(&record) else {
-        return;
+        return false;
     };
     let had_copy = copy.state == copy_state::UPLOADED || copy.state == copy_state::PENDING;
     copy.state = copy_state::SKIPPED.into();
@@ -478,24 +634,27 @@ pub fn on_blocked(store: &LocalScreenshotStore, api: &HydraApi, id: &str) {
         set_copy(current, &copy);
         true
     });
-    if had_copy {
-        delete(api, id);
+    match record.owner_id.as_deref() {
+        Some(owner) if had_copy => {
+            queue_delete(db, owner, id);
+            true
+        }
+        _ => false,
     }
 }
 
-/// Of `ids`, those whose local record has (or is making) a copy.
-pub fn ids_with_copies(store: &LocalScreenshotStore, ids: &[String]) -> Vec<String> {
+/// Of `ids`, those whose local record has (or is making) a copy, with the
+/// record's owner.
+fn owned_copies(store: &LocalScreenshotStore, ids: &[String]) -> Vec<(String, String)> {
     let wanted: HashSet<&str> = ids.iter().map(String::as_str).collect();
     store
         .list_including_deleted()
         .into_iter()
-        .filter(|s| {
-            s.screenshot_id
-                .as_deref()
-                .is_some_and(|id| wanted.contains(id))
-                && copy_of(s).is_some_and(|c| c.state != copy_state::SKIPPED)
+        .filter(|s| copy_of(s).is_some_and(|c| c.state != copy_state::SKIPPED))
+        .filter_map(|s| {
+            let id = s.screenshot_id.filter(|id| wanted.contains(id.as_str()))?;
+            Some((s.owner_id?, id))
         })
-        .filter_map(|s| s.screenshot_id)
         .collect()
 }
 
@@ -576,8 +735,21 @@ fn usable_copy(copy: &Value) -> Option<(&str, f64, f64)> {
         .then_some((url, width, height))
 }
 
+/// Official's own image of an item a copy replaced (the fallback when the
+/// copy can't be loaded).
+pub const OFFICIAL_IMAGE_KEY: &str = "officialImageUrl";
+
+/// Official's image of a screenshot answer whose image is the server's copy.
+pub fn official_image_url(item: &Value) -> Option<String> {
+    item.get(OFFICIAL_IMAGE_KEY)
+        .and_then(Value::as_str)
+        .filter(|url| !url.is_empty())
+        .map(str::to_string)
+}
+
 /// Puts the copies (by screenshot id) in the answer: `imageUrl`, `width`
-/// and `height` together; the thumbnail stays official's.
+/// and `height` together, official's image kept as [`OFFICIAL_IMAGE_KEY`];
+/// the thumbnail stays official's.
 pub fn apply_copies(answer: &mut Value, copies: &Map<String, Value>) {
     let mut apply = |item: &mut Value| {
         let Some(id) = item.get("id").and_then(Value::as_str) else {
@@ -587,6 +759,9 @@ pub fn apply_copies(answer: &mut Value, copies: &Map<String, Value>) {
             return;
         };
         let url = url.to_string();
+        if item.get(OFFICIAL_IMAGE_KEY).is_none() {
+            item[OFFICIAL_IMAGE_KEY] = item["imageUrl"].clone();
+        }
         item["imageUrl"] = json!(url);
         item["width"] = json!(width);
         item["height"] = json!(height);
@@ -600,8 +775,9 @@ pub fn apply_copies(answer: &mut Value, copies: &Map<String, Value>) {
     }
 }
 
-/// When the last lookup failed (none for [`LOOKUP_COOLDOWN`] after).
-pub struct Cooldown(Mutex<Option<Instant>>);
+/// When the last lookup failed, and on which server (none for
+/// [`LOOKUP_COOLDOWN`] after, unless the server changed).
+pub struct Cooldown(Mutex<Option<(Instant, Option<String>)>>);
 
 impl Cooldown {
     pub const fn new() -> Self {
@@ -609,15 +785,19 @@ impl Cooldown {
     }
 
     fn cooling(&self) -> bool {
+        let url = super::url();
         self.0
             .lock()
-            .map(|at| at.is_some_and(|at| at.elapsed() < LOOKUP_COOLDOWN))
+            .map(|at| {
+                at.as_ref()
+                    .is_some_and(|(at, on)| *on == url && at.elapsed() < LOOKUP_COOLDOWN)
+            })
             .unwrap_or(false)
     }
 
     fn start(&self) {
         if let Ok(mut at) = self.0.lock() {
-            *at = Some(Instant::now());
+            *at = Some((Instant::now(), super::url()));
         }
     }
 }
@@ -641,6 +821,15 @@ pub fn prefer_copies_with(api: &HydraApi, path: &str, answer: &mut Value, cooldo
         || !super::offers(FEATURE)
         || cooldown.cooling()
     {
+        return;
+    }
+    // official's answer is in hand: a server known to be down, or one whose
+    // slots are all taken, doesn't hold it back
+    if super::status().error.is_some() {
+        super::nudge();
+        return;
+    }
+    if !crate::api_gate::server_has_room() {
         return;
     }
     let viewer = api.auth_context().map(|context| context.user_id);
@@ -751,6 +940,11 @@ mod tests {
         assert_eq!(items[0]["imageUrl"], "https://s/a.jpg");
         assert_eq!(items[0]["width"], 1920.0);
         assert_eq!(items[0]["thumbnailUrl"], "https://o/a-t.jpg");
+        assert_eq!(
+            official_image_url(&items[0]).as_deref(),
+            Some("https://o/a.jpg")
+        );
+        assert_eq!(official_image_url(&items[1]), None);
         for i in 1..4 {
             assert_eq!(items[i]["width"], 1280, "{i}");
         }
@@ -780,7 +974,15 @@ mod tests {
             plan_after_failure(1, 1_000, false).state,
             copy_state::SKIPPED
         );
-        for status in [None, Some(503), Some(408), Some(409), Some(425), Some(429)] {
+        for status in [
+            None,
+            Some(503),
+            Some(401),
+            Some(408),
+            Some(409),
+            Some(425),
+            Some(429),
+        ] {
             assert!(is_retryable(status), "{status:?}");
         }
         for status in [400, 403, 404, 413] {
@@ -855,9 +1057,18 @@ mod tests {
         /// A server answering the upload steps; `upload_url` is the status
         /// of the upload-url step.
         fn server(upload_url: u16) -> (String, test_server::Log) {
+            server_with(upload_url, |_| {})
+        }
+
+        /// [`server`], running `hook` on each request before answering it.
+        fn server_with(
+            upload_url: u16,
+            hook: impl Fn(&Recorded) + Send + 'static,
+        ) -> (String, test_server::Log) {
             let base = Arc::new(StdMutex::new(String::new()));
             let seen = base.clone();
             let (url, log) = serve_requests(move |r: &Recorded| {
+                hook(r);
                 let base = seen.lock().unwrap().clone();
                 if r.path.ends_with("/upload-url") {
                     let body = json!({
@@ -1026,6 +1237,185 @@ mod tests {
                 }
             });
             assert_eq!(requests(&log).len(), 1, "one lookup, then the cooldown");
+        }
+        fn open_store_at(db: Arc<Db>) -> LocalScreenshotStore {
+            LocalScreenshotStore::new(db)
+        }
+
+        #[test]
+        fn an_account_change_mid_attempt_stops_it_and_gives_the_lease_back() {
+            let dir = temp_dir("switch");
+            let db = Arc::new(Db::open(dir.join("db")).expect("db"));
+            let store = open_store_at(db.clone());
+            store.put(record("owner-switch", &image(&dir))).unwrap();
+            let api = Arc::new(HydraApi::for_tests("http://127.0.0.1:9", "owner-switch"));
+            let signed_out = api.clone();
+            let (url, log) = server_with(200, move |r| {
+                if r.path.ends_with("/upload-url") {
+                    signed_out.clear_session();
+                }
+            });
+            let outcome = with_test_state(test_server::server_state(&url, &[FEATURE]), || {
+                attempt(&store, &api, "c1", 1_000)
+            });
+            assert_eq!(outcome, Outcome::Untouched);
+            // no save, no failure report under the other account
+            assert_eq!(
+                calls(&log),
+                vec!["POST /profile/hd-screenshots/s1/upload-url"]
+            );
+            let copy = copy_of(&store.get("c1").unwrap()).unwrap();
+            assert_eq!(copy, HdCopy::pending(), "untouched, the lease given back");
+        }
+
+        #[test]
+        fn a_local_file_deleted_during_the_upload_keeps_its_copy() {
+            let dir = temp_dir("tombstone");
+            let db = Arc::new(Db::open(dir.join("db")).expect("db"));
+            let store = Arc::new(open_store_at(db.clone()));
+            store.put(record("owner-tomb", &image(&dir))).unwrap();
+            // the same store (it keeps its records in memory)
+            let deleting = store.clone();
+            let (url, log) = server_with(200, move |r| {
+                if r.method == "PUT" && r.path == "/profile/hd-screenshots/s1" {
+                    deleting.update("c1", |current| {
+                        current.state = local_state::DELETED.into();
+                        true
+                    });
+                }
+            });
+            let api = HydraApi::for_tests("http://127.0.0.1:9", "owner-tomb");
+            let outcome = with_test_state(test_server::server_state(&url, &[FEATURE]), || {
+                attempt(&store, &api, "c1", 1_000)
+            });
+            assert_eq!(outcome, Outcome::Uploaded);
+            assert!(!calls(&log).iter().any(|c| c.starts_with("DELETE")));
+            let tombstone = store.get("c1").unwrap();
+            assert_eq!(tombstone.state, local_state::DELETED);
+            assert_eq!(copy_of(&tombstone).unwrap().state, copy_state::UPLOADED);
+            assert!(queued_deletes(&api).is_empty());
+        }
+
+        #[test]
+        fn a_visibility_change_during_the_save_follows_the_copy() {
+            let dir = temp_dir("visibility");
+            let db = Arc::new(Db::open(dir.join("db")).expect("db"));
+            let store = Arc::new(open_store_at(db.clone()));
+            store.put(record("owner-vis", &image(&dir))).unwrap();
+            // the same store (it keeps its records in memory)
+            let changing = store.clone();
+            let (url, log) = server_with(200, move |r| {
+                if r.method == "PUT" && r.path == "/profile/hd-screenshots/s1" {
+                    changing.update("c1", |current| {
+                        current.visibility = "PRIVATE".into();
+                        true
+                    });
+                }
+            });
+            let api = HydraApi::for_tests("http://127.0.0.1:9", "owner-vis");
+            let outcome = with_test_state(test_server::server_state(&url, &[FEATURE]), || {
+                attempt(&store, &api, "c1", 1_000)
+            });
+            assert_eq!(outcome, Outcome::Uploaded);
+            let seen = requests(&log);
+            assert_eq!(seen[2].body["visibility"], "FRIENDS");
+            assert_eq!(seen[3].method, "PATCH");
+            assert_eq!(seen[3].body, json!({ "visibility": "PRIVATE" }));
+        }
+
+        #[test]
+        fn deletes_wait_for_the_server_and_their_owner() {
+            let dir = temp_dir("deletes");
+            let failing = Arc::new(std::sync::atomic::AtomicBool::new(true));
+            let fails = failing.clone();
+            let (url, log) = serve_requests(move |_| {
+                if fails.load(std::sync::atomic::Ordering::SeqCst) {
+                    (503, "{}".into())
+                } else {
+                    (200, "{}".into())
+                }
+            });
+            let api = HydraApi::for_tests("http://127.0.0.1:9", "owner-del");
+            let db = api.db();
+            queue_delete(db, "owner-del", "s1");
+            queue_delete(db, "owner-del", "s2");
+            queue_delete(db, "someone-else", "s3");
+            let state = test_server::server_state(&url, &[FEATURE]);
+            // no capability yet: kept, nothing sent
+            with_test_state(test_server::server_state(&url, &[]), || {
+                assert!(send_deletes(&api));
+            });
+            assert!(requests(&log).is_empty());
+            // the server fails: kept, and the batch stops at the first failure
+            with_test_state(state.clone(), || assert!(send_deletes(&api)));
+            assert_eq!(calls(&log), vec!["DELETE /profile/hd-screenshots/s1"]);
+            failing.store(false, std::sync::atomic::Ordering::SeqCst);
+            with_test_state(state, || assert!(!send_deletes(&api)));
+            assert_eq!(queued_deletes(&api), Vec::<String>::new());
+            assert!(!calls(&log).iter().any(|c| c.ends_with("/s3")));
+            let other: BTreeSet<String> = db.get_in(DELETES_SUBLEVEL, "someone-else").unwrap();
+            assert!(other.contains("s3"));
+            drop(dir);
+        }
+
+        #[test]
+        fn a_blocked_or_forgotten_screenshot_queues_its_copys_delete() {
+            let dir = temp_dir("blocked");
+            let db = Arc::new(Db::open(dir.join("db")).expect("db"));
+            let store = open_store_at(db.clone());
+            let mut uploaded = record("owner-blk", &image(&dir));
+            uploaded.extra.insert(
+                EXTRA_KEY.into(),
+                json!({ "state": "uploaded", "attempts": 1, "nextAttemptAt": null }),
+            );
+            store.put(uploaded).unwrap();
+            assert!(queue_deletes_of(&store, &db, &["s1".into(), "x".into()]));
+            let queued: BTreeSet<String> = db.get_in(DELETES_SUBLEVEL, "owner-blk").unwrap();
+            assert_eq!(queued.into_iter().collect::<Vec<_>>(), vec!["s1"]);
+            db.delete_in(DELETES_SUBLEVEL, "owner-blk").unwrap();
+            assert!(on_blocked(&store, &db, "s1"));
+            assert_eq!(
+                copy_of(&store.get("c1").unwrap()).unwrap().state,
+                copy_state::SKIPPED
+            );
+            let queued: BTreeSet<String> = db.get_in(DELETES_SUBLEVEL, "owner-blk").unwrap();
+            assert!(queued.contains("s1"));
+            // skipped now: nothing more to delete
+            db.delete_in(DELETES_SUBLEVEL, "owner-blk").unwrap();
+            assert!(!queue_deletes_of(&store, &db, &["s1".into()]));
+        }
+
+        #[test]
+        fn a_server_known_to_be_down_holds_no_read_back() {
+            let (server, log) = serve_requests(|_| (200, r#"{"items":{}}"#.into()));
+            let api = HydraApi::for_tests("http://127.0.0.1:9", "viewer-down");
+            let page = json!({ "items": [{ "id": "s1", "imageUrl": "https://o/s1.jpg" }] });
+            let mut answer = page.clone();
+            crate::self_hosted::with_test_status_error(|| {
+                with_test_state(test_server::server_state(&server, &[FEATURE]), || {
+                    prefer_copies_with(&api, "/profile/screenshots", &mut answer, &Cooldown::new())
+                })
+            });
+            assert_eq!(answer, page);
+            assert!(requests(&log).is_empty());
+        }
+
+        #[test]
+        fn another_server_isnt_held_by_the_last_ones_cooldown() {
+            let (down, _) = serve_requests(|_| (500, "{}".into()));
+            let (up, log) = serve_requests(|_| (200, r#"{"items":{}}"#.into()));
+            let api = HydraApi::for_tests("http://127.0.0.1:9", "viewer-switch");
+            let cooldown = Cooldown::new();
+            let page = json!({ "items": [{ "id": "s1", "imageUrl": "https://o/s1.jpg" }] });
+            with_test_state(test_server::server_state(&down, &[FEATURE]), || {
+                prefer_copies_with(&api, "/profile/screenshots", &mut page.clone(), &cooldown);
+                assert!(cooldown.cooling());
+            });
+            with_test_state(test_server::server_state(&up, &[FEATURE]), || {
+                assert!(!cooldown.cooling());
+                prefer_copies_with(&api, "/profile/screenshots", &mut page.clone(), &cooldown);
+            });
+            assert_eq!(requests(&log).len(), 1);
         }
     }
 }

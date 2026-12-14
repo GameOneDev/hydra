@@ -127,6 +127,15 @@ pub fn acquire_for(self_hosted: bool) -> Slot {
     }
 }
 
+/// Fork: a foreground request to the self-hosted server would get a slot
+/// now (a hint: another request may take it first). An optional lookup in
+/// front of an answer official already gave skips a full gate instead of
+/// waiting in it.
+pub fn server_has_room() -> bool {
+    let state = SERVER.state.lock().unwrap_or_else(|e| e.into_inner());
+    state.active < SERVER.max_in_flight
+}
+
 impl Drop for Slot {
     fn drop(&mut self) {
         let gate = self.1;

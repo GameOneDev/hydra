@@ -4,8 +4,9 @@
 //! One worker thread of its own makes the copies, so the official upload
 //! worker is never held by the server: woken after an upload official took
 //! at 720p, when the server starts offering `screenshots-hd`, and on its own
-//! schedule for retries (at least a minute apart). The visibility, delete
-//! and moderation mirrors run on short threads of their own.
+//! schedule for retries (at least a minute apart). It also sends the copy
+//! deletes, which are queued on disk until the server takes them. The
+//! visibility mirror runs on short threads of its own.
 
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Mutex, OnceLock};
@@ -59,13 +60,31 @@ fn worker(receiver: mpsc::Receiver<()>) {
             return;
         }
         while receiver.try_recv().is_ok() {}
-        let Some(service) = service() else { return };
+        // woken before the service started (the first sign-in): the next
+        // wake, from `screenshots::init`, finds it
+        let Some(service) = service() else {
+            next = None;
+            continue;
+        };
         next = with_priority(Priority::Background, || run(&service));
     }
 }
 
-/// The owner's due copies, one at a time; when to look again.
+/// How often deletes the server didn't take are tried again.
+const DELETE_RETRY: Duration = Duration::from_secs(5 * 60);
+
+/// The owner's queued deletes, then their due copies, one at a time; when
+/// to look again.
 fn run(service: &Service) -> Option<Duration> {
+    let deletes_left = hd::send_deletes(&service.api).then_some(DELETE_RETRY);
+    let copies = run_copies(service);
+    match (copies, deletes_left) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    }
+}
+
+fn run_copies(service: &Service) -> Option<Duration> {
     let owner = service.owner_id()?;
     if !hd::should_keep(&service.db) {
         return None;
@@ -98,15 +117,15 @@ pub(crate) fn after_upload(service: &Service, client_id: &str) {
 
 /// Moderation blocked a screenshot: its copy goes.
 pub(crate) fn on_moderated(screenshot_id: &str, status: &str) {
-    if status != "BLOCKED" || !hydra_core::self_hosted::offers(hd::FEATURE) {
+    if status != "BLOCKED" || !hydra_core::self_hosted::is_enabled() {
         return;
     }
     let Some(service) = service() else { return };
     let id = screenshot_id.to_string();
     std::thread::spawn(move || {
-        with_priority(Priority::Background, || {
-            hd::on_blocked(&service.store, &service.api, &id)
-        })
+        if hd::on_blocked(&service.store, &service.db, &id) {
+            wake();
+        }
     });
 }
 
@@ -125,21 +144,13 @@ pub(crate) fn after_visibility(screenshot_id: &str, visibility: &str) {
     });
 }
 
-/// Screenshots official deleted: the copies of those that had one.
+/// Screenshots official deleted: the copies of those that had one (queued
+/// until the server takes the delete).
 pub(crate) fn before_forget(service: &Service, screenshot_ids: &[String]) {
-    if !hydra_core::self_hosted::offers(hd::FEATURE) {
+    if !hydra_core::self_hosted::is_enabled() {
         return;
     }
-    let ids = hd::ids_with_copies(&service.store, screenshot_ids);
-    if ids.is_empty() {
-        return;
+    if hd::queue_deletes_of(&service.store, &service.db, screenshot_ids) {
+        wake();
     }
-    let api = service.api.clone();
-    std::thread::spawn(move || {
-        with_priority(Priority::Background, || {
-            for id in ids {
-                hd::delete(&api, &id);
-            }
-        })
-    });
 }

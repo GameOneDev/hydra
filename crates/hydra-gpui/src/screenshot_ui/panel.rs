@@ -581,12 +581,19 @@ fn copy_image(s: &Screenshot, cx: &mut App) {
                 },
             )
             .ok()
-            .and_then(|v| Screenshot::from_value(&v))
-            .and_then(|s| s.image_url)
-            .filter(|u| u.starts_with("https://"))
-            .and_then(|url| {
-                let source: hydra_media::images::Source = url.into();
-                hydra_media::images::fetch(http, &source)
+            .and_then(|v| {
+                // fork: a self-hosted HD copy falls back to official's image
+                let official = hydra_core::self_hosted::hd_screenshots::official_image_url(&v);
+                Screenshot::from_value(&v).map(|s| [s.image_url, official])
+            })
+            .and_then(|urls| {
+                urls.into_iter()
+                    .flatten()
+                    .filter(|u| u.starts_with("https://"))
+                    .find_map(|url| {
+                        let source: hydra_media::images::Source = url.into();
+                        hydra_media::images::fetch(http, &source)
+                    })
             })
             .filter(|b| b.len() <= 32 * 1024 * 1024);
         crate::ui_thread::invoke(move |cx| {

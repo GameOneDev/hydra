@@ -215,6 +215,21 @@ pub(crate) fn with_test_state<R>(state: State, f: impl FnOnce() -> R) -> R {
     result
 }
 
+#[cfg(test)]
+thread_local! {
+    static TEST_STATUS_ERROR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `f` with this thread's status saying the server's last probe failed
+/// (tests only).
+#[cfg(test)]
+pub(crate) fn with_test_status_error<R>(f: impl FnOnce() -> R) -> R {
+    TEST_STATUS_ERROR.with(|slot| slot.set(true));
+    let result = f();
+    TEST_STATUS_ERROR.with(|slot| slot.set(false));
+    result
+}
+
 /// A snapshot of the state.
 pub fn state() -> State {
     #[cfg(test)]
@@ -229,6 +244,13 @@ pub fn state() -> State {
 }
 
 pub fn status() -> Status {
+    #[cfg(test)]
+    if TEST_STATUS_ERROR.with(std::cell::Cell::get) {
+        return Status {
+            error: Some("down (test)".into()),
+            ..Status::disabled()
+        };
+    }
     global()
         .status
         .read()
