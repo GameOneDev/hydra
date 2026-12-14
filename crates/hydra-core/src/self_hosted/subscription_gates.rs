@@ -131,14 +131,14 @@ pub const GATES: &[Gate] = &[
     },
     Gate {
         file: "crates/hydra-gpui/src/pages/profile/edit.rs",
-        reader: "banner_clicked",
-        needs: Needs::RealUntilPorted("banners"),
-        why: "the background URL is saved by official PATCH /profile",
+        reader: "banner_clicked (self_hosted::banner::can_edit)",
+        needs: Needs::RealOrServer("banners"),
+        why: "official's banner for a real subscriber, the server's otherwise (official's PATCH never carries it)",
     },
     Gate {
         file: "crates/hydra-gpui/src/pages/profile/hero.rs",
-        reader: "viewer_subscriber (banner button)",
-        needs: Needs::RealUntilPorted("banners"),
+        reader: "viewer_subscriber (banner button, self_hosted::banner::can_edit)",
+        needs: Needs::RealOrServer("banners"),
         why: "as banner_clicked",
     },
     Gate {
@@ -164,6 +164,18 @@ pub const GATES: &[Gate] = &[
         reader: "has_subscription",
         needs: Needs::Real,
         why: "as library_sync",
+    },
+    Gate {
+        file: "crates/hydra-gpui/src/pages/profile/mod.rs",
+        reader: "subscribed() / Sort::effective (the profile owner's official hasActiveSubscription)",
+        needs: Needs::Real,
+        why: "official computes the per-game achievement counts, the achievementCount sort and the comparison only for its subscribers (the owner's flag, not the viewer's)",
+    },
+    Gate {
+        file: "crates/hydra-gpui/src/pages/profile/souvenirs.rs",
+        reader: "subscribed (cloud empty state, upload banner)",
+        needs: Needs::RealUntilPorted("souvenirs"),
+        why: "the own souvenirs are listed from official Hydra until the port",
     },
     Gate {
         file: "crates/hydra-gpui/src/souvenir_capture.rs",

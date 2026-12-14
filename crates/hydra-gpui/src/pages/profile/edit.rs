@@ -543,8 +543,12 @@ impl ProfilePage {
         if self.edit.banner_uploading {
             return;
         }
-        // fork: the banner is stored by official Hydra until its port
-        if !app::session(cx).read(cx).has_real_subscription {
+        // fork: official's banner, or the self-hosted server's
+        let session = app::session(cx).read(cx);
+        if !hydra_core::self_hosted::banner::can_edit(
+            session.has_real_subscription,
+            session.has_subscription,
+        ) {
             crate::hydra_cloud::show("customization");
             return;
         }

@@ -93,8 +93,9 @@ fn under(path: &str, prefix: &str) -> bool {
 /// Not here: souvenirs and the user's own achievement list (the server learns
 /// of unlocks only from `PUT /profile/games/achievements`, which official
 /// Hydra must keep getting, so those are mirrored to both hosts with
-/// [`with_target`]), and the profile background upload (its URL is saved by
-/// official `PATCH /profile`).
+/// [`with_target`]), and the profile background upload (official's for a
+/// real subscriber; [`super::banner`] sends it to the server with
+/// [`with_target`] otherwise).
 fn rule(path: &str) -> Option<Need> {
     let seg = segments(path);
     let p = bare(path);

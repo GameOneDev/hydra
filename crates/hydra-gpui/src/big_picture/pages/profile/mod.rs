@@ -290,6 +290,7 @@ fn press_external_action(action: &'static str, cx: &mut gpui::App) {
             }
             // the other user's profile again
             api.get(&format!("/users/{user_id}"), &[], Options::default())
+                .map(|p| hydra_core::self_hosted::profile::filled(&api, &user_id, p)) // fork
                 .map(Some)
         },
         move |result, cx| {
@@ -854,7 +855,10 @@ impl ProfilePage {
         let id = target.clone();
         crate::ui_thread::spawn(
             "bp-profile-user",
-            move || api.get(&format!("/users/{id}"), &[], Options::default()),
+            move || {
+                api.get(&format!("/users/{id}"), &[], Options::default())
+                    .map(|p| hydra_core::self_hosted::profile::filled(&api, &id, p)) // fork
+            },
             move |result, cx| {
                 with_page(cx, |page| {
                     if let Some(data) = page.data.as_mut().filter(|d| d.generation == generation) {
@@ -884,6 +888,11 @@ impl ProfilePage {
                     &[],
                     Options::default(),
                 )
+                // fork: the self-hosted server's achievement sum when official has none
+                .map(|mut s| {
+                    hydra_core::self_hosted::profile::fill_stats(&api, &stats_target, &[], &mut s);
+                    s
+                })
             },
             move |result, cx| {
                 with_page(cx, |page| {
@@ -1054,6 +1063,8 @@ impl ProfilePage {
         let own = user_id.is_none() || user_id.map(str::to_string) == me_id;
         // the hero's user
         let external = profile.as_ref();
+        // fork: the own banner on the self-hosted server (the profile has it)
+        let me = hydra_core::self_hosted::profile::with_banner_of(me, external);
         let hero_user: Option<&Value> = if own { me.as_ref() } else { external };
         let badge_names: Vec<String> = external
             .filter(|p| !own || text(p, "id") == me_id.as_deref())

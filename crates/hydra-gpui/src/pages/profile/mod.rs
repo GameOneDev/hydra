@@ -575,6 +575,8 @@ impl ProfilePage {
                     &[("shop", "steam".into()), ("shop", "launchbox".into())],
                     options,
                 )
+                // fork: the self-hosted server's banner and member mark
+                .map(|p| hydra_core::self_hosted::profile::filled(&api, &user_id, p))
             },
             move |result, cx| {
                 let _ = weak.update(cx, |page, cx| {
@@ -670,6 +672,12 @@ impl ProfilePage {
                     &profile::stats_query(platform),
                     Options::public(),
                 )
+                // fork: the self-hosted server's achievement sum when official has none
+                .map(|mut s| {
+                    let query = profile::stats_query(platform);
+                    hydra_core::self_hosted::profile::fill_stats(&api, &user_id, &query, &mut s);
+                    s
+                })
             },
             move |result, cx| {
                 let _ = weak.update(cx, |page, cx| {

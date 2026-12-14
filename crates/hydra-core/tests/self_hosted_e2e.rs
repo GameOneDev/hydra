@@ -73,3 +73,97 @@ fn the_server_never_signs_the_user_out() {
     );
     assert!(other.is_logged_in());
 }
+
+#[test]
+#[ignore = "needs a running hydra-server and the stub official API"]
+fn custom_artwork_comes_back_for_the_library_and_for_other_users() {
+    use hydra_core::self_hosted::artwork;
+    let Some(owner) = e2e::setup("artwork-owner") else {
+        return;
+    };
+    let url = format!("https://cdn.example.com/{}-grid.png", owner.user_id);
+    owner
+        .api
+        .put(
+            "/profile/games/steam/620/artwork/grids",
+            &json!({ "source": "steamgriddb", "url": url }),
+            Options::default(),
+        )
+        .expect("save the artwork");
+    let mut rows = vec![
+        json!({ "shop": "steam", "objectId": "620", "customIconUrl": "https://official/icon.png" }),
+    ];
+    assert!(artwork::overlay_own_library(&owner.api, &mut rows));
+    assert_eq!(rows[0]["customLibraryImageUrl"], url.as_str());
+    assert_eq!(rows[0]["customIconUrl"], "https://official/icon.png");
+    assert_eq!(rows[0]["customLogoImageUrl"], Value::Null);
+
+    // another user of the server sees it on the owner's profile
+    let viewer = e2e::setup("artwork-viewer").expect("setup");
+    let mut library = json!({ "library": [{ "shop": "steam", "objectId": "620" }] });
+    assert!(artwork::overlay_library_response(
+        &viewer.api,
+        &owner.user_id,
+        &mut library
+    ));
+    assert_eq!(library["library"][0]["customLibraryImageUrl"], url.as_str());
+}
+
+#[test]
+#[ignore = "needs a running hydra-server and the stub official API"]
+fn a_banner_without_a_real_subscription_lives_on_the_server() {
+    use hydra_core::profile::{ImageChange, update_profile};
+    use hydra_core::self_hosted::{banner, profile};
+    let Some(env) = e2e::setup("banner") else {
+        return;
+    };
+    assert!(
+        banner::upload_to_server(&env.api),
+        "the stored user has the synthetic subscription"
+    );
+    // a 1x1 PNG
+    let png: &[u8] = &[
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F,
+        0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00,
+        0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49,
+        0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
+    let file = env.dir.join("banner.png");
+    std::fs::write(&file, png).unwrap();
+    // the stub official API refuses PATCH /profile: none is sent
+    let answer = update_profile(
+        &env.api,
+        &reqwest::blocking::Client::new(),
+        serde_json::Map::new(),
+        ImageChange::Keep,
+        ImageChange::Upload(file),
+    )
+    .expect("upload to the server");
+    let url = answer["backgroundImageUrl"]
+        .as_str()
+        .expect("the server's URL")
+        .to_string();
+    assert!(url.starts_with(&env.server), "{url}");
+    assert_eq!(
+        reqwest::blocking::get(&url)
+            .expect("public")
+            .bytes()
+            .unwrap()
+            .as_ref(),
+        png
+    );
+
+    // the profile official returns without a banner gets the server's, and
+    // the user is a member of the viewer's server (here: their own)
+    let filled = profile::filled(
+        &env.api,
+        &env.user_id,
+        json!({ "id": env.user_id, "backgroundImageUrl": null }),
+    );
+    assert_eq!(filled["backgroundImageUrl"], url.as_str());
+    assert!(profile::is_marked_member(&filled));
+
+    banner::mirror_removal(&env.api);
+    assert_eq!(banner::fallback(&env.api, &env.user_id), None);
+}

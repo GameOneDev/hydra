@@ -687,6 +687,8 @@ pub fn update_profile(
     background_image: ImageChange,
 ) -> Result<Value, ApiError> {
     let mut payload = fields;
+    let removing_banner = matches!(background_image, ImageChange::Remove); // fork
+    let mut server_banner = None; // fork: a banner the self-hosted server stores
     for (change, kind, field) in [
         (profile_image, "profile-image", "profileImageUrl"),
         (background_image, "background-image", "backgroundImageUrl"),
@@ -697,12 +699,23 @@ pub fn update_profile(
                 payload.insert(field.into(), Value::Null);
             }
             ImageChange::Upload(path) => {
-                let url = upload_image(api, http, kind, &path)?;
+                // fork: the banner goes to the server without a real subscription
+                let to_server =
+                    kind == "background-image" && crate::self_hosted::banner::upload_to_server(api);
+                let url = crate::self_hosted::banner::upload(to_server, || {
+                    upload_image(api, http, kind, &path)
+                })?;
+                if to_server {
+                    server_banner = Some(url.clone()); // fork
+                }
                 payload.insert(field.into(), Value::String(url));
             }
         }
     }
-    api.patch("/profile", &Value::Object(payload), Options::default())
+    if removing_banner {
+        crate::self_hosted::banner::mirror_removal(api); // fork
+    }
+    crate::self_hosted::banner::patch_profile(api, payload, server_banner) // fork
 }
 
 /// The cached user details after an update: they keep the fields

@@ -141,6 +141,37 @@ pub(super) fn visibility_badge(concealed: bool) -> Div {
         )
 }
 
+/// Fork: the same-server member pill (v4's custom server badge).
+fn server_badge() -> gpui::Stateful<Div> {
+    let pill = div()
+        .id("profile-server-badge")
+        .h(px(24.))
+        .px(px(8.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .rounded(px(4.))
+        .border_1()
+        .border_color(white(0.15))
+        .bg(black(0.4))
+        .text_size(px(12.))
+        .text_color(white(0.8))
+        .child(
+            svg()
+                .path(icon("server-11"))
+                .size(px(11.))
+                .text_color(white(0.8)),
+        )
+        .child(tr("user_profile.custom_server_badge"));
+    crate::components::tooltip::attach(
+        pill,
+        "profile-server-badge",
+        tr("user_profile.custom_server_badge_tooltip"),
+        crate::components::tooltip::Place::Top,
+    )
+}
+
 fn rgba_u8(c: [u8; 4]) -> gpui::Rgba {
     theme::rgba8(c[0], c[1], c[2], c[3] as f32 / 255.0)
 }
@@ -215,8 +246,17 @@ impl ProfilePage {
                 .profile
                 .as_ref()
                 .is_some_and(|p| flag(p, "canReceiveCloudGift"));
-        // fork: the banner is stored by official Hydra until its port
-        let viewer_subscriber = app::session(cx).read(cx).has_real_subscription;
+        // fork: official's banner, or the self-hosted server's
+        let session = app::session(cx).read(cx);
+        let viewer_subscriber = hydra_core::self_hosted::banner::can_edit(
+            session.has_real_subscription,
+            session.has_subscription,
+        );
+        // fork: the user is on the viewer's self-hosted server
+        let member = self
+            .profile
+            .as_ref()
+            .is_some_and(hydra_core::self_hosted::profile::is_marked_member);
         let has_banner_url = self.profile.as_ref().is_some_and(|p| {
             p.get("backgroundImageUrl")
                 .and_then(Value::as_str)
@@ -365,6 +405,7 @@ impl ProfilePage {
                             .child(name),
                     )
                     .child(copy_button)
+                    .when(member, |d| d.child(server_badge())) // fork
                     .into_any_element()
             } else {
                 skeleton(Some(150.), 28., 4., self.started, hex(0x444444)).into_any_element()

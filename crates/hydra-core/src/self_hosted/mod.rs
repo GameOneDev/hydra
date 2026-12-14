@@ -16,19 +16,25 @@
 //!
 //! - [`artwork`]: the custom artwork the server keeps, read back into the
 //!   own library and onto profiles.
+//! - [`banner`]: the profile banner on the server without a real
+//!   subscription.
 //! - [`cloud_saves`]: which v2 cloud saves the server stores, by shop.
 //! - [`download_sources`]: sources synced from the server get official
 //!   Hydra's ids.
 //! - [`hidden_games`]: the server's list of hidden games follows the
 //!   official visibility.
+//! - [`profile`]: a profile's server banner, member mark and achievement
+//!   sum.
 //!
 //! The state is process-wide: both `HydraApi` instances route by it.
 
 pub mod artwork;
+pub mod banner;
 pub mod cloud_saves;
 pub mod download_sources;
 pub mod hidden_games;
 pub mod probe;
+pub mod profile;
 pub mod router;
 pub mod subscription;
 pub mod subscription_gates;

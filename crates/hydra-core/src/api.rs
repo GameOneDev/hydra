@@ -296,6 +296,12 @@ impl HydraApi {
             .unwrap_or(false)
     }
 
+    /// Fork: the database of this session (the self-hosted features read
+    /// the stored user).
+    pub fn db(&self) -> &Db {
+        &self.db
+    }
+
     /// The auth window's redirect signed in: store the session.
     pub fn sign_in(&self, access_token: &str, refresh_token: &str, expires_in_seconds: f64) {
         let expiration = now_ms() + (expires_in_seconds * 1000.0) as i64 - EXPIRATION_OFFSET_MS;
