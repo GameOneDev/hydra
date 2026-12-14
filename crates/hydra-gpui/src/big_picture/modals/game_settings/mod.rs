@@ -392,8 +392,11 @@ impl GameSettingsModal {
             hydra_cloud_save::eligibility::is_v2_eligible(shop, platform, game.object_id())
                 && signed_in
                 && subscribed;
+        // fork: and a self-hosted server stores this shop's saves
+        let cloud_v2 = cloud_v2 && crate::services::self_hosted::stores_v2(shop, game.object_id());
         let emulation =
             emulation_saves::emulation_platform(game).is_some() && signed_in && subscribed;
+        let emulation = emulation && crate::services::self_hosted::emulation_saves_available(); // fork
         // the main window's own check (Linux, or
         // `HYDRA_DEV_SHOW_COMPATIBILITY` to see its layout)
         let compatibility = crate::game::compat::available();

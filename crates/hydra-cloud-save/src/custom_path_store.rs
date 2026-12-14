@@ -444,6 +444,21 @@ pub fn confirm(ctx: &Ctx, game: &GameId, remote_raw_paths: &[String]) -> Result<
     })
 }
 
+/// fork: every location pending again (the Cloud Save Manager deleted the
+/// game's current snapshot): the next sync keeps them instead of dropping
+/// those the cloud no longer lists (v4's markCloudSaveCustomPathsPending).
+pub fn mark_pending(ctx: &Ctx, game: &GameId) -> Result<()> {
+    mutate(ctx, game, |entries| {
+        Ok(entries
+            .into_iter()
+            .map(|mut e| {
+                e.sync_state = Some("pending".into());
+                e
+            })
+            .collect())
+    })
+}
+
 pub fn to_rule(custom: &CustomPath) -> CloudSaveRule {
     CloudSaveRule {
         rule_id: format!("custom-{}", sha256_hex(&custom.raw_path)),

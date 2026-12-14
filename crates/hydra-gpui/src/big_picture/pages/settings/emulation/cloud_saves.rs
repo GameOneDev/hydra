@@ -80,6 +80,7 @@ fn mount(system: String, cx: &mut App) {
 /// list.
 fn load(system: String, cx: &mut App) {
     let subscribed = crate::emulation_saves::subscribed(cx);
+    let subscribed = subscribed && crate::services::self_hosted::emulation_saves_available(); // fork
     let mut generation = 0;
     with(cx, |s| {
         s.subscribed = subscribed;
@@ -207,6 +208,10 @@ pub fn render_section(
     if s.system.as_deref() != Some(system) {
         let system = system.to_string();
         window.on_next_frame(move |_, cx| mount(system, cx));
+        return None;
+    }
+    // fork: hidden while a self-hosted server doesn't offer emulation saves
+    if !crate::services::self_hosted::emulation_saves_available() {
         return None;
     }
     if !s.subscribed || s.saves.is_empty() {

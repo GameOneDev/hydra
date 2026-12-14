@@ -70,6 +70,8 @@ pub mod environment;
 pub mod error;
 pub mod game_root;
 pub mod launch;
+pub mod legacy_restore; // fork: restoring v1 backups
+pub mod manager; // fork: the Cloud Save Manager
 pub mod merge;
 pub mod model;
 pub mod paths;

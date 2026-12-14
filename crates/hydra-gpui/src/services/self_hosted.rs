@@ -252,6 +252,7 @@ pub fn install(cx: &mut App) {
             }
         });
     });
+    register_hooks(cx);
     self_hosted::hidden_games::install(app::api(), app::db());
     self_hosted::init(&app::db());
     // the startup URL is the baseline: the startup fetch of the user already
@@ -264,6 +265,41 @@ pub fn install(cx: &mut App) {
         model.status = initial;
         model.url = url;
     });
+}
+
+/// A self-hosted server (if one is set up) stores this game's v2 cloud
+/// saves: the per-shop capability (always, without a server). The UI's
+/// check, without waiting for the first probe.
+pub fn stores_v2(shop: &str, object_id: &str) -> bool {
+    let recompilation =
+        hydra_cloud_save::recompilation::parse_cloud_save_object_id(shop, object_id).is_some();
+    self_hosted::cloud_saves::supports_v2(shop, recompilation)
+}
+
+/// The hooks the ported features need on a change of server or features.
+fn register_hooks(cx: &mut App) {
+    // the game page's cloud save panel re-reads its eligibility
+    on_server_change(cx, |change, _| {
+        let cloud = |set: &BTreeSet<String>| set.iter().any(|f| f.starts_with("cloud-saves-v2"));
+        if change.url_changed || cloud(&change.appeared) || cloud(&change.gone) {
+            crate::cloud_save::page::refresh_game();
+        }
+    });
+    // the emulation saves' sections and tabs show or hide
+    on_server_change(cx, |change, cx| {
+        let emulation = |set: &BTreeSet<String>| set.contains("emulation-saves");
+        if change.url_changed || emulation(&change.appeared) || emulation(&change.gone) {
+            cx.refresh_windows();
+        }
+    });
+}
+
+/// Emulation saves can reach their store: always without a server, with
+/// one only once it advertised `emulation-saves`. False hides the cloud
+/// sections instead of showing the Hydra Cloud upgrade (a server's gap
+/// isn't a missing subscription).
+pub fn emulation_saves_available() -> bool {
+    hydra_core::self_hosted::supports("emulation-saves")
 }
 
 /// The status entity views observe.

@@ -394,7 +394,8 @@ pub fn game_shown(platform: &str, object_id: &str, cx: &mut App) {
 
 /// Load the game's cloud saves and the platform's local saves.
 pub fn game_load(cx: &mut App) {
-    if !subscribed(cx) {
+    // fork: or a self-hosted server doesn't offer emulation saves
+    if !subscribed(cx) || !crate::services::self_hosted::emulation_saves_available() {
         with(|s| {
             s.game.cloud.clear();
             s.game.records.clear();
@@ -528,7 +529,8 @@ pub fn cloud_platforms(system: &str) -> Vec<&str> {
 
 /// The cloud saves section's load.
 pub fn detail_load_cloud(cx: &mut App) {
-    if !subscribed(cx) {
+    // fork: or a self-hosted server doesn't offer emulation saves
+    if !subscribed(cx) || !crate::services::self_hosted::emulation_saves_available() {
         with(|s| s.detail.cloud.clear());
         render();
         return;

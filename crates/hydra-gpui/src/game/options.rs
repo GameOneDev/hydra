@@ -110,8 +110,10 @@ fn cloud_availability(shop: &str, object_id: &str) -> CategoryAvailability {
         cloud_mock || hydra_cloud_save::ctx::try_ctx().is_some_and(|c| c.has_active_subscription());
     CategoryAvailability {
         access: visibility::access_action(cloud_mock || app::api().is_logged_in(), subscribed),
-        show_v2: visibility.show_v2,
-        show_emulation_saves: crate::emulation_saves::game_platform(shop, object_id).is_some(),
+        // fork: and a self-hosted server stores this shop's saves
+        show_v2: visibility.show_v2 && crate::services::self_hosted::stores_v2(shop, object_id),
+        show_emulation_saves: crate::emulation_saves::game_platform(shop, object_id).is_some()
+            && crate::services::self_hosted::emulation_saves_available(), // fork
         // Epic cloud settings for the page's Epic member
         show_epic_cloud: crate::game::epic_cloud_available(),
         show_downloads: shop != "custom",

@@ -93,6 +93,21 @@ pub fn is_v2_supported(shop: &str, platform: Option<&str>, object_id: &str) -> b
         && emulator_provider(shop, platform).is_none_or(crate::emulator::is_registered)
         && (recompilation::parse_cloud_save_object_id(shop, object_id).is_none()
             || recompilation::is_registered())
+        // fork: a self-hosted server stores this shop's saves
+        && hydra_core::self_hosted::cloud_saves::supports_v2(
+            shop,
+            recompilation::parse_cloud_save_object_id(shop, object_id).is_some(),
+        )
+}
+
+/// Fork: [`is_v2_supported`] once the self-hosted server's first probe has
+/// answered (up to 12 s), for the syncs (worker threads): a sync at startup
+/// isn't skipped only because the server hasn't answered yet.
+pub fn is_v2_supported_after_probe(shop: &str, platform: Option<&str>, object_id: &str) -> bool {
+    hydra_core::self_hosted::cloud_saves::supports_v2_after_probe(
+        shop,
+        recompilation::parse_cloud_save_object_id(shop, object_id).is_some(),
+    ) && is_v2_supported(shop, platform, object_id)
 }
 
 pub fn access_action(is_authenticated: bool, has_subscription: bool) -> &'static str {

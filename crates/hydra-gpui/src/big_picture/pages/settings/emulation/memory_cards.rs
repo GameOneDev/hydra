@@ -673,6 +673,7 @@ pub fn render_section(
     };
     let groups = groups(saves);
     let subscribed = crate::services::library_sync::has_active_subscription();
+    let subscribed = subscribed && crate::services::self_hosted::emulation_saves_available(); // fork
     let first_group = groups
         .first()
         .map(|g| collapse_id(g.card))

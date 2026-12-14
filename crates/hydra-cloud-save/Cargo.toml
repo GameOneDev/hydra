@@ -25,6 +25,8 @@ rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde_yaml_ng = "0.10"
+# fork: unpacking v1 (legacy) backups
+tar = { version = "0.4", default-features = false }
 sha2 = "0.10"
 time = { version = "=0.3.47", features = ["parsing"] }
 tokio.workspace = true

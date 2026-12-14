@@ -484,7 +484,8 @@ pub fn can_run(ctx: &Ctx, game: &GameId) -> bool {
         return false;
     };
     let platform = record.get("platform").and_then(Value::as_str);
-    if !eligibility::is_v2_supported(&game.shop, platform, &game.object_id) {
+    // fork: after the self-hosted server's first answer
+    if !eligibility::is_v2_supported_after_probe(&game.shop, platform, &game.object_id) {
         return false;
     }
     if game.shop == "steam" || game.shop == "epic" {
@@ -559,7 +560,8 @@ pub fn run_detailed(
         return Outcome::skipped();
     };
     let platform = record.get("platform").and_then(Value::as_str);
-    if !eligibility::is_v2_supported(&game.shop, platform, &game.object_id)
+    // fork: after the self-hosted server's first answer
+    if !eligibility::is_v2_supported_after_probe(&game.shop, platform, &game.object_id)
         || ctx.game_running(game)
     {
         return Outcome::skipped();

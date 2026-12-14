@@ -294,6 +294,8 @@ impl GamePage {
         let emulation_cloud = in_library
             && crate::emulation_saves::game_platform(&self.route.shop, &self.route.object_id)
                 .is_some();
+        let emulation_cloud =
+            emulation_cloud && crate::services::self_hosted::emulation_saves_available(); // fork
         let (route_shop, route_id) = (self.route.shop.clone(), self.route.object_id.clone());
         let edit = (loaded && in_library).then(|| {
             // the glass button: the tint lightens to .5 on hover and a press

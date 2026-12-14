@@ -8,7 +8,8 @@
 //! ```text
 //! node tests/e2e/stub-official-api.mjs            # official Hydra on :9911
 //! HYDRA_SERVER_BIND=127.0.0.1:8799 HYDRA_SERVER_DATA_DIR=/tmp/hydra-e2e \
-//!   HYDRA_OFFICIAL_API_URL=http://127.0.0.1:9911 cargo run   # the server
+//!   HYDRA_OFFICIAL_API_URL=http://127.0.0.1:9911 \
+//!   HYDRA_AUTO_DELETE_SAVES=false cargo run   # the server, keeping replaced saves
 //! HYDRA_E2E_SERVER=http://127.0.0.1:8799 HYDRA_E2E_OFFICIAL=http://127.0.0.1:9911 \
 //!   cargo test -p hydra-core -p hydra-cloud-save -p hydra-emulators \
 //!   --test self_hosted_e2e -- --ignored --test-threads=1

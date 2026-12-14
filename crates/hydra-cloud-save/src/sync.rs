@@ -451,7 +451,8 @@ pub fn assert_runtime_available(ctx: &Ctx, game: &GameId) -> Result<serde_json::
     let Some(mut record) = record.filter(|_| eligible) else {
         return fail("cloud_save_v2_not_available");
     };
-    if !eligibility::is_v2_supported(&game.shop, platform.as_deref(), &game.object_id) {
+    // fork: after the self-hosted server's first answer
+    if !eligibility::is_v2_supported_after_probe(&game.shop, platform.as_deref(), &game.object_id) {
         return fail("cloud_save_v2_not_available");
     }
     // A recompilation port: its executable must exist (nothing is cleared).

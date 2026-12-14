@@ -414,6 +414,7 @@ fn memory_cards_section(
 ) -> AnyElement {
     let ps1 = system == "ps1";
     let subscribed = super::subscribed(cx);
+    let subscribed = subscribed && crate::services::self_hosted::emulation_saves_available(); // fork
     let (records, query, collapsed, pages) = with(|s| {
         (
             s.detail.records.clone(),
@@ -947,6 +948,10 @@ fn dolphin_platform_label(platform: &str) -> Option<&'static str> {
 
 /// The cloud saves section (nothing while a subscriber has no saves).
 fn cloud_saves_section(system: &str, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+    // fork: hidden while a self-hosted server doesn't offer emulation saves
+    if !crate::services::self_hosted::emulation_saves_available() {
+        return None;
+    }
     let width = CLOUD_WIDTH.with(|w| w.get());
     if !super::subscribed(cx) {
         let (columns, cell) = cloud_columns(width, 4);
@@ -1228,6 +1233,7 @@ fn local_save_card(
 /// device (Refresh reads the folders again).
 fn local_saves_section(system: &str, window: &mut Window, cx: &mut App) -> AnyElement {
     let subscribed = super::subscribed(cx);
+    let subscribed = subscribed && crate::services::self_hosted::emulation_saves_available(); // fork
     let (saves, loading) = with(|s| (s.detail.local.clone(), s.detail.local_loading));
     let refresh = button("local-saves-refresh", ButtonTheme::Outline).disabled(loading);
     let refresh = if loading {

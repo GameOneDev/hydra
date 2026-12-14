@@ -12,7 +12,8 @@ pub(crate) mod integrations;
 mod logic;
 pub(crate) mod replacement;
 pub(crate) mod screenshots;
-// fork: the self-hosted server
+// fork: the self-hosted server and its Cloud Save Manager
+mod cloud_saves;
 mod self_hosted;
 mod sources;
 
@@ -66,6 +67,10 @@ fn categories(cx: &gpui::App) -> Vec<(&'static str, SharedString, &'static str)>
     list.push(("integrations", tr("settings.integrations"), ""));
     // fork: the self-hosted server
     list.push(("self_hosted", tr("settings.self_hosted_server"), ""));
+    // fork: the Cloud Save Manager, while a server keeps the saves
+    if app::session(cx).read(cx).signed_in && hydra_core::self_hosted::is_enabled() {
+        list.push(("cloud_saves", tr("settings.cloud_saves"), ""));
+    }
     list.push(("compatibility", tr("settings.compatibility"), ""));
     if app::session(cx).read(cx).signed_in {
         list.push((
@@ -88,6 +93,7 @@ fn category_icon(id: &str) -> &'static str {
         "screenshots" => "camera",
         "integrations" => "cloud",
         "self_hosted" => "database-16",
+        "cloud_saves" => "cloud", // fork
         "compatibility" => "wrench",
         "account_privacy" => "shield-check",
         _ => "gamepad-2",
@@ -143,6 +149,8 @@ pub struct SettingsPage {
     debrid: debrid::Forms,
     /// fork: the self-hosted server's form (made on first show)
     self_hosted: Option<self_hosted::Form>,
+    /// fork: the Cloud Save Manager (loaded on first show)
+    cloud_saves: Option<cloud_saves::Panel>,
     emulation: emulation::State,
     compat: compat::State,
     shots: screenshots::State,
@@ -239,6 +247,7 @@ impl SettingsPage {
             blocked: Vec::new(),
             debrid: Default::default(),
             self_hosted: None,
+            cloud_saves: None, // fork
             emulation: Default::default(),
             compat: Default::default(),
             shots: Default::default(),
@@ -2120,6 +2129,7 @@ impl Render for SettingsPage {
             "account_privacy" => Some(self.account_panel(window, cx)),
             "integrations" => Some(self.integrations_panel(now, window, cx)),
             "self_hosted" => Some(self.self_hosted_panel(cx)),
+            "cloud_saves" => Some(self.cloud_saves_panel(cx)), // fork
             "emulation" => Some(self.emulation_panel(window, cx)),
             "compatibility" => Some(self.compat_panel(window, cx)),
             "screenshots" => Some(self.screenshots_panel(window, cx)),

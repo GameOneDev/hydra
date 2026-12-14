@@ -14,6 +14,7 @@
 //!   the real one beside it for the features only official Hydra provides
 //!   ([`subscription_gates`] lists both kinds).
 //!
+//! - [`cloud_saves`]: which v2 cloud saves the server stores, by shop.
 //! - [`download_sources`]: sources synced from the server get official
 //!   Hydra's ids.
 //! - [`hidden_games`]: the server's list of hidden games follows the
@@ -21,6 +22,7 @@
 //!
 //! The state is process-wide: both `HydraApi` instances route by it.
 
+pub mod cloud_saves;
 pub mod download_sources;
 pub mod hidden_games;
 pub mod probe;
