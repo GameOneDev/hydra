@@ -244,6 +244,7 @@ fn forget_one(service: &Service, screenshot: &LocalScreenshot) -> bool {
             current.uploaded_at = None;
             current.last_error = None;
             current.upload_client_id = Some(uuid::Uuid::new_v4().to_string());
+            hydra_core::self_hosted::hd_screenshots::clear(current); // fork
             true
         })
         .is_some_and(|updated| updated.state == state::LOCAL)
@@ -254,6 +255,7 @@ pub fn forget_published(service: &Service, screenshot_ids: &[String]) -> usize {
     if ids.is_empty() {
         return 0;
     }
+    super::hd_copy::before_forget(service, screenshot_ids); // fork
     let owner = service.owner_id();
     service
         .store

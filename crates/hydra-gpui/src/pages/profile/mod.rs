@@ -14,6 +14,7 @@ pub(crate) mod pills;
 mod rail;
 mod reviews;
 mod screenshots;
+mod self_hosted_playtime; // fork
 pub(crate) mod souvenir_requests;
 pub(crate) mod souvenirs;
 mod trails;
@@ -156,10 +157,11 @@ pub struct ProfilePage {
     tab_w: Tween,
     tab_bounds: [BoundsCell; 5],
     /// the rail's sections, the missions sidebar's (missions::SECTIONS),
-    /// then the rail's Level box (rail::LEVEL_SECTION)
-    section_open: [bool; 8],
-    section_tweens: [Tween; 8],
-    section_cells: [Rc<std::cell::Cell<Option<f32>>>; 8],
+    /// then the rail's Level box (rail::LEVEL_SECTION), then the fork's
+    /// play heatmap (self_hosted_playtime::SELF_HOSTED_PLAYTIME_SECTION)
+    section_open: [bool; 9],
+    section_tweens: [Tween; 9],
+    section_cells: [Rc<std::cell::Cell<Option<f32>>>; 9],
     section_heights: HashMap<usize, f32>,
     platform_anchor: BoundsCell,
     /// the library grid's top in the scrolled content
@@ -168,6 +170,7 @@ pub struct ProfilePage {
     /// the reviews column's top in the scrolled content (reviews.rs)
     reviews_top: Rc<std::cell::Cell<Option<f32>>>,
     stats_task: Option<Task<()>>,
+    self_hosted_playtime: self_hosted_playtime::PlaytimeBox, // fork
     sort_anchor: BoundsCell,
     scroll: ScrollArea,
     started: Instant,
@@ -227,6 +230,7 @@ impl ProfilePage {
             loaded_library: false,
             library_request: 0,
             stats_request: 0,
+            self_hosted_playtime: Default::default(), // fork
             reviews_total: 0,
             reviews: Vec::new(),
             reviews_loading: false,
@@ -261,7 +265,7 @@ impl ProfilePage {
             tab_x: Tween::new(0.0, 350.0, tab_curve),
             tab_w: Tween::new(0.0, 350.0, tab_curve),
             tab_bounds: Default::default(),
-            section_open: [true; 8],
+            section_open: [true; 9],
             section_tweens: std::array::from_fn(|_| Tween::new(1.0, 300.0, theme::ease)),
             section_cells: Default::default(),
             section_heights: HashMap::new(),
@@ -397,6 +401,7 @@ impl ProfilePage {
             self.requested_sort = None;
             self.library_request += 1;
             self.stats_request += 1;
+            self.self_hosted_playtime.reset(); // fork
             self.reviews_total = 0;
             self.reviews.clear();
             self.review_text.clear();
@@ -652,6 +657,7 @@ impl ProfilePage {
         if first {
             self.load_reviews(cx);
         }
+        self.load_self_hosted_playtime(cx); // fork: the server's play heatmap
         cx.notify();
     }
 

@@ -2419,6 +2419,7 @@
   "user_profile": {
     "custom_server_badge": "Custom Hydra",
     "custom_server_badge_tooltip": "This user is on the same custom Hydra server as you",
+    "no_playtime_data": "No playtime recorded yet",
     "trail_wheel_label": "{{trail}} levels",
     "trail_wheel_done": "Done",
     "trail_wheel_locked": "Locked",

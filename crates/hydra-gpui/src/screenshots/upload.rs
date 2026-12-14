@@ -719,6 +719,7 @@ fn mark_uploaded(service: &Service, client_id: &str, id: &str, status: Value, re
         true
     });
     progress(client_id, state::UPLOADED, Some(1.0));
+    super::hd_copy::after_upload(service, client_id); // fork
 }
 
 /// Apply only while the record is still in `expected`.

@@ -26,6 +26,7 @@ mod capture;
 mod feature;
 pub(crate) mod feedback;
 mod foreground;
+pub(crate) mod hd_copy; // fork
 mod input;
 mod notifier;
 mod removal;
@@ -663,6 +664,7 @@ pub fn on_moderated(payload: &Value) {
     }
     let (id, status) = (id.to_string(), status.unwrap_or_default().to_string());
     let reason = reason.and_then(Value::as_str).map(str::to_string);
+    hd_copy::on_moderated(&id, &status); // fork
     std::thread::spawn(move || upload::handle_moderation_result(&id, &status, reason));
 }
 
@@ -671,6 +673,7 @@ pub fn on_moderated(payload: &Value) {
 pub fn on_auth_changed() {
     schedule_change_broadcast();
     upload::on_auth_changed();
+    hd_copy::wake(); // fork: the new account's waiting copies
 }
 
 /// will-quit: stop the hotkey, then give telemetry 2s to flush.

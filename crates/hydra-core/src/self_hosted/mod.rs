@@ -25,8 +25,12 @@
 //!   Hydra's ids.
 //! - [`hidden_games`]: the server's list of hidden games follows the
 //!   official visibility.
+//! - [`hd_screenshots`]: the 1080p copies of screenshots taken at 720p,
+//!   and the copies in front of screenshot reads.
 //! - [`mirror`]: the server's copies of the achievement writes (syncs,
 //!   resets, Steam and Epic unlocks, game links).
+//! - [`playtime`]: the playtime copy and untracked session time (the
+//!   server's play heatmap).
 //! - [`profile`]: a profile's server banner, member mark and achievement
 //!   sum.
 //! - [`souvenirs`]: souvenir uploads, lists and writes on the server, and
@@ -39,8 +43,10 @@ pub mod artwork;
 pub mod banner;
 pub mod cloud_saves;
 pub mod download_sources;
+pub mod hd_screenshots;
 pub mod hidden_games;
 pub mod mirror;
+pub mod playtime;
 pub mod probe;
 pub mod profile;
 pub mod router;

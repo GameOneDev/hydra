@@ -356,3 +356,80 @@ fn a_souvenir_goes_to_the_server_and_is_listed_and_written_there() {
         .is_none_or(|items| items.iter().all(|item| item["id"] != id.as_str()));
     assert!(gone, "{page}");
 }
+
+#[test]
+#[ignore = "needs a running hydra-server and the stub official API"]
+fn a_played_slice_reaches_the_servers_heatmap() {
+    use hydra_core::game_requests::AuthScope;
+    use hydra_core::self_hosted::playtime;
+    let Some(env) = e2e::setup("playtime") else {
+        return;
+    };
+    let auth = AuthScope::capture(&env.api);
+    assert!(playtime::send_now(
+        &env.api, auth, "steam", "570", 125_400.0
+    ));
+    let days = env
+        .api
+        .get(playtime::PATH, &[("days", "7".into())], Options::default())
+        .expect("heatmap");
+    let today = playtime::local_day(chrono::Local::now());
+    let day = days
+        .as_array()
+        .and_then(|days| days.iter().find(|day| day["day"] == today.as_str()))
+        .unwrap_or_else(|| panic!("{days}"));
+    assert_eq!(day["totalSeconds"], 125, "{day}");
+    assert_eq!(day["games"][0]["objectId"], "570", "{day}");
+}
+
+#[test]
+#[ignore = "needs a running hydra-server and the stub official API"]
+fn a_720p_screenshot_gets_its_1080p_copy_on_the_server() {
+    use hydra_core::screenshots::local::LocalScreenshot;
+    use hydra_core::screenshots::store::LocalScreenshotStore;
+    use hydra_core::self_hosted::hd_screenshots as hd;
+    let Some(env) = e2e::setup("hdcopy") else {
+        return;
+    };
+    let file = env.dir.join("shot.png");
+    image::RgbImage::from_pixel(2560, 1440, image::Rgb([10, 120, 200]))
+        .save(&file)
+        .unwrap();
+    // an official-shaped id (a UUID)
+    let id = format!("{:08x}-0000-4000-8000-000000000001", std::process::id());
+    let record: LocalScreenshot = serde_json::from_value(json!({
+        "clientId": "c1", "ownerId": env.user_id, "shop": "steam", "gameTitle": "t",
+        "path": file.to_string_lossy(), "capturedAt": 1, "width": 2560, "height": 1440,
+        "state": "uploaded", "screenshotId": id, "uploadQuality": "STANDARD",
+        "visibility": "PUBLIC",
+    }))
+    .unwrap();
+    let store = LocalScreenshotStore::new(env.db.clone());
+    store.put(record).unwrap();
+    assert!(hd::mark_pending(&store, &env.db, "c1"));
+    let now = 1_000;
+    assert_eq!(
+        hd::attempt(&store, &env.api, "c1", now),
+        hd::Outcome::Uploaded
+    );
+    // official's 720p answer shows the server's copy
+    let mut page = json!({ "items": [{
+        "id": id, "imageUrl": "https://official.example/720.jpg", "width": 1280, "height": 720,
+    }] });
+    hd::prefer_copies(&env.api, "/profile/screenshots", &mut page);
+    let item = &page["items"][0];
+    assert_eq!(item["width"].as_f64(), Some(1920.0), "{page}");
+    let url = item["imageUrl"].as_str().unwrap().to_string();
+    assert!(url.starts_with(&env.server), "{url}");
+    let bytes = reqwest::blocking::get(&url).unwrap().bytes().unwrap();
+    assert!(bytes.starts_with(&[0xFF, 0xD8]), "a JPEG");
+
+    assert!(hd::delete(&env.api, &id));
+    let mut page =
+        json!({ "items": [{ "id": id, "imageUrl": "https://official.example/720.jpg" }] });
+    hd::prefer_copies(&env.api, "/profile/screenshots", &mut page);
+    assert_eq!(
+        page["items"][0]["imageUrl"],
+        "https://official.example/720.jpg"
+    );
+}

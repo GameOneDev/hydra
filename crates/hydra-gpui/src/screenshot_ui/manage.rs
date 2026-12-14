@@ -91,6 +91,10 @@ pub fn update_screenshot_with(
             let id = screenshot.id.clone();
             match result {
                 Ok(response) => {
+                    // fork: the self-hosted server's copy follows
+                    if let Some(visibility) = &update.visibility {
+                        crate::screenshots::hd_copy::after_visibility(&id, visibility);
+                    }
                     let parsed = Screenshot::from_value(&response);
                     hub::apply_everywhere(
                         &id,

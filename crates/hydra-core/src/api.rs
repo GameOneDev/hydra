@@ -517,6 +517,8 @@ impl HydraApi {
         if crate::self_hosted::subscription::is_me_path(&path) && crate::self_hosted::is_enabled() {
             crate::self_hosted::subscription::inject(&mut answer);
         }
+        // fork: the self-hosted server's 1080p copies of screenshots
+        crate::self_hosted::hd_screenshots::prefer_copies(self, &path, &mut answer);
         Ok(answer)
     }
 

@@ -255,6 +255,7 @@ pub fn install(cx: &mut App) {
     register_hooks(cx);
     self_hosted::hidden_games::install(app::api(), app::db());
     self_hosted::mirror::install(app::api());
+    self_hosted::playtime::install(app::api());
     self_hosted::init(&app::db());
     // the startup URL is the baseline: the startup fetch of the user already
     // follows it, and the features' own startup work reads the server then.
@@ -291,6 +292,15 @@ fn register_hooks(cx: &mut App) {
             crate::souvenir_sync::on_user_refreshed(&user);
         }
         cx.refresh_windows();
+    });
+    // the screenshot copies that wait for a server keeping them
+    on_server_change(cx, |change, _| {
+        if change
+            .appeared
+            .contains(self_hosted::hd_screenshots::FEATURE)
+        {
+            crate::screenshots::hd_copy::wake();
+        }
     });
     // the achievement resets the server hasn't got yet go again
     on_server_change(cx, |change, _| {

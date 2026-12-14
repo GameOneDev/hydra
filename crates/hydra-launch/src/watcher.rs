@@ -645,6 +645,7 @@ impl Watcher {
         let Some((delta, delta_to_sync, session)) = self.deltas(key, now, pending) else {
             return;
         };
+        record_untracked(key, now, &session); // fork
         let last_played = now_iso();
         persist_playtime(
             &self.db,
@@ -668,6 +669,7 @@ impl Watcher {
         if tick % TICKS_TO_UPDATE_API != 0 || str_field(game, "shop") == Some("custom") {
             return;
         }
+        hydra_core::self_hosted::playtime::flush_untracked(scope.auth, key, false); // fork
         let (db, api, key, game) = (
             self.db.clone(),
             self.api.clone(),
@@ -722,6 +724,8 @@ impl Watcher {
         let Some((delta, delta_to_sync, session)) = self.deltas(key, now, pending) else {
             return;
         };
+        record_untracked(key, now, &session); // fork
+        hydra_core::self_hosted::playtime::flush_untracked(scope.auth, key, true); // fork
         self.sessions
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -805,6 +809,16 @@ impl Watcher {
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
         }
+        hydra_core::self_hosted::playtime::wait_until(deadline); // fork
+    }
+}
+
+/// Fork: the time a session played without counting Hydra playtime, for
+/// the self-hosted server's heatmap.
+fn record_untracked(key: &str, now: Instant, session: &Session) {
+    if !session.count_hydra_playtime {
+        let millis = now.duration_since(session.last_tick).as_millis() as f64;
+        hydra_core::self_hosted::playtime::record_untracked(key, millis);
     }
 }
 
@@ -965,6 +979,7 @@ pub fn track_playtime_in(
     }
     let key = format!("{shop}:{object_id}");
     let current = || scope.account_current(Some(api));
+    let accepted = std::sync::atomic::AtomicBool::new(false); // fork
     let task = || {
         game_requests::queue()
             .run(&[&key], current, || {
@@ -1002,13 +1017,20 @@ pub fn track_playtime_in(
                     Some(auth) => auth.request(api, send),
                     None => send(),
                 };
+                accepted.store(answer.is_ok(), std::sync::atomic::Ordering::Relaxed); // fork
                 answer.map(|_| ()).map_err(|e| e.to_string())
             })
             .map_err(|e| e.to_string())?
     };
-    if delta_millis >= 1000.0 {
+    let result = if delta_millis >= 1000.0 {
         library_actions::with_hydra_claim(&key, task)
     } else {
         task()
+    };
+    // fork: the self-hosted server's copy of a slice official accepted
+    if result.is_ok() && accepted.load(std::sync::atomic::Ordering::Relaxed) {
+        let auth = scope.account(api);
+        hydra_core::self_hosted::playtime::mirror(auth, shop, object_id, delta_millis);
     }
+    result
 }

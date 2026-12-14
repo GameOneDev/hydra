@@ -549,6 +549,12 @@ impl ProfilePage {
                 cx,
             ));
         }
+        // fork: the self-hosted server's play heatmap (v4's place)
+        if let Some(body) = self.self_hosted_playtime_body(cx) {
+            let index = super::self_hosted_playtime::SELF_HOSTED_PLAYTIME_SECTION;
+            let title = tr("user_profile.playtime");
+            sections.push(self.section(index, title, None, None, body, now, window, cx));
+        }
         // ---- badges-box
         let names: Vec<String> = profile
             .get("badges")
@@ -1058,7 +1064,7 @@ impl ProfilePage {
                 )
             });
         // the sections' natural heights, measured last frame
-        for i in [0, 1, 2, 3, LEVEL_SECTION] {
+        for i in [0, 1, 2, 3, LEVEL_SECTION, 8] {
             if let Some(h) = self.section_cells[i].get()
                 && self.section_heights.get(&i) != Some(&h)
             {
