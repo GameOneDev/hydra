@@ -117,13 +117,15 @@ pub(crate) fn after_upload(service: &Service, client_id: &str) {
 
 /// Moderation blocked a screenshot: its copy goes.
 pub(crate) fn on_moderated(screenshot_id: &str, status: &str) {
-    if status != "BLOCKED" || !hydra_core::self_hosted::is_enabled() {
+    if status != "BLOCKED" {
         return;
     }
     let Some(service) = service() else { return };
     let id = screenshot_id.to_string();
+    // queued also with no server set up now: the copy knows its own
     std::thread::spawn(move || {
-        if hd::on_blocked(&service.store, &service.db, &id) {
+        if hd::on_blocked(&service.store, &service.db, &id) && hydra_core::self_hosted::is_enabled()
+        {
             wake();
         }
     });
@@ -147,10 +149,10 @@ pub(crate) fn after_visibility(screenshot_id: &str, visibility: &str) {
 /// Screenshots official deleted: the copies of those that had one (queued
 /// until the server takes the delete).
 pub(crate) fn before_forget(service: &Service, screenshot_ids: &[String]) {
-    if !hydra_core::self_hosted::is_enabled() {
-        return;
-    }
-    if hd::queue_deletes_of(&service.store, &service.db, screenshot_ids) {
+    // queued also with no server set up now: the copy knows its own
+    if hd::queue_deletes_of(&service.store, &service.db, screenshot_ids)
+        && hydra_core::self_hosted::is_enabled()
+    {
         wake();
     }
 }

@@ -315,6 +315,9 @@ impl HydraApi {
         );
         self.generation.fetch_add(1, Ordering::SeqCst);
         self.reload_auth();
+        // fork: again once the new token is in, so a scope captured while
+        // the old one still answered `auth_context` is stale
+        self.generation.fetch_add(1, Ordering::SeqCst);
     }
 
     /// A fresh access token (the auth site's update-email / update-password
@@ -336,6 +339,7 @@ impl HydraApi {
         }
         let _ = self.db.delete(keys::AUTH);
         let _ = self.db.delete(keys::USER);
+        self.generation.fetch_add(1, Ordering::SeqCst); // fork: as in sign_in
     }
 
     fn refresh_token(&self) -> Result<(), ApiError> {

@@ -68,6 +68,10 @@ pub struct HdCopy {
     pub attempts: u32,
     #[serde(default)]
     pub next_attempt_at: Option<i64>,
+    /// The server an uploaded copy is on (its delete goes there, also once
+    /// another server or none is set up).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
 }
 
 impl HdCopy {
@@ -76,6 +80,7 @@ impl HdCopy {
             state: copy_state::PENDING.into(),
             attempts: 0,
             next_attempt_at: None,
+            server: None,
         }
     }
 }
@@ -158,11 +163,13 @@ pub fn plan_after_failure(attempts: u32, now: i64, retryable: bool) -> HdCopy {
             state: copy_state::PENDING.into(),
             attempts,
             next_attempt_at: Some(now + delay),
+            server: None,
         },
         _ => HdCopy {
             state: copy_state::SKIPPED.into(),
             attempts,
             next_attempt_at: None,
+            server: None,
         },
     }
 }
@@ -239,6 +246,7 @@ pub fn attempt(store: &LocalScreenshotStore, api: &HydraApi, client_id: &str, no
         return Outcome::Untouched;
     };
     let auth = AuthScope::capture(api);
+    let server = super::url();
     let viewer = api.auth_context().map(|context| context.user_id);
     if !is_due(&record, now) || record.owner_id.is_none() || record.owner_id != viewer {
         return Outcome::Untouched;
@@ -294,6 +302,7 @@ pub fn attempt(store: &LocalScreenshotStore, api: &HydraApi, client_id: &str, no
                         let mut copy = copy_of(current).unwrap_or_else(HdCopy::pending);
                         copy.state = copy_state::UPLOADED.into();
                         copy.next_attempt_at = None;
+                        copy.server = server.clone();
                         set_copy(current, &copy);
                         true
                     }
@@ -302,7 +311,7 @@ pub fn attempt(store: &LocalScreenshotStore, api: &HydraApi, client_id: &str, no
                 .is_some_and(|copy| copy.state == copy_state::UPLOADED);
             if !settled && let Some(owner) = owner.as_deref() {
                 // forgotten or unpublished meanwhile: no copy without a record
-                queue_delete(api.db(), owner, &id);
+                queue_delete(api.db(), server.as_deref(), owner, &id);
                 send_deletes(api);
             }
             Outcome::Uploaded
@@ -448,9 +457,16 @@ fn upload(
         })
     })
     .map_err(|e| Failure::api("save", &e))?;
-    // a change mirrored while the save was out found no copy yet (404)
-    let current = visibility_now();
-    if current != visibility && auth.is_current(api) {
+    // a change mirrored while the save was out found no copy yet (404);
+    // a record gone meanwhile has its copy deleted, not made public
+    let current = store
+        .get(client_id)
+        .map(|current| current.visibility)
+        .filter(|v| !v.is_empty());
+    if let Some(current) = current
+        && current != visibility
+        && auth.is_current(api)
+    {
         set_visibility(api, id, &current);
     }
     Ok(())
@@ -497,42 +513,67 @@ pub fn delete(api: &HydraApi, id: &str) -> bool {
     .is_ok()
 }
 
-/// The copies waiting to be deleted, per owner (screenshot ids), kept until
-/// the server answered: a delete that could not go out (no capabilities
-/// yet, the server down, another account signed in) goes later.
+/// The copies waiting to be deleted, per server and owner (screenshot ids),
+/// kept until that server answered: a delete that could not go out (no
+/// capabilities yet, the server down or set aside, another account signed
+/// in) goes when its server and owner are back. Only the server set up now
+/// is sent its own.
 const DELETES_SUBLEVEL: &str = "selfHostedHdCopyDeletes";
 static DELETES: Mutex<()> = Mutex::new(());
 
-/// Remembers that `owner`'s copy of `id` goes.
-pub fn queue_delete(db: &Db, owner: &str, id: &str) {
+/// The queue's key: the server the copy is on, and its owner.
+fn queue_key(url: &str, owner: &str) -> String {
+    format!("{url} {owner}")
+}
+
+/// Remembers that `owner`'s copy of `id` on `server` (the one set up now
+/// when the copy doesn't know its own) goes. With neither, there is no
+/// server to tell.
+pub fn queue_delete(db: &Db, server: Option<&str>, owner: &str, id: &str) {
+    let Some(url) = server.map(str::to_string).or_else(super::url) else {
+        return;
+    };
+    let key = queue_key(&url, owner);
     let _held = DELETES.lock().unwrap_or_else(|e| e.into_inner());
-    let mut ids: BTreeSet<String> = db.get_in(DELETES_SUBLEVEL, owner).unwrap_or_default();
+    let mut ids: BTreeSet<String> = db.get_in(DELETES_SUBLEVEL, &key).unwrap_or_default();
     if ids.insert(id.to_string())
-        && let Err(error) = db.put_in(DELETES_SUBLEVEL, owner, &ids)
+        && let Err(error) = db.put_in(DELETES_SUBLEVEL, &key, &ids)
     {
         log::warn!(target: "hydra/self-hosted", "HD copy delete of {id}: {error}");
     }
 }
 
-/// The signed-in account's queued copies waiting to be deleted.
+/// The signed-in account's queued copies waiting to be deleted on the
+/// server set up now.
 pub fn queued_deletes(api: &HydraApi) -> Vec<String> {
+    let Some(url) = super::url() else {
+        return Vec::new();
+    };
     let Some(owner) = api.auth_context().map(|context| context.user_id) else {
         return Vec::new();
     };
     let ids: BTreeSet<String> = api
         .db()
-        .get_in(DELETES_SUBLEVEL, &owner)
+        .get_in(DELETES_SUBLEVEL, &queue_key(&url, &owner))
         .unwrap_or_default();
     ids.into_iter().collect()
 }
 
-/// Sends the signed-in account's queued deletes, on this thread; true when
-/// some are still waiting.
+/// Sends the signed-in account's queued deletes to the server set up now,
+/// on this thread; true when some are still waiting for it (none set up:
+/// false, nothing to wait for).
 pub fn send_deletes(api: &HydraApi) -> bool {
+    let Some(url) = super::url() else {
+        return false;
+    };
+    // the account first: the owner read after it is this scope's or the
+    // scope refuses every request
+    let auth = AuthScope::capture(api);
     let Some(owner) = api.auth_context().map(|context| context.user_id) else {
         return false;
     };
-    let queued = queued_deletes(api);
+    let key = queue_key(&url, &owner);
+    let queued: BTreeSet<String> = api.db().get_in(DELETES_SUBLEVEL, &key).unwrap_or_default();
     if queued.is_empty() {
         return false;
     }
@@ -542,9 +583,12 @@ pub fn send_deletes(api: &HydraApi) -> bool {
     {
         return true;
     }
-    let auth = AuthScope::capture(api);
     let mut done = Vec::new();
     for id in &queued {
+        // another server set up meanwhile isn't sent this one's
+        if super::url().as_deref() != Some(url.as_str()) {
+            break;
+        }
         let result = auth.request(api, || {
             with_target(Target::SelfHosted, || {
                 api.delete(&copy_path(id), options(Duration::from_secs(10)))
@@ -560,14 +604,14 @@ pub fn send_deletes(api: &HydraApi) -> bool {
     }
     let _held = DELETES.lock().unwrap_or_else(|e| e.into_inner());
     let db = api.db();
-    let mut ids: BTreeSet<String> = db.get_in(DELETES_SUBLEVEL, &owner).unwrap_or_default();
+    let mut ids: BTreeSet<String> = db.get_in(DELETES_SUBLEVEL, &key).unwrap_or_default();
     for id in &done {
         ids.remove(id);
     }
     let saved = if ids.is_empty() {
-        db.delete_in(DELETES_SUBLEVEL, &owner)
+        db.delete_in(DELETES_SUBLEVEL, &key)
     } else {
-        db.put_in(DELETES_SUBLEVEL, &owner, &ids)
+        db.put_in(DELETES_SUBLEVEL, &key, &ids)
     };
     if let Err(error) = saved {
         log::warn!(target: "hydra/self-hosted", "HD copy deletes: {error}");
@@ -579,8 +623,8 @@ pub fn send_deletes(api: &HydraApi) -> bool {
 /// that have one are queued for deletion (true when any was).
 pub fn queue_deletes_of(store: &LocalScreenshotStore, db: &Db, ids: &[String]) -> bool {
     let mut queued = false;
-    for (owner, id) in owned_copies(store, ids) {
-        queue_delete(db, &owner, &id);
+    for (owner, id, server) in owned_copies(store, ids) {
+        queue_delete(db, server.as_deref(), &owner, &id);
         queued = true;
     }
     queued
@@ -636,7 +680,7 @@ pub fn on_blocked(store: &LocalScreenshotStore, db: &Db, id: &str) -> bool {
     });
     match record.owner_id.as_deref() {
         Some(owner) if had_copy => {
-            queue_delete(db, owner, id);
+            queue_delete(db, copy.server.as_deref(), owner, id);
             true
         }
         _ => false,
@@ -644,16 +688,19 @@ pub fn on_blocked(store: &LocalScreenshotStore, db: &Db, id: &str) -> bool {
 }
 
 /// Of `ids`, those whose local record has (or is making) a copy, with the
-/// record's owner.
-fn owned_copies(store: &LocalScreenshotStore, ids: &[String]) -> Vec<(String, String)> {
+/// record's owner and the copy's server when it knows it.
+fn owned_copies(
+    store: &LocalScreenshotStore,
+    ids: &[String],
+) -> Vec<(String, String, Option<String>)> {
     let wanted: HashSet<&str> = ids.iter().map(String::as_str).collect();
     store
         .list_including_deleted()
         .into_iter()
-        .filter(|s| copy_of(s).is_some_and(|c| c.state != copy_state::SKIPPED))
         .filter_map(|s| {
+            let copy = copy_of(&s).filter(|c| c.state != copy_state::SKIPPED)?;
             let id = s.screenshot_id.filter(|id| wanted.contains(id.as_str()))?;
-            Some((s.owner_id?, id))
+            Some((s.owner_id?, id, copy.server))
         })
         .collect()
 }
@@ -1115,6 +1162,7 @@ mod tests {
             assert_eq!(saved["imageUrl"], format!("{url}/images/k"));
             let copy = copy_of(&store.get("c1").unwrap()).unwrap();
             assert_eq!(copy.state, copy_state::UPLOADED);
+            assert_eq!(copy.server.as_deref(), Some(url.as_str()));
         }
 
         #[test]
@@ -1337,9 +1385,9 @@ mod tests {
             });
             let api = HydraApi::for_tests("http://127.0.0.1:9", "owner-del");
             let db = api.db();
-            queue_delete(db, "owner-del", "s1");
-            queue_delete(db, "owner-del", "s2");
-            queue_delete(db, "someone-else", "s3");
+            queue_delete(db, Some(&url), "owner-del", "s1");
+            queue_delete(db, Some(&url), "owner-del", "s2");
+            queue_delete(db, Some(&url), "someone-else", "s3");
             let state = test_server::server_state(&url, &[FEATURE]);
             // no capability yet: kept, nothing sent
             with_test_state(test_server::server_state(&url, &[]), || {
@@ -1350,12 +1398,39 @@ mod tests {
             with_test_state(state.clone(), || assert!(send_deletes(&api)));
             assert_eq!(calls(&log), vec!["DELETE /profile/hd-screenshots/s1"]);
             failing.store(false, std::sync::atomic::Ordering::SeqCst);
-            with_test_state(state, || assert!(!send_deletes(&api)));
-            assert_eq!(queued_deletes(&api), Vec::<String>::new());
+            with_test_state(state.clone(), || {
+                assert!(!send_deletes(&api));
+                assert_eq!(queued_deletes(&api), Vec::<String>::new());
+            });
             assert!(!calls(&log).iter().any(|c| c.ends_with("/s3")));
-            let other: BTreeSet<String> = db.get_in(DELETES_SUBLEVEL, "someone-else").unwrap();
+            let other: BTreeSet<String> = db
+                .get_in(DELETES_SUBLEVEL, &queue_key(&url, "someone-else"))
+                .unwrap();
             assert!(other.contains("s3"));
             drop(dir);
+        }
+
+        #[test]
+        fn deletes_go_to_the_server_their_copy_is_on() {
+            let (first, first_log) = serve_requests(|_| (200, "{}".into()));
+            let (second, second_log) = serve_requests(|_| (200, "{}".into()));
+            let api = HydraApi::for_tests("http://127.0.0.1:9", "owner-two");
+            let db = api.db();
+            queue_delete(db, Some(&first), "owner-two", "s1");
+            // another server set up: it isn't sent the first one's, and
+            // nothing waits for it
+            with_test_state(test_server::server_state(&second, &[FEATURE]), || {
+                assert!(queued_deletes(&api).is_empty());
+                assert!(!send_deletes(&api));
+            });
+            // no server: nothing to send, nothing to wait for
+            assert!(!send_deletes(&api));
+            assert!(requests(&second_log).is_empty());
+            // the first one back: it gets its delete
+            with_test_state(test_server::server_state(&first, &[FEATURE]), || {
+                assert!(!send_deletes(&api));
+            });
+            assert_eq!(calls(&first_log), vec!["DELETE /profile/hd-screenshots/s1"]);
         }
 
         #[test]
@@ -1364,24 +1439,26 @@ mod tests {
             let db = Arc::new(Db::open(dir.join("db")).expect("db"));
             let store = open_store_at(db.clone());
             let mut uploaded = record("owner-blk", &image(&dir));
+            // the copy knows its server: queued for it with none set up now
             uploaded.extra.insert(
                 EXTRA_KEY.into(),
-                json!({ "state": "uploaded", "attempts": 1, "nextAttemptAt": null }),
+                json!({ "state": "uploaded", "attempts": 1, "nextAttemptAt": null, "server": "http://srv" }),
             );
             store.put(uploaded).unwrap();
+            let key = queue_key("http://srv", "owner-blk");
             assert!(queue_deletes_of(&store, &db, &["s1".into(), "x".into()]));
-            let queued: BTreeSet<String> = db.get_in(DELETES_SUBLEVEL, "owner-blk").unwrap();
+            let queued: BTreeSet<String> = db.get_in(DELETES_SUBLEVEL, &key).unwrap();
             assert_eq!(queued.into_iter().collect::<Vec<_>>(), vec!["s1"]);
-            db.delete_in(DELETES_SUBLEVEL, "owner-blk").unwrap();
+            db.delete_in(DELETES_SUBLEVEL, &key).unwrap();
             assert!(on_blocked(&store, &db, "s1"));
             assert_eq!(
                 copy_of(&store.get("c1").unwrap()).unwrap().state,
                 copy_state::SKIPPED
             );
-            let queued: BTreeSet<String> = db.get_in(DELETES_SUBLEVEL, "owner-blk").unwrap();
+            let queued: BTreeSet<String> = db.get_in(DELETES_SUBLEVEL, &key).unwrap();
             assert!(queued.contains("s1"));
             // skipped now: nothing more to delete
-            db.delete_in(DELETES_SUBLEVEL, "owner-blk").unwrap();
+            db.delete_in(DELETES_SUBLEVEL, &key).unwrap();
             assert!(!queue_deletes_of(&store, &db, &["s1".into()]));
         }
 
