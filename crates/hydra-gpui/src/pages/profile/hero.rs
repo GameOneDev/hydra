@@ -215,7 +215,8 @@ impl ProfilePage {
                 .profile
                 .as_ref()
                 .is_some_and(|p| flag(p, "canReceiveCloudGift"));
-        let viewer_subscriber = app::session(cx).read(cx).has_subscription;
+        // fork: the banner is stored by official Hydra until its port
+        let viewer_subscriber = app::session(cx).read(cx).has_real_subscription;
         let has_banner_url = self.profile.as_ref().is_some_and(|p| {
             p.get("backgroundImageUrl")
                 .and_then(Value::as_str)

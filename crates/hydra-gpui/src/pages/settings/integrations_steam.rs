@@ -431,7 +431,8 @@ fn disconnect(cx: &mut App) {
     });
     let (api, db) = (app::api(), app::db());
     let can_reconcile =
-        api.is_logged_in() && crate::services::library_sync::has_active_subscription();
+        // fork: the custom-artwork reconcile follows the real subscription
+        api.is_logged_in() && crate::services::library_sync::has_real_active_subscription();
     ui_thread::spawn(
         "steam-disconnect",
         move || disconnect_steam(&api, &db, true, can_reconcile),

@@ -705,7 +705,8 @@ impl GameAchievementsPage {
             &crate::services::prefs::get(),
             "showHiddenAchievementsDescription",
         );
-        let subscribed = crate::services::library_sync::has_active_subscription();
+        // fork: the points come from official Hydra
+        let subscribed = crate::services::library_sync::has_real_active_subscription();
         let search = self
             .search
             .as_ref()

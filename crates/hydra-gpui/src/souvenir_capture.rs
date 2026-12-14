@@ -81,7 +81,9 @@ pub fn capture(request: SouvenirRequest, current: &dyn Fn() -> bool) -> bool {
         return false;
     };
     let prefs = service.preferences();
-    if !souvenirs_enabled(&prefs) || !hydra_core::subscription::has_active_subscription(&service.db)
+    // fork: souvenirs are official Hydra's until their port
+    if !souvenirs_enabled(&prefs)
+        || !hydra_core::subscription::has_real_active_subscription(&service.db)
     {
         return false;
     }

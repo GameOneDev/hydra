@@ -1725,7 +1725,8 @@ impl SettingsPage {
             ("hideClassicsBookmark", "hide_classics_bookmark"),
             ("classicsUseHeroLayout", "classics_use_hero_layout"),
         ];
-        let subscribed = app::session(cx).read(cx).has_subscription;
+        // fork: the souvenir controls follow the real subscription
+        let subscribed = app::session(cx).read(cx).has_real_subscription;
         let souvenirs = pref_bool(&p, "enableAchievementSouvenirs");
         let screenshots = p
             .get("achievementScreenshotsPath")

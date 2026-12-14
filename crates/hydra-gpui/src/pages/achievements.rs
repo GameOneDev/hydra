@@ -966,7 +966,8 @@ impl Render for AchievementsPage {
         let (own_avatar, own_name, subscriber) = (
             session.avatar.clone(),
             SharedString::from(crate::app::collapse_spaces(&session.display_name)),
-            session.has_subscription,
+            // fork: compare and points come from official Hydra
+            session.has_real_subscription,
         );
         let show_hidden = crate::services::prefs::get()
             .get("showHiddenAchievementsDescription")

@@ -938,7 +938,8 @@ impl ProfilePage {
         // the recent achievements (the target's subscription; the own profile
         // reads its own unlocks; another user's waits for their profile's
         // `hasActiveSubscription`, see `bp-profile-user` above)
-        let subscribed = crate::services::library_sync::has_active_subscription();
+        // fork: the own achievements and souvenirs come from official Hydra
+        let subscribed = crate::services::library_sync::has_real_active_subscription();
         if own && subscribed {
             load_recent_achievements(target.clone(), true, generation);
         }
@@ -1105,7 +1106,8 @@ impl ProfilePage {
                 .map(remote_favorite)
         };
         let subscribed = if own {
-            crate::services::library_sync::has_active_subscription()
+            // fork: achievements and souvenirs come from official Hydra
+            crate::services::library_sync::has_real_active_subscription()
         } else {
             external.is_some_and(|p| {
                 p.get("hasActiveSubscription")

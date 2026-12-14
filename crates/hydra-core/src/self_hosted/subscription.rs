@@ -6,9 +6,9 @@
 //! the list is in [`super::subscription_gates`]).
 //!
 //! The marker is the object's own id, so it survives every store (`user`,
-//! `userDetails`, the session) with no extra state. The expiry is fixed: a
-//! moving one would undo the souvenir worker's pause de-duplication on every
-//! refresh.
+//! `userDetails`, the session) with no extra state. The expiry is fixed, so
+//! the stored user doesn't change on every refresh. (The souvenir worker
+//! ignores it: souvenirs follow the real subscription until their port.)
 
 use serde_json::{Value, json};
 

@@ -76,7 +76,11 @@ fn user_id(user: &Value) -> Option<String> {
 }
 
 fn subscription_expiry(user: &Value) -> Option<i64> {
+    // fork: souvenirs are official Hydra's until their port, so the
+    // self-hosted server's synthetic subscription isn't one here (nor its
+    // fixed expiry a pause stamp)
     user.get("subscription")
+        .filter(|s| !crate::self_hosted::subscription::is_synthetic(s))
         .and_then(|s| s.get("expiresAt"))
         .and_then(Value::as_str)
         .and_then(crate::library::parse_iso_millis)

@@ -36,7 +36,13 @@ fn text(user: &Value, key: &str) -> String {
 
 /// The Hydra Cloud section: the small lines and the button label.
 pub(crate) fn cloud_section(user: &Value) -> (Vec<SharedString>, SharedString) {
-    let subscription = user.get("subscription");
+    // fork: the official subscription, not the self-hosted server's synthetic one
+    let subscription = if hydra_core::subscription::is_self_hosted(user) {
+        user.get(hydra_core::self_hosted::subscription::REAL_KEY)
+            .filter(|s| !s.is_null())
+    } else {
+        user.get("subscription")
+    };
     let expires = subscription
         .and_then(|s| s.get("expiresAt"))
         .and_then(Value::as_str)

@@ -138,7 +138,11 @@ pub fn on_user_refreshed(user: &Value) {
         .and_then(|s| s.get("expiresAt"))
         .and_then(Value::as_str)
         .and_then(hydra_core::library::parse_iso_millis);
-    if id.is_empty() || !expires_at.is_some_and(|at| at > app::now_ms()) {
+    // fork: the synthetic subscription doesn't resume official souvenirs
+    if id.is_empty()
+        || !hydra_core::subscription::is_real_active(user)
+        || !expires_at.is_some_and(|at| at > app::now_ms())
+    {
         return;
     }
     std::thread::spawn(move || {

@@ -188,7 +188,8 @@ impl ProfilePage {
     /// Picks the avatar: animated pictures keep their frames for subscribers
     /// and become a still otherwise; then the crop.
     fn pick_avatar(&mut self, cx: &mut Context<Self>) {
-        let subscriber = app::session(cx).read(cx).has_subscription;
+        // fork: animated avatars are official Hydra's
+        let subscriber = app::session(cx).read(cx).has_real_subscription;
         // the dialog filter's name: "Image" (not translated)
         let label = "Image".to_string();
         let weak = cx.entity().downgrade();
@@ -542,7 +543,8 @@ impl ProfilePage {
         if self.edit.banner_uploading {
             return;
         }
-        if !app::session(cx).read(cx).has_subscription {
+        // fork: the banner is stored by official Hydra until its port
+        if !app::session(cx).read(cx).has_real_subscription {
             crate::hydra_cloud::show("customization");
             return;
         }

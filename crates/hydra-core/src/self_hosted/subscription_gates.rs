@@ -13,6 +13,10 @@ pub enum Needs {
     /// Only official Hydra provides it: `is_real_active` /
     /// `has_real_active_subscription`.
     Real,
+    /// The server will provide it, but the port isn't done (the flow still
+    /// runs against official Hydra), so the real subscription for now. The
+    /// port of the named capability switches the gate to the synthetic one.
+    RealUntilPorted(&'static str),
 }
 
 /// One reader: the file, the function or expression, and why.
@@ -78,6 +82,138 @@ pub const GATES: &[Gate] = &[
         reader: "labels_for / identity subscription",
         needs: Needs::Real,
         why: "the support identity must not call a self-hosted user a paying subscriber",
+    },
+    Gate {
+        file: "crates/hydra-gpui/src/pages/settings/account.rs",
+        reader: "cloud_section (selfHostedRealSubscription)",
+        needs: Needs::Real,
+        why: "the Hydra Cloud billing lines and button are official Hydra's",
+    },
+    Gate {
+        file: "crates/hydra-gpui/src/data.rs",
+        reader: "cached_user has_subscription (title-bar Hydra Cloud mark)",
+        needs: Needs::Real,
+        why: "the mark shows official Hydra Cloud membership; the server has its own pill",
+    },
+    Gate {
+        file: "crates/hydra-gpui/src/pages/profile/edit.rs",
+        reader: "pick_avatar subscriber",
+        needs: Needs::Real,
+        why: "animated avatars are stored by official Hydra (PATCH /profile)",
+    },
+    Gate {
+        file: "crates/hydra-gpui/src/pages/achievements.rs",
+        reader: "session.has_real_subscription (compare toggle, points)",
+        needs: Needs::Real,
+        why: "the comparison and points come from official Hydra",
+    },
+    Gate {
+        file: "crates/hydra-gpui/src/big_picture/pages/game_achievements/mod.rs",
+        reader: "subscribed (points)",
+        needs: Needs::Real,
+        why: "the points come from official Hydra",
+    },
+    Gate {
+        file: "crates/hydra-gpui/src/game/side_achievements.rs",
+        reader: "subscribed (achievements_not_sync warning)",
+        needs: Needs::RealUntilPorted("achievements"),
+        why: "achievement sync goes to official Hydra until the dual write",
+    },
+    Gate {
+        file: "crates/hydra-gpui/src/big_picture/pages/profile/mod.rs",
+        reader: "own subscribed (recent achievements, souvenirs)",
+        needs: Needs::RealUntilPorted("souvenirs"),
+        why: "the own achievements and souvenirs are read from official Hydra",
+    },
+    Gate {
+        file: "crates/hydra-gpui/src/pages/profile/edit.rs",
+        reader: "banner_clicked",
+        needs: Needs::RealUntilPorted("banners"),
+        why: "the background URL is saved by official PATCH /profile",
+    },
+    Gate {
+        file: "crates/hydra-gpui/src/pages/profile/hero.rs",
+        reader: "viewer_subscriber (banner button)",
+        needs: Needs::RealUntilPorted("banners"),
+        why: "as banner_clicked",
+    },
+    Gate {
+        file: "crates/hydra-gpui/src/services/library_sync.rs",
+        reader: "can_reconcile (custom-artwork reconcile)",
+        needs: Needs::RealUntilPorted("custom-artwork"),
+        why: "the reconcile reads official rows, which lack the server's artwork (a null would overwrite it)",
+    },
+    Gate {
+        file: "crates/hydra-gpui/src/services/steam_sync.rs",
+        reader: "can_reconcile",
+        needs: Needs::RealUntilPorted("custom-artwork"),
+        why: "as library_sync",
+    },
+    Gate {
+        file: "crates/hydra-gpui/src/pages/settings/integrations_steam.rs",
+        reader: "can_reconcile",
+        needs: Needs::RealUntilPorted("custom-artwork"),
+        why: "as library_sync",
+    },
+    Gate {
+        file: "crates/hydra-gpui/src/services/epic.rs",
+        reader: "has_subscription",
+        needs: Needs::RealUntilPorted("custom-artwork"),
+        why: "as library_sync",
+    },
+    Gate {
+        file: "crates/hydra-gpui/src/souvenir_capture.rs",
+        reader: "capture",
+        needs: Needs::RealUntilPorted("souvenirs"),
+        why: "souvenir uploads go to official Hydra until the port",
+    },
+    Gate {
+        file: "crates/hydra-emulators/src/souvenir_config.rs",
+        reader: "load_tracking",
+        needs: Needs::RealUntilPorted("souvenirs"),
+        why: "emulator souvenir capture",
+    },
+    Gate {
+        file: "crates/hydra-emulators/src/rpcs3_session_config.rs",
+        reader: "should_keep_borderless",
+        needs: Needs::RealUntilPorted("souvenirs"),
+        why: "RPCS3 souvenir capture",
+    },
+    Gate {
+        file: "crates/hydra-gpui/src/services/prefs.rs",
+        reader: "tracking_change",
+        needs: Needs::RealUntilPorted("souvenirs"),
+        why: "souvenir tracking",
+    },
+    Gate {
+        file: "crates/hydra-gpui/src/pages/settings/mod.rs",
+        reader: "content panel subscribed (souvenir controls)",
+        needs: Needs::RealUntilPorted("souvenirs"),
+        why: "souvenir settings",
+    },
+    Gate {
+        file: "crates/hydra-gpui/src/big_picture/pages/settings/mod.rs",
+        reader: "subscribed (content souvenir controls)",
+        needs: Needs::RealUntilPorted("souvenirs"),
+        why: "souvenir settings",
+    },
+    Gate {
+        file: "crates/hydra-gpui/src/screenshots/mod.rs",
+        reader: "has_active_subscription (Wayland souvenir share)",
+        needs: Needs::RealUntilPorted("souvenirs"),
+        why: "souvenir capture",
+    },
+    Gate {
+        file: "crates/hydra-core/src/souvenir_worker/host.rs",
+        reader: "subscription_expiry",
+        needs: Needs::RealUntilPorted("souvenirs"),
+        why: "the worker uploads to official Hydra; the synthetic fixed expiry would also stick paused records",
+    },
+    Gate {
+        file: "crates/hydra-gpui/src/souvenir_sync.rs",
+        reader: "on_user_refreshed",
+        needs: Needs::RealUntilPorted("souvenirs"),
+        why: "resumes official souvenir uploads",
     },
 ];
 

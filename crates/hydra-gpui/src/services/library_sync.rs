@@ -54,16 +54,20 @@ fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
     STATE.with(|s| f(&mut s.borrow_mut()))
 }
 
-/// Whether the cached user's subscription is active.
+/// Whether the cached user's subscription is active. Fork: through
+/// hydra-core, so the synthetic one counts only while a server is set up.
 pub fn has_active_subscription() -> bool {
-    subscription_active(app::user_details().as_ref())
+    app::user_details()
+        .as_ref()
+        .is_some_and(hydra_core::subscription::is_active)
 }
 
-fn subscription_active(user: Option<&Value>) -> bool {
-    user.and_then(|u| u.get("subscription"))
-        .and_then(|s| s.get("expiresAt"))
-        .and_then(sync::date_ms)
-        .is_some_and(|expires| expires > chrono::Utc::now().timestamp_millis())
+/// Fork: a real Hydra Cloud subscription (never the self-hosted server's
+/// synthetic one), for the features only official Hydra provides.
+pub fn has_real_active_subscription() -> bool {
+    app::user_details()
+        .as_ref()
+        .is_some_and(hydra_core::subscription::is_real_active)
 }
 
 /// Startup: the upload + merge and the download sources.
@@ -96,7 +100,7 @@ pub fn on_signed_in() {
                 return;
             }
             let subscribed = match &me {
-                Ok(user) => subscription_active(Some(user)),
+                Ok(user) => hydra_core::subscription::is_active(user),
                 Err(error) => {
                     log::error!("Failed to get logged user: {error}");
                     has_active_subscription()
@@ -235,7 +239,9 @@ fn start_plain_merge(generation: u64, waiters: Vec<Waiter>, _cx: &mut App) {
             },
         )
     });
-    let can_reconcile = api.is_logged_in() && has_active_subscription();
+    // fork: the custom-artwork reconcile reads official rows, which don't
+    // have the artwork a self-hosted server stores
+    let can_reconcile = api.is_logged_in() && has_real_active_subscription();
     ui_thread::spawn(
         "library-merge",
         move || merge_blocking(&db, &api, generation, can_reconcile, None),

@@ -924,10 +924,6 @@ pub fn cached_user(db: &Db) -> Option<User> {
     if name.is_empty() {
         return None;
     }
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or_default();
     Some(User {
         display_name: name,
         avatar_url: user
@@ -935,12 +931,8 @@ pub fn cached_user(db: &Db) -> Option<User> {
             .and_then(Value::as_str)
             .filter(|u| !u.is_empty())
             .map(str::to_string),
-        has_subscription: user
-            .get("subscription")
-            .and_then(|s| s.get("expiresAt"))
-            .and_then(Value::as_str)
-            .and_then(library::parse_iso_millis)
-            .is_some_and(|expires| expires > now),
+        // fork: the Hydra Cloud mark is official Hydra's membership
+        has_subscription: hydra_core::subscription::is_real_active(&user),
     })
 }
 

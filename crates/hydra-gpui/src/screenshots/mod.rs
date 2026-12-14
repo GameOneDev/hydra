@@ -105,18 +105,10 @@ impl Service {
             .and_then(|token| logic::user_id_from_token(&token))
     }
 
-    /// An active subscription: subscription.expiresAt in the future.
+    /// An active subscription: subscription.expiresAt in the future. Fork:
+    /// only souvenir capture reads it, so the real subscription.
     pub fn has_active_subscription(&self) -> bool {
-        self.db
-            .get_in::<String>(keys::LOCAL_STORAGE, "userDetails")
-            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-            .and_then(|user| {
-                user.get("subscription")?
-                    .get("expiresAt")?
-                    .as_str()
-                    .and_then(hydra_core::library::parse_iso_millis)
-            })
-            .is_some_and(|expires| expires > now_ms())
+        hydra_core::subscription::has_real_active_subscription(&self.db)
     }
 
     /// Fork: a real Hydra Cloud subscription, for the CLOUD upload tier

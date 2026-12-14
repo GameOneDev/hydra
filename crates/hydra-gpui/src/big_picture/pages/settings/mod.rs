@@ -329,7 +329,8 @@ impl SettingsPage {
         // an active subscription (the Content tab's souvenirs)
         let subscribed = {
             let session = crate::app::session(cx).read(cx);
-            session.signed_in && session.has_subscription
+            // fork: only the souvenir controls read it (real subscription)
+            session.signed_in && session.has_real_subscription
         };
         let tabs_el = Tabs::new(
             "settings-page-tabs",

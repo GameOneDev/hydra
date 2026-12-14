@@ -358,7 +358,8 @@ pub fn load_tracking(db: &Db) -> Tracking {
     };
     resolve_tracking(
         &prefs,
-        hydra_core::subscription::has_active_subscription(db),
+        // fork: souvenirs are official Hydra's until their port
+        hydra_core::subscription::has_real_active_subscription(db),
         platform(),
     )
 }

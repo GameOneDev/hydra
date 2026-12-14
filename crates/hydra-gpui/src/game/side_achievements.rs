@@ -64,7 +64,8 @@ impl GamePage {
         let session = crate::app::session(cx).read(cx);
         // until the session loads, a stored login counts as signed in
         let signed_in = session.signed_in || (!session.loaded && self.api.is_logged_in());
-        let subscribed = session.has_subscription;
+        // fork: achievement sync to Hydra Cloud is official Hydra's
+        let subscribed = session.has_real_subscription;
         let shop = self.route.shop.clone();
         let count = self.achievements.as_ref().map_or(0, Vec::len);
         let ra_banner = crate::components::ra_connect::wanted(&shop, self.ra_game_id);
