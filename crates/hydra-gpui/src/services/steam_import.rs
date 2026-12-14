@@ -27,14 +27,14 @@ pub fn is_importing() -> bool {
 /// Once after the library's start: links the v4 games, then their
 /// follow-ups (achievements, the "environment-changed" cloud sync).
 pub fn startup() {
-    let db = app::db();
+    let (db, api) = (app::db(), app::api());
     hydra_core::steam_local_playtime::install(db.clone(), || {
         ui_thread::invoke(crate::shell::reload_library)
     });
     let spawned = std::thread::Builder::new()
         .name("steam-import-link".into())
         .spawn(move || {
-            let linked = hydra_core::steam_import::link_detected(&db);
+            let linked = hydra_core::steam_import::link_detected(&db, &api);
             // Steam's count of the games it manages (reloads the library
             // when it changed)
             hydra_core::steam_local_playtime::refresh();
@@ -117,6 +117,14 @@ pub fn import(cx: &mut App) {
                     tr_with(
                         "library.import_steam_games_success",
                         &[("count", (added as i64).into())],
+                    ),
+                    cx,
+                );
+            } else if imported.failed > 0 {
+                toast::warning(
+                    tr_with(
+                        "library.import_steam_games_failed",
+                        &[("count", (imported.failed as i64).into())],
                     ),
                     cx,
                 );

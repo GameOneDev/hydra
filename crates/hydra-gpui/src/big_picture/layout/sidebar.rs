@@ -190,6 +190,7 @@ fn is_playable(game: &LibraryGame) -> bool {
             .is_some_and(|d| !d.is_empty());
     }
     game.str("executablePath").is_some_and(|p| !p.is_empty())
+        || hydra_core::steam_import::launches_through_steam(&game.0) // fork
 }
 
 /// The games `filter` keeps: indexes into `games`.

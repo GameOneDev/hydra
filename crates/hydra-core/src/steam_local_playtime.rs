@@ -331,7 +331,8 @@ type Listener = Arc<dyn Fn() + Send + Sync>;
 static DB: OnceLock<Arc<Db>> = OnceLock::new();
 static LISTENER: OnceLock<Listener> = OnceLock::new();
 /// A re-read is waiting (one at a time).
-static REREADING: Mutex<bool> = Mutex::new(false);
+/// (a re-read thread is waiting, a game closed while it waited)
+static REREADING: Mutex<(bool, bool)> = Mutex::new((false, false));
 
 /// The app's database, and what to call when a read changed the library.
 pub fn install(db: Arc<Db>, on_change: impl Fn() + Send + Sync + 'static) {
@@ -365,23 +366,31 @@ pub fn on_game_closed(game: &Obj) {
         return;
     }
     {
-        let mut waiting = REREADING.lock().unwrap_or_else(|e| e.into_inner());
-        if *waiting {
+        let mut state = REREADING.lock().unwrap_or_else(|e| e.into_inner());
+        if state.0 {
+            // the waiting thread reads again, timed from this close
+            state.1 = true;
             return;
         }
-        *waiting = true;
+        *state = (true, false);
     }
     let spawned = std::thread::Builder::new()
         .name("steam-local-playtime".into())
         .spawn(|| {
-            for wait in REREADS {
-                std::thread::sleep(wait);
-                refresh();
+            loop {
+                for wait in REREADS {
+                    std::thread::sleep(wait);
+                    refresh();
+                }
+                let mut state = REREADING.lock().unwrap_or_else(|e| e.into_inner());
+                if !std::mem::take(&mut state.1) {
+                    state.0 = false;
+                    break;
+                }
             }
-            *REREADING.lock().unwrap_or_else(|e| e.into_inner()) = false;
         });
     if let Err(error) = spawned {
-        *REREADING.lock().unwrap_or_else(|e| e.into_inner()) = false;
+        *REREADING.lock().unwrap_or_else(|e| e.into_inner()) = (false, false);
         log::warn!(target: "steam-playtime", "re-read: {error}");
     }
 }

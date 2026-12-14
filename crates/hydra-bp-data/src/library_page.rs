@@ -236,7 +236,7 @@ pub fn is_playable(game: &LibraryGame) -> bool {
             .and_then(Value::as_array)
             .is_some_and(|discs| !discs.is_empty());
     }
-    game.flag("executablePath")
+    game.flag("executablePath") || hydra_core::steam_import::launches_through_steam(&game.0) // fork
 }
 
 pub fn matches_secondary_filter(game: &LibraryGame, filter: SecondaryFilter) -> bool {

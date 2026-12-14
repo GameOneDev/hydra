@@ -62,6 +62,36 @@ pub fn launches_through_steam(game: &Obj) -> bool {
         && text(game, "objectId").is_some_and(steam_apps::is_valid_app_id)
 }
 
+/// For the library row of `game`: whether its marker goes, so the row
+/// reads as upstream's would. It goes when the stored executable was found
+/// gone (Steam uninstalled or moved the game, and the stale path would fail
+/// the launch), and when a game without one isn't installed in any Steam
+/// library (`steam://` would only offer Steam's install dialog).
+/// `libraries` is the row builder's lazily detected list.
+pub fn row_loses_marker(
+    game: &Obj,
+    executable_gone: bool,
+    libraries: &mut Option<Vec<PathBuf>>,
+) -> bool {
+    if !is_marked(game) {
+        return false;
+    }
+    if executable_gone {
+        return true;
+    }
+    if text(game, "executablePath").is_some() {
+        return false;
+    }
+    let libraries = libraries.get_or_insert_with(|| {
+        steam_apps::steam_location()
+            .map(|steam| steam_apps::library_folders(&steam))
+            .unwrap_or_default()
+    });
+    text(game, "objectId")
+        .and_then(|id| steam_apps::find_installed_app(id, libraries))
+        .is_none()
+}
+
 /// The URL that plays a [`launches_through_steam`] game.
 pub fn launch_url(game: &Obj) -> Option<String> {
     launches_through_steam(game)
@@ -147,12 +177,13 @@ fn found(game: &Obj, object_id: &str, executable: &str) -> FoundGame {
     }
 }
 
-/// Marks the record and sets `executable` unless it has one (a user's
-/// choice is never overwritten). Some(the record) when it changed.
-fn mark_and_link(db: &Db, key: &str, executable: Option<&str>) -> Option<Obj> {
+/// Marks the record (when `mark`) and sets `executable` unless it has one
+/// (a user's choice is never overwritten). Some(the record) when it
+/// changed.
+fn mark_and_link(db: &Db, key: &str, executable: Option<&str>, mark: bool) -> Option<Obj> {
     let mut changed = false;
     let record = library_actions::update_game_record(db, key, |game| {
-        if !flag(game, MARKER) {
+        if mark && !flag(game, MARKER) {
             game.insert(MARKER.into(), json!(true));
             changed = true;
         }
@@ -198,7 +229,7 @@ pub fn link_launch_through_steam(db: &Db, libraries: &[PathBuf], resolve: &dyn R
             continue;
         };
         let executable = executable.to_string_lossy().into_owned();
-        if mark_and_link(db, &key, Some(&executable)).is_some() {
+        if mark_and_link(db, &key, Some(&executable), true).is_some() {
             log::info!(target: "steam-import", "Linked {object_id} (launchThroughSteam): {executable}");
             result.linked.push(found(&game, &object_id, &executable));
         }
@@ -253,11 +284,22 @@ pub fn import_installed(
         let existing: Option<Obj> = db.get_in(keys::GAMES, &key);
         match existing {
             Some(game) if !flag(&game, "isDeleted") => {
-                // a game the user linked already is left as it is
-                if text(&game, "executablePath").is_some() {
+                // a game the user linked already is left as it is, and one
+                // with an active Steam import is `steam_link`'s
+                if text(&game, "executablePath").is_some() || flag(&game, "hasActiveSteamImport") {
                     continue;
                 }
-                if let Some(record) = mark_and_link(db, &key, executable.as_deref()) {
+                // Hydra counted this game's sessions: Steam's own total
+                // (the marker's playtime) would count them again, so with
+                // an executable it stays upstream's (Hydra counts, v5
+                // launches it through Steam). Without one it needs the
+                // marker to play.
+                let counted = game
+                    .get("playTimeInMilliseconds")
+                    .and_then(Value::as_f64)
+                    .is_some_and(|t| t > 0.0);
+                let mark = executable.is_none() || !counted;
+                if let Some(record) = mark_and_link(db, &key, executable.as_deref(), mark) {
                     let path = text(&record, "executablePath").unwrap_or_default();
                     result.linked.push(found(&record, object_id, path));
                 }
@@ -304,6 +346,8 @@ pub fn import_detected(db: &Db, api: &HydraApi) -> Imported {
         .into_iter()
         .map(|app| app.app_id)
         .collect();
+    // the catalogue fallback reads the executables store: fill it first
+    executables::ensure_games(api, ids.iter().map(String::as_str), false);
     let resolver = SteamResolver::new(&paths, ids);
     let mut imported = import_installed(db, api, &paths.libraries, &resolver);
     let linked = link_launch_through_steam(db, &paths.libraries, &resolver);
@@ -313,7 +357,7 @@ pub fn import_detected(db: &Db, api: &HydraApi) -> Imported {
 
 /// [`link_launch_through_steam`] with Steam's own folders and app info
 /// (the startup pass).
-pub fn link_detected(db: &Db) -> Linked {
+pub fn link_detected(db: &Db, api: &HydraApi) -> Linked {
     let paths = SteamPaths::detect();
     let ids: HashSet<String> = db
         .entries::<Obj>(keys::GAMES)
@@ -325,6 +369,9 @@ pub fn link_detected(db: &Db) -> Linked {
     if ids.is_empty() || paths.libraries.is_empty() {
         return Linked::default();
     }
+    // the catalogue fallback reads the executables store, which the
+    // library sync may not have filled yet
+    executables::ensure_games(api, ids.iter().map(String::as_str), false);
     let resolver = SteamResolver::new(&paths, ids);
     link_launch_through_steam(db, &paths.libraries, &resolver)
 }
@@ -468,6 +515,9 @@ mod tests {
             ("400", "Updating", "upd", 2, true),
             ("1493710", "Proton Experimental", "proton", 4, false),
             ("500", "Typed tool", "tool", 4, false),
+            ("600", "Account import", "account", 4, true),
+            ("700", "Played", "played", 4, true),
+            ("800", "Played, no exe", "playednoexe", 4, false),
         ]);
         let db = db();
         put(
@@ -485,13 +535,26 @@ mod tests {
             "300",
             json!({ "shop": "steam", "objectId": "300", "isDeleted": false, "executablePath": "/x.exe" }),
         );
+        put(
+            &db,
+            "600",
+            json!({ "shop": "steam", "objectId": "600", "isDeleted": false, "hasActiveSteamImport": true }),
+        );
+        for id in ["700", "800"] {
+            put(
+                &db,
+                id,
+                json!({ "shop": "steam", "objectId": id, "isDeleted": false, "playTimeInMilliseconds": 3_600_000 }),
+            );
+        }
         let api = HydraApi::for_tests("http://127.0.0.1:9", "importer");
         let mut resolver = fixture();
         resolver.kinds.insert("500".into(), "tool".into());
         let result = import_installed(&db, &api, &[lib], &resolver);
-        // 100, 200, 300 (400 isn't fully installed; the tools are left out)
-        assert_eq!(result.total, 3, "{result:?}");
-        assert_eq!(result.linked.len(), 2, "{result:?}");
+        // 100, 200, 300, 600, 700, 800 (400 isn't fully installed; the
+        // tools are left out)
+        assert_eq!(result.total, 6, "{result:?}");
+        assert_eq!(result.linked.len(), 4, "{result:?}");
         assert!(result.added.is_empty());
         let game = get(&db, "100");
         assert!(flag(&game, MARKER));
@@ -501,6 +564,57 @@ mod tests {
         let mine = get(&db, "300");
         assert_eq!(text(&mine, "executablePath"), Some("/x.exe"));
         assert!(!flag(&mine, MARKER));
+        // a game of the Steam account import is steam_link's
+        let account = get(&db, "600");
+        assert!(!flag(&account, MARKER));
+        assert!(text(&account, "executablePath").is_none());
+        // Hydra counted its time: linked, unmarked (Steam's total would
+        // count those sessions again), unless it needs the marker to play
+        let played = get(&db, "700");
+        assert!(text(&played, "executablePath").is_some());
+        assert!(!flag(&played, MARKER));
+        assert!(launches_through_steam(&get(&db, "800")));
+    }
+
+    #[test]
+    fn a_row_loses_the_marker_once_steam_cant_play_the_game() {
+        let (_l, lib) = library(&[("70", "Installed", "installed", 4, false)]);
+        let game = |v: Value| v.as_object().unwrap().clone();
+        let marked =
+            |id: &str| json!({ "shop": "steam", "objectId": id, "launchThroughSteam": true });
+        let libraries = || Some(vec![lib.clone()]);
+        // installed in Steam, no executable: keeps playing through steam://
+        assert!(!row_loses_marker(
+            &game(marked("70")),
+            false,
+            &mut libraries()
+        ));
+        // Steam doesn't have it (uninstalled, or no Steam at all)
+        assert!(row_loses_marker(
+            &game(marked("80")),
+            false,
+            &mut libraries()
+        ));
+        assert!(row_loses_marker(
+            &game(marked("70")),
+            false,
+            &mut Some(Vec::new())
+        ));
+        // its executable was found gone: the stale path would fail the launch
+        let mut linked = marked("70");
+        linked["executablePath"] = json!("/gone/game.exe");
+        assert!(row_loses_marker(
+            &game(linked.clone()),
+            true,
+            &mut libraries()
+        ));
+        assert!(!row_loses_marker(&game(linked), false, &mut libraries()));
+        // an unmarked game is upstream's
+        assert!(!row_loses_marker(
+            &game(json!({ "shop": "steam", "objectId": "80" })),
+            true,
+            &mut libraries()
+        ));
     }
 
     #[test]

@@ -2814,6 +2814,7 @@
     "import_steam_games_up_to_date": "Your Steam games are already in your library",
     "import_steam_games_none_found": "No installed Steam games were found",
     "import_steam_games_scan_running": "Wait for the game scan to finish",
+    "import_steam_games_failed": "{{count}} Steam games couldn't be added. Check your connection and try again",
     "library": "Library",
     "hidden_games": "Concealed games",
     "hidden_from_others_tooltip": "Only you can see this game on your profile and in your library.",

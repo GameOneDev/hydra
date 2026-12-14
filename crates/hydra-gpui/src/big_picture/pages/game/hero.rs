@@ -332,7 +332,10 @@ fn actions(props: &HeroProps, dominant: Option<Rgba>, window: &mut Window) -> An
             None,
             options_button(show_favorite),
         )
-    } else if game.and_then(|g| g.str("executablePath")).is_some() || is_playable_classics {
+    } else if game.and_then(|g| g.str("executablePath")).is_some()
+        || game.is_some_and(|g| hydra_core::steam_import::launches_through_steam(&g.0)) // fork
+        || is_playable_classics
+    {
         let mut launch = Button::new(ids::HERO_PRIMARY_ACTION_ID, exact("Launch Game"))
             .icon("play-fill", 24.)
             .on_click(play_handler)

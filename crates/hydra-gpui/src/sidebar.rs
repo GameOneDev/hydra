@@ -1763,6 +1763,7 @@ impl Sidebar {
         };
         let classics = game.shop() == "launchbox";
         let can_play = game.executable_path().is_some_and(|p| !p.is_empty())
+            || hydra_core::steam_import::launches_through_steam(&game.0) // fork
             || (classics
                 && game
                     .get("discs")

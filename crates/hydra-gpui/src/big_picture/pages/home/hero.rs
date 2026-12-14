@@ -146,8 +146,7 @@ fn content(
     let in_library = props.library_game.is_some();
     let has_executable = props
         .library_game
-        .and_then(|g| g.str("executablePath"))
-        .is_some_and(|p| !p.is_empty());
+        .is_some_and(hydra_bp_data::library_page::is_playable); // fork: Classics discs and steam://
     let second_id = if in_library {
         DOWNLOAD_ID
     } else {

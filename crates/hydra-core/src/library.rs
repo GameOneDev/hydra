@@ -361,6 +361,9 @@ pub fn load_library(
         if executable_gone {
             row.set("executablePath", Value::Null);
         }
+        if crate::steam_import::row_loses_marker(&game, executable_gone, &mut steam_libraries) {
+            row.set(crate::steam_import::MARKER, Value::Bool(false)); // fork
+        }
         row.set_opt("installerSizeInBytes", installer_size);
         row.set_opt("installedSizeInBytes", installed_size.or(Some(Value::Null)));
         row.set(
