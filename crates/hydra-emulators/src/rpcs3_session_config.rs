@@ -462,8 +462,8 @@ fn should_keep_borderless(db: &Db) -> bool {
     };
     let tracking = souvenir_config::resolve_tracking(
         &prefs,
-        // fork: souvenirs are official Hydra's until their port
-        hydra_core::subscription::has_real_active_subscription(db),
+        // fork: a real subscription, or a self-hosted server taking souvenirs
+        hydra_core::self_hosted::souvenirs::has_subscription(db),
         souvenir_config::platform(),
     );
     souvenir_config::needs_overlay_visibility(&prefs, tracking)

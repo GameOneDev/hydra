@@ -1126,7 +1126,7 @@ impl ProfilePage {
                 .map(remote_favorite)
         };
         let subscribed = if own {
-            // fork: achievements and souvenirs come from official Hydra
+            // fork: official's recent achievements for a real subscriber
             crate::services::library_sync::has_real_active_subscription()
         } else {
             external.is_some_and(|p| {
@@ -1134,6 +1134,17 @@ impl ProfilePage {
                     .and_then(Value::as_bool)
                     .unwrap_or(false)
             })
+        };
+        // fork: the own souvenirs: a real subscription, or a self-hosted
+        // server taking them
+        let souvenirs_subscribed = if own {
+            crate::app::session(cx)
+                .read(cx)
+                .details
+                .as_ref()
+                .is_some_and(hydra_core::self_hosted::souvenirs::allows)
+        } else {
+            subscribed
         };
         // fork: the custom artwork (stored on the self-hosted server) follows
         // the synthetic subscription for the own profile; another user's
@@ -1203,7 +1214,7 @@ impl ProfilePage {
                 .and_then(|s| text(s, "hiddenReason"))
                 .is_some(),
             own,
-            subscribed,
+            subscribed: souvenirs_subscribed, // fork
             items: data
                 .souvenirs
                 .as_ref()
@@ -1316,7 +1327,7 @@ impl ProfilePage {
         };
         // the first souvenir focus: the sync status's action when the own
         // queue has issues, else the first souvenir card
-        let sync_action = (own && subscribed)
+        let sync_action = (own && souvenirs_subscribed) // fork
             .then(crate::souvenir_sync::bp_state)
             .filter(|s| s.status.total() > 0)
             .map(|s| sections::souvenir_sync_action_id(&s.status).to_string());

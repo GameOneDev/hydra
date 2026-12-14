@@ -90,10 +90,13 @@ fn under(path: &str, prefix: &str) -> bool {
 /// and to official Hydra otherwise. `ServerOnly` rows are the fork's own
 /// paths: never sent to official Hydra.
 ///
-/// Not here: souvenirs and the user's own achievement list (the server learns
-/// of unlocks only from `PUT /profile/games/achievements`, which official
-/// Hydra must keep getting, so those are mirrored to both hosts with
-/// [`with_target`]), and the profile background upload (official's for a
+/// Not here: the user's own achievement list (the server learns of unlocks
+/// only from `PUT /profile/games/achievements`, which official Hydra must
+/// keep getting, so those are mirrored to both hosts with [`with_target`]);
+/// souvenirs ([`super::souvenirs`]: the upload host needs the real
+/// subscription, which the state can't see, a profile's list is read from
+/// both, and a souvenir's writes follow the host that listed it, chosen in
+/// `route_request`); and the profile background upload (official's for a
 /// real subscriber; [`super::banner`] sends it to the server with
 /// [`with_target`] otherwise).
 fn rule(path: &str) -> Option<Need> {
@@ -479,8 +482,9 @@ mod tests {
     }
 
     #[test]
-    fn half_ported_features_stay_official() {
-        // the server can't finish these flows alone yet (see `rule`)
+    fn the_table_leaves_souvenirs_and_banner_uploads_to_their_modules() {
+        // decided outside the table (see `rule`): the table alone says
+        // official
         let state = everything();
         for (method, path) in [
             ("post", "/presigned-urls/achievement-image"),

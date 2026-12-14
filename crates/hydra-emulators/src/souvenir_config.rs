@@ -358,8 +358,8 @@ pub fn load_tracking(db: &Db) -> Tracking {
     };
     resolve_tracking(
         &prefs,
-        // fork: souvenirs are official Hydra's until their port
-        hydra_core::subscription::has_real_active_subscription(db),
+        // fork: a real subscription, or a self-hosted server taking souvenirs
+        hydra_core::self_hosted::souvenirs::has_subscription(db),
         platform(),
     )
 }

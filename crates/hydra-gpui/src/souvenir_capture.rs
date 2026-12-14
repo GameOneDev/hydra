@@ -81,9 +81,9 @@ pub fn capture(request: SouvenirRequest, current: &dyn Fn() -> bool) -> bool {
         return false;
     };
     let prefs = service.preferences();
-    // fork: souvenirs are official Hydra's until their port
+    // fork: a real subscription, or a self-hosted server taking souvenirs
     if !souvenirs_enabled(&prefs)
-        || !hydra_core::subscription::has_real_active_subscription(&service.db)
+        || !hydra_core::self_hosted::souvenirs::has_subscription(&service.db)
     {
         return false;
     }

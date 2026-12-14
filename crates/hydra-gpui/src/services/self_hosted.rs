@@ -279,6 +279,19 @@ pub fn stores_v2(shop: &str, object_id: &str) -> bool {
 
 /// The hooks the ported features need on a change of server or features.
 fn register_hooks(cx: &mut App) {
+    // a server now taking souvenirs (a new one included): the account's
+    // visibility goes to it and paused uploads resume (the gates read it
+    // live; emulator tracking is read at each launch)
+    on_server_change(cx, |change, cx| {
+        if !change.appeared.contains(self_hosted::souvenirs::FEATURE) {
+            return;
+        }
+        if let Some(user) = app::user_details().filter(|_| app::api().is_logged_in()) {
+            self_hosted::souvenirs::mirror_visibility(app::api(), &user);
+            crate::souvenir_sync::on_user_refreshed(&user);
+        }
+        cx.refresh_windows();
+    });
     // the achievement resets the server hasn't got yet go again
     on_server_change(cx, |change, _| {
         if change.url_changed || change.appeared.contains(self_hosted::mirror::FEATURE) {

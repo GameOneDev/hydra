@@ -329,8 +329,13 @@ impl SettingsPage {
         // an active subscription (the Content tab's souvenirs)
         let subscribed = {
             let session = crate::app::session(cx).read(cx);
-            // fork: only the souvenir controls read it (real subscription)
-            session.signed_in && session.has_real_subscription
+            // fork: only the souvenir controls read it (a real subscription,
+            // or a self-hosted server taking souvenirs)
+            session.signed_in
+                && hydra_core::self_hosted::souvenirs::allows_session(
+                    session.has_real_subscription,
+                    session.has_subscription,
+                )
         };
         let tabs_el = Tabs::new(
             "settings-page-tabs",

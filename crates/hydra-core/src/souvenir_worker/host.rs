@@ -76,9 +76,9 @@ fn user_id(user: &Value) -> Option<String> {
 }
 
 fn subscription_expiry(user: &Value) -> Option<i64> {
-    // fork: souvenirs are official Hydra's until their port, so the
-    // self-hosted server's synthetic subscription isn't one here (nor its
-    // fixed expiry a pause stamp)
+    // fork: the synthetic subscription's fixed expiry isn't a pause stamp:
+    // a souvenir paused under it is resumed by the next refresh
+    // (self_hosted::souvenirs::allows)
     user.get("subscription")
         .filter(|s| !crate::self_hosted::subscription::is_synthetic(s))
         .and_then(|s| s.get("expiresAt"))
@@ -151,7 +151,9 @@ impl Host for ApiHost {
             .get("/profile/me", &crate::api::me_query(), Options::default())
             .map_err(|e| log::error!(target: "achievements", "souvenir retry: profile/me: {e}"))
             .ok()?;
-        let active = subscription_expiry(&user).is_some_and(|at| at > now_ms());
+        // fork: or a self-hosted server taking souvenirs
+        let active = subscription_expiry(&user).is_some_and(|at| at > now_ms())
+            || crate::self_hosted::souvenirs::allows(&user);
         Some((user_id(&user)?, active))
     }
 
@@ -211,12 +213,8 @@ impl Host for ApiHost {
                 "expiresAt": null,
             }));
         }
-        self.api
-            .post(
-                "/presigned-urls/achievement-image",
-                body,
-                Options::default(),
-            )
+        // fork: the self-hosted server's when it takes souvenirs
+        crate::self_hosted::souvenirs::authorize(&self.api, &self.db, body)
             .map_err(SouvenirError::from)
     }
 
@@ -263,16 +261,18 @@ impl Host for ApiHost {
             *generation =
                 Some(crate::achievement_store::memory().reset_generation(shop, object_id));
         }
-        self.api
-            .put(
-                "/profile/games/achievements",
-                body,
-                Options {
-                    needs_auth: true,
-                    timeout: Some(SYNC_REQUEST_TIMEOUT),
-                },
-            )
-            .map_err(SouvenirError::from)
+        // fork: the souvenir to the self-hosted server when it takes them
+        crate::self_hosted::souvenirs::synchronize(
+            &self.api,
+            &self.db,
+            game_key,
+            body,
+            Options {
+                needs_auth: true,
+                timeout: Some(SYNC_REQUEST_TIMEOUT),
+            },
+        )
+        .map_err(SouvenirError::from)
     }
 
     fn synced(&self, response: &Value) {

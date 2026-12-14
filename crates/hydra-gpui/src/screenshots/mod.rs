@@ -106,9 +106,10 @@ impl Service {
     }
 
     /// An active subscription: subscription.expiresAt in the future. Fork:
-    /// only souvenir capture reads it, so the real subscription.
+    /// only souvenir capture reads it: a real subscription, or a self-hosted
+    /// server taking souvenirs.
     pub fn has_active_subscription(&self) -> bool {
-        hydra_core::subscription::has_real_active_subscription(&self.db)
+        hydra_core::self_hosted::souvenirs::has_subscription(&self.db)
     }
 
     /// Fork: a real Hydra Cloud subscription, for the CLOUD upload tier

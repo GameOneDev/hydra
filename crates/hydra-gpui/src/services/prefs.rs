@@ -175,8 +175,14 @@ fn apply(patch: Map<String, Value>, removed: &[&str], cx: &mut App) -> Map<Strin
         let change = souvenirs::tracking_change(
             &changed,
             &merged,
-            // fork: souvenir tracking follows the real subscription
-            app::session(cx).read(cx).has_real_subscription,
+            // fork: a real subscription, or a self-hosted server taking souvenirs
+            {
+                let session = app::session(cx).read(cx);
+                hydra_core::self_hosted::souvenirs::allows_session(
+                    session.has_real_subscription,
+                    session.has_subscription,
+                )
+            },
             souvenirs::platform(),
         );
         if change != souvenirs::TrackingChange::None {

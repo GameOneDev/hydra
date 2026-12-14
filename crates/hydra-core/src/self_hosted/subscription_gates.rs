@@ -19,7 +19,8 @@ pub enum Needs {
     RealUntilPorted(&'static str),
     /// The real subscription, or the synthetic one when the server offers
     /// the named capability (`self_hosted::offers`): the feature works
-    /// against either.
+    /// against either. (Not the synthetic subscription alone: it is on for
+    /// any set-up server, one lacking the capability included.)
     RealOrServer(&'static str),
 }
 
@@ -131,9 +132,9 @@ pub const GATES: &[Gate] = &[
     },
     Gate {
         file: "crates/hydra-gpui/src/big_picture/pages/profile/mod.rs",
-        reader: "own subscribed (souvenirs)",
-        needs: Needs::RealUntilPorted("souvenirs"),
-        why: "the own souvenirs are read from official Hydra",
+        reader: "own souvenirs_subscribed (souvenir section, sync action)",
+        needs: Needs::RealOrServer("souvenirs"),
+        why: "the own souvenirs are listed from the server first (self_hosted::souvenirs::list)",
     },
     Gate {
         file: "crates/hydra-gpui/src/pages/profile/edit.rs",
@@ -179,63 +180,69 @@ pub const GATES: &[Gate] = &[
     },
     Gate {
         file: "crates/hydra-gpui/src/pages/profile/souvenirs.rs",
-        reader: "subscribed (cloud empty state, upload banner)",
-        needs: Needs::RealUntilPorted("souvenirs"),
-        why: "the own souvenirs are listed from official Hydra until the port",
+        reader: "subscribed || own_souvenirs_gate (cloud empty state, upload banner)",
+        needs: Needs::RealOrServer("souvenirs"),
+        why: "the own souvenirs are listed from the server first (self_hosted::souvenirs::list)",
     },
     Gate {
         file: "crates/hydra-gpui/src/souvenir_capture.rs",
-        reader: "capture",
-        needs: Needs::RealUntilPorted("souvenirs"),
-        why: "souvenir uploads go to official Hydra until the port",
+        reader: "capture (souvenirs::has_subscription)",
+        needs: Needs::RealOrServer("souvenirs"),
+        why: "a real subscription, or a server offering souvenirs (self_hosted::souvenirs::allows): uploads go to the server then",
     },
     Gate {
         file: "crates/hydra-emulators/src/souvenir_config.rs",
-        reader: "load_tracking",
-        needs: Needs::RealUntilPorted("souvenirs"),
-        why: "emulator souvenir capture",
+        reader: "load_tracking (souvenirs::has_subscription)",
+        needs: Needs::RealOrServer("souvenirs"),
+        why: "emulator souvenir capture: a real subscription, or a server offering souvenirs (self_hosted::souvenirs::allows): uploads go to the server then",
     },
     Gate {
         file: "crates/hydra-emulators/src/rpcs3_session_config.rs",
-        reader: "should_keep_borderless",
-        needs: Needs::RealUntilPorted("souvenirs"),
-        why: "RPCS3 souvenir capture",
+        reader: "should_keep_borderless (souvenirs::has_subscription)",
+        needs: Needs::RealOrServer("souvenirs"),
+        why: "RPCS3 souvenir capture: a real subscription, or a server offering souvenirs (self_hosted::souvenirs::allows): uploads go to the server then",
     },
     Gate {
         file: "crates/hydra-gpui/src/services/prefs.rs",
-        reader: "tracking_change",
-        needs: Needs::RealUntilPorted("souvenirs"),
-        why: "souvenir tracking",
+        reader: "tracking_change (souvenirs::allows_session)",
+        needs: Needs::RealOrServer("souvenirs"),
+        why: "souvenir tracking: a real subscription, or a server offering souvenirs (self_hosted::souvenirs::allows): uploads go to the server then",
     },
     Gate {
         file: "crates/hydra-gpui/src/pages/settings/mod.rs",
-        reader: "content panel subscribed (souvenir controls)",
-        needs: Needs::RealUntilPorted("souvenirs"),
-        why: "souvenir settings",
+        reader: "content panel subscribed (souvenirs::allows_session)",
+        needs: Needs::RealOrServer("souvenirs"),
+        why: "souvenir settings: a real subscription, or a server offering souvenirs (self_hosted::souvenirs::allows): uploads go to the server then",
     },
     Gate {
         file: "crates/hydra-gpui/src/big_picture/pages/settings/mod.rs",
-        reader: "subscribed (content souvenir controls)",
-        needs: Needs::RealUntilPorted("souvenirs"),
-        why: "souvenir settings",
+        reader: "subscribed (souvenirs::allows_session)",
+        needs: Needs::RealOrServer("souvenirs"),
+        why: "souvenir settings: a real subscription, or a server offering souvenirs (self_hosted::souvenirs::allows): uploads go to the server then",
     },
     Gate {
         file: "crates/hydra-gpui/src/screenshots/mod.rs",
         reader: "has_active_subscription (Wayland souvenir share)",
-        needs: Needs::RealUntilPorted("souvenirs"),
-        why: "souvenir capture",
+        needs: Needs::RealOrServer("souvenirs"),
+        why: "souvenir capture: a real subscription, or a server offering souvenirs (self_hosted::souvenirs::allows): uploads go to the server then",
     },
     Gate {
         file: "crates/hydra-core/src/souvenir_worker/host.rs",
-        reader: "subscription_expiry",
-        needs: Needs::RealUntilPorted("souvenirs"),
-        why: "the worker uploads to official Hydra; the synthetic fixed expiry would also stick paused records",
+        reader: "refresh_user active (souvenirs::allows)",
+        needs: Needs::RealOrServer("souvenirs"),
+        why: "Retry resumes paused souvenirs: a real subscription, or a server offering souvenirs (self_hosted::souvenirs::allows): uploads go to the server then",
+    },
+    Gate {
+        file: "crates/hydra-core/src/souvenir_worker/host.rs",
+        reader: "subscription_expiry (pause stamp)",
+        needs: Needs::Real,
+        why: "the synthetic subscription's fixed expiry isn't a pause stamp: a souvenir paused under it resumes on the next refresh",
     },
     Gate {
         file: "crates/hydra-gpui/src/souvenir_sync.rs",
-        reader: "on_user_refreshed",
-        needs: Needs::RealUntilPorted("souvenirs"),
-        why: "resumes official souvenir uploads",
+        reader: "on_user_refreshed (souvenirs::allows)",
+        needs: Needs::RealOrServer("souvenirs"),
+        why: "resumes paused souvenir uploads: a real subscription, or a server offering souvenirs (self_hosted::souvenirs::allows): uploads go to the server then",
     },
 ];
 

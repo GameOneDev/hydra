@@ -529,6 +529,10 @@ fn apply_user(user: &Value, cx: &mut App) {
         }
         cx.notify();
     });
+    // fork: the account's souvenir visibility to the self-hosted server
+    if api().is_logged_in() {
+        hydra_core::self_hosted::souvenirs::mirror_visibility(api(), user);
+    }
     if !avatar_url.is_empty() {
         let weak = entity.downgrade();
         let url = avatar_url.clone();

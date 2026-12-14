@@ -7,8 +7,9 @@
 //!
 //! The marker is the object's own id, so it survives every store (`user`,
 //! `userDetails`, the session) with no extra state. The expiry is fixed, so
-//! the stored user doesn't change on every refresh. (The souvenir worker
-//! ignores it: souvenirs follow the real subscription until their port.)
+//! the stored user doesn't change on every refresh. (Souvenirs don't take
+//! it alone: they need a server offering them, see
+//! `super::souvenirs::allows`.)
 
 use serde_json::{Value, json};
 

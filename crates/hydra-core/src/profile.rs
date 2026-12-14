@@ -281,7 +281,10 @@ pub fn fetch_souvenirs(
     if let Some(language) = language {
         query.push(("language", language.to_string()));
     }
-    api.get(
+    // fork: the self-hosted server's first, then official's
+    crate::self_hosted::souvenirs::list(
+        api,
+        user_id,
         &format!(
             "/users/{}/souvenirs",
             crate::screenshots::feed::encode_component(user_id)
@@ -291,6 +294,7 @@ pub fn fetch_souvenirs(
             needs_auth: signed_in,
             timeout: None,
         },
+        skip,
     )
 }
 

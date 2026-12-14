@@ -138,9 +138,9 @@ pub fn on_user_refreshed(user: &Value) {
         .and_then(|s| s.get("expiresAt"))
         .and_then(Value::as_str)
         .and_then(hydra_core::library::parse_iso_millis);
-    // fork: the synthetic subscription doesn't resume official souvenirs
+    // fork: a real subscription, or a self-hosted server taking souvenirs
     if id.is_empty()
-        || !hydra_core::subscription::is_real_active(user)
+        || !hydra_core::self_hosted::souvenirs::allows(user)
         || !expires_at.is_some_and(|at| at > app::now_ms())
     {
         return;

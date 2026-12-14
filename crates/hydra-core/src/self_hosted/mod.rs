@@ -29,6 +29,8 @@
 //!   resets, Steam and Epic unlocks, game links).
 //! - [`profile`]: a profile's server banner, member mark and achievement
 //!   sum.
+//! - [`souvenirs`]: souvenir uploads, lists and writes on the server, and
+//!   their gate.
 //!
 //! The state is process-wide: both `HydraApi` instances route by it.
 
@@ -42,6 +44,7 @@ pub mod mirror;
 pub mod probe;
 pub mod profile;
 pub mod router;
+pub mod souvenirs;
 pub mod subscription;
 pub mod subscription_gates;
 #[cfg(test)]
@@ -385,6 +388,7 @@ fn apply_url(url: Option<String>) {
         Some(_) => {}
     }
     if changed {
+        souvenirs::forget();
         log::info!(
             "self-hosted: server {}",
             if url.is_some() { "set" } else { "removed" }
@@ -608,15 +612,17 @@ pub fn download_sources_delete_path(db: &Db, id: Option<&str>) -> String {
 /// state, after the first probe when the table needs the server.
 pub(crate) fn route_request(path: &str) -> router::Route {
     let mut snapshot = state();
-    let forced = router::forced_target();
+    let explicit = router::forced_target();
     if snapshot.is_enabled()
         && !snapshot.has_capabilities()
-        && forced.is_none()
-        && router::is_server_path(path)
+        && explicit.is_none()
+        && (router::is_server_path(path) || souvenirs::is_write_path(path))
     {
         wait_for_first_probe();
         snapshot = state();
     }
+    // a souvenir write goes to the host that listed the souvenir
+    let forced = explicit.or_else(|| souvenirs::write_target(&snapshot, path));
     let route = router::route(&snapshot, path, forced);
     // the server's state is unknown (refused for lack of an answer), or its
     // last probe failed (the kept capabilities still route to it): probe

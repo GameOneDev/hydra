@@ -1734,8 +1734,15 @@ impl SettingsPage {
             ("hideClassicsBookmark", "hide_classics_bookmark"),
             ("classicsUseHeroLayout", "classics_use_hero_layout"),
         ];
-        // fork: the souvenir controls follow the real subscription
-        let subscribed = app::session(cx).read(cx).has_real_subscription;
+        // fork: the souvenir controls: a real subscription, or a self-hosted
+        // server taking souvenirs
+        let subscribed = {
+            let session = app::session(cx).read(cx);
+            hydra_core::self_hosted::souvenirs::allows_session(
+                session.has_real_subscription,
+                session.has_subscription,
+            )
+        };
         let souvenirs = pref_bool(&p, "enableAchievementSouvenirs");
         let screenshots = p
             .get("achievementScreenshotsPath")

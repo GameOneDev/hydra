@@ -943,7 +943,7 @@ impl ProfilePage {
             self.load_souvenirs(0, cx);
         }
         let me = self.is_me();
-        let subscribed = self.subscribed();
+        let subscribed = self.subscribed() || (me && own_souvenirs_gate()); // fork
         let s = &self.souvenirs;
         let empty = if !s.items.is_empty() {
             ""
@@ -1048,7 +1048,8 @@ impl ProfilePage {
             .as_ref()
             .and_then(|p| p.get("hasActiveSubscription"))
             .and_then(Value::as_bool)
-            .unwrap_or(false);
+            .unwrap_or(false)
+            || (self.is_me() && own_souvenirs_gate()); // fork
         if let Some(banner) = crate::souvenir_sync::banner(self.is_me(), subscribed, window) {
             column = column.child(div().pb(px(16.)).child(banner));
         }
@@ -1461,4 +1462,11 @@ impl ProfilePage {
         }
         column.into_any_element()
     }
+}
+
+/// Fork: the own souvenirs' gate: official's flag on the profile doesn't
+/// know the self-hosted server, which takes souvenirs without a real
+/// subscription.
+fn own_souvenirs_gate() -> bool {
+    app::user_details().is_some_and(|user| hydra_core::self_hosted::souvenirs::allows(&user))
 }

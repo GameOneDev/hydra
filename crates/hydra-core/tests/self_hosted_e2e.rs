@@ -239,3 +239,120 @@ fn the_servers_copy_of_a_sync_is_read_back_and_reset() {
     );
     assert!(rows.is_empty(), "{rows:?}");
 }
+
+#[test]
+#[ignore = "needs a running hydra-server and the stub official API"]
+fn a_souvenir_goes_to_the_server_and_is_listed_and_written_there() {
+    use hydra_core::self_hosted::souvenirs;
+    let Some(env) = e2e::setup("souvenirs") else {
+        return;
+    };
+    // the synthetic subscription and a server offering souvenirs
+    assert_eq!(
+        souvenirs::upload_host(&env.db),
+        souvenirs::UploadHost::Server
+    );
+    let png: &[u8] = &[
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F,
+        0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00,
+        0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49,
+        0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
+    let remote_id = format!("remote-{}", env.user_id);
+    let client_id = format!("client-{}", env.user_id);
+    // as the worker asks: the server reserves the capture
+    let presign = souvenirs::authorize(
+        &env.api,
+        &env.db,
+        &json!({
+            "imageExt": "png",
+            "imageLength": png.len(),
+            "clientId": client_id,
+            "remoteGameId": remote_id,
+        }),
+    )
+    .expect("presign");
+    assert_eq!(presign["status"], "pending", "{presign}");
+    let image_key = presign["imageKey"].as_str().expect("key").to_string();
+    let upload = presign["presignedUrl"].as_str().expect("URL");
+    assert!(upload.starts_with(&env.server), "{upload}");
+    let status = reqwest::blocking::Client::new()
+        .put(upload)
+        .header("Content-Type", "image/png")
+        .body(png.to_vec())
+        .send()
+        .expect("upload")
+        .status();
+    assert!(status.is_success(), "{status}");
+
+    let game_key = hydra_db::keys::game("steam", "730");
+    let answer = souvenirs::synchronize(
+        &env.api,
+        &env.db,
+        &game_key,
+        &json!({
+            "id": remote_id,
+            "achievements": [{ "name": "ACH_SOUVENIR", "unlockTime": 1_700_000_000_000_i64 }],
+            "souvenirs": [{
+                "clientId": client_id,
+                "capturedAt": 1_700_000_000_000_i64,
+                "achievementNames": ["ACH_SOUVENIR"],
+                "imageKey": image_key,
+            }],
+        }),
+        Options {
+            needs_auth: true,
+            ..Options::default()
+        },
+    )
+    .expect("sync");
+    let acks = answer["souvenirs"].as_array().expect("acknowledged");
+    assert_eq!(acks.len(), 1, "{answer}");
+    assert_eq!(acks[0]["clientId"], client_id.as_str());
+    let id = acks[0]["id"].as_str().expect("id").to_string();
+
+    // the profile's tab lists it from the server
+    let page =
+        hydra_core::profile::fetch_souvenirs(&env.api, &env.user_id, 20, 0, "recent", None, true)
+            .expect("list");
+    let items = page["items"].as_array().expect("a page");
+    assert!(items.iter().any(|item| item["id"] == id.as_str()), "{page}");
+
+    // the writes on it reach the server, which listed it (official's stub
+    // knows no souvenirs)
+    let liked = env
+        .api
+        .post(
+            &format!("/users/{}/souvenirs/{id}/like", env.user_id),
+            &json!({}),
+            Options::default(),
+        )
+        .expect("like");
+    assert_eq!(liked["likeCount"], 1, "{liked}");
+    let hidden = env
+        .api
+        .patch(
+            &format!("/profile/souvenirs/{id}/visibility"),
+            &json!({ "visibility": "PRIVATE" }),
+            Options::default(),
+        )
+        .expect("visibility");
+    assert_eq!(hidden["visibility"], "PRIVATE", "{hidden}");
+
+    // the account's setting is mirrored once per value
+    let me = json!({ "id": env.user_id, "souvenirsVisibility": "PRIVATE" });
+    assert!(souvenirs::mirror_now(&env.api, &me));
+    assert!(!souvenirs::mirror_now(&env.api, &me), "sent once");
+
+    env.api
+        .delete(&format!("/profile/souvenirs/{id}"), Options::default())
+        .expect("delete");
+    let page =
+        hydra_core::profile::fetch_souvenirs(&env.api, &env.user_id, 20, 0, "recent", None, true)
+            .expect("list");
+    let gone = page["items"]
+        .as_array()
+        .is_none_or(|items| items.iter().all(|item| item["id"] != id.as_str()));
+    assert!(gone, "{page}");
+}
