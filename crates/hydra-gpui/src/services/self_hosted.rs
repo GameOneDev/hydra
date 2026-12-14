@@ -285,10 +285,20 @@ fn register_hooks(cx: &mut App) {
             crate::cloud_save::page::refresh_game();
         }
     });
-    // the emulation saves' sections and tabs show or hide
+    // the emulation saves' sections and tabs show or hide; the open lists
+    // load again (Big Picture's section reloads when it draws)
     on_server_change(cx, |change, cx| {
         let emulation = |set: &BTreeSet<String>| set.contains("emulation-saves");
         if change.url_changed || emulation(&change.appeared) || emulation(&change.gone) {
+            let (game, detail) = crate::emulation_saves::with(|s| {
+                (!s.game.object_id.is_empty(), !s.detail.system.is_empty())
+            });
+            if game {
+                crate::emulation_saves::game_load(cx);
+            }
+            if detail {
+                crate::emulation_saves::detail_load_cloud(cx);
+            }
             cx.refresh_windows();
         }
     });

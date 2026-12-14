@@ -154,6 +154,7 @@ pub fn is_pressed_account_write(method: &str, path: &str) -> bool {
         || path.starts_with("/profile/games/artifacts")
         || path.starts_with("/profile/emulation-saves")
         || path.starts_with("/screenshots")
+        || path.starts_with("/profile/cloud-saves/snapshots/") // fork: the Cloud Save Manager's kept versions
 }
 
 /// The API client's check for [`is_pressed_account_write`]: true (logged

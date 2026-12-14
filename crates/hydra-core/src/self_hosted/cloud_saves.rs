@@ -53,6 +53,28 @@ mod tests {
     const URL: &str = "https://cloud.example.com";
 
     #[test]
+    fn a_test_run_never_sends_the_managers_writes() {
+        use crate::test_mode::is_pressed_account_write;
+        for (method, path) in [
+            ("DELETE", "/profile/cloud-saves/snapshots/abc"),
+            ("POST", "/profile/cloud-saves/snapshots/abc/restore"),
+            ("PUT", "/profile/games/artifacts/abc/unfreeze"),
+            ("POST", "/profile/games/artifacts/abc/download"),
+        ] {
+            assert!(is_pressed_account_write(method, path), "{method} {path}");
+        }
+        // the syncs' own requests still go
+        assert!(!is_pressed_account_write(
+            "GET",
+            "/profile/cloud-saves/snapshots/abc"
+        ));
+        assert!(!is_pressed_account_write(
+            "POST",
+            "/profile/cloud-saves/snapshots"
+        ));
+    }
+
+    #[test]
     fn each_shop_needs_its_features() {
         // official Hydra has them all
         let official = State::default();

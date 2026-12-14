@@ -1969,6 +1969,7 @@ fn cloud_button(view: &GameDetailsView) -> Option<(&'static str, SharedString)> 
     ) {
         return None;
     }
+    crate::services::self_hosted::stores_v2(game.shop(), game.object_id()).then_some(())?; // fork: the server's per-shop v2
     let state = crate::cloud_save::page::state();
     let overview = state.overview.as_ref();
     let shown = presentation(PresentationInput {

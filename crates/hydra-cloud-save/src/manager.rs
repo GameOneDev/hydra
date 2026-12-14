@@ -172,12 +172,22 @@ pub fn parse_restored(value: &Value) -> Result<(String, i64)> {
     }
 }
 
+/// Whether the server offers `feature`, once its first answer is in (an
+/// error while it hasn't answered, not an empty list). Worker threads.
+fn server_offers(feature: &str) -> Result<bool> {
+    let offered = hydra_core::self_hosted::offers_after_probe(feature);
+    if !offered && !hydra_core::self_hosted::has_capabilities() {
+        return fail("cloud_save_manager_server_unreachable");
+    }
+    Ok(offered)
+}
+
 /// Every v2 snapshot, current and kept (none while the server doesn't
-/// offer cloud-saves-v2).
+/// offer cloud-saves-v2). Worker threads.
 pub fn list_all(ctx: &Ctx) -> Result<Vec<ManagedSnapshot>> {
     server_only()?;
     ctx.assert_subscription()?;
-    if !hydra_core::self_hosted::supports(hydra_core::self_hosted::cloud_saves::V2) {
+    if !server_offers(hydra_core::self_hosted::cloud_saves::V2)? {
         return Ok(Vec::new());
     }
     let value = ctx.api.get(
@@ -188,11 +198,12 @@ pub fn list_all(ctx: &Ctx) -> Result<Vec<ManagedSnapshot>> {
     parse_snapshots(&value)
 }
 
-/// Every v1 backup (none while the server doesn't offer them).
+/// Every v1 backup (none while the server doesn't offer them). Worker
+/// threads.
 pub fn list_legacy(ctx: &Ctx) -> Result<Vec<ManagedArtifact>> {
     server_only()?;
     ctx.assert_subscription()?;
-    if !hydra_core::self_hosted::supports(hydra_core::self_hosted::cloud_saves::LEGACY) {
+    if !server_offers(hydra_core::self_hosted::cloud_saves::LEGACY)? {
         return Ok(Vec::new());
     }
     let value = ctx
@@ -211,8 +222,8 @@ pub(crate) fn dry_run(what: &str) -> Result<()> {
 /// Deletes a game's current snapshot, then (v4 order) marks its custom
 /// locations pending, so the next sync keeps them instead of dropping
 /// what the cloud no longer lists, and forgets its anchors: a stale
-/// anchor would make the next sync delete the local files. The local
-/// saves stay.
+/// anchor would make the next sync delete the local files (so they are
+/// forgotten even when marking the locations fails). The local saves stay.
 pub fn delete_current(ctx: &Ctx, game: &GameId) -> Result<()> {
     server_only()?;
     dry_run(&format!(
@@ -222,8 +233,9 @@ pub fn delete_current(ctx: &Ctx, game: &GameId) -> Result<()> {
     ctx.assert_subscription()?;
     sync::run_deletion(game, "delete-remote-game-cloud-save-snapshots", || {
         actions::delete_remote_snapshots(ctx, game)?;
-        custom_path_store::mark_pending(ctx, game)?;
-        anchors::clear(ctx, game)
+        let pending = custom_path_store::mark_pending(ctx, game);
+        anchors::clear(ctx, game)?;
+        pending
     })
 }
 

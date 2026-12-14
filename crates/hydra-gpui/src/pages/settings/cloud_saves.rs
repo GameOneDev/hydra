@@ -42,6 +42,9 @@ struct Group {
 pub struct Panel {
     /// The server the list came from (a new server reloads it).
     url: Option<String>,
+    /// The server had answered its first probe when the list loaded (its
+    /// first answer reloads it).
+    capabilities: bool,
     loading: bool,
     /// Ignores a load that a newer one replaced.
     generation: u64,
@@ -139,7 +142,14 @@ impl SettingsPage {
             });
         let panel = self.cloud_saves.get_or_insert_with(Panel::default);
         panel._status = status;
-        panel.url = hydra_core::self_hosted::url();
+        let url = hydra_core::self_hosted::url();
+        if panel.url != url {
+            // another server's saves: their actions would reach this one
+            panel.groups.clear();
+            panel.error = None;
+        }
+        panel.url = url;
+        panel.capabilities = hydra_core::self_hosted::has_capabilities();
         panel.loading = true;
         panel.generation += 1;
         let generation = panel.generation;
@@ -157,6 +167,7 @@ impl SettingsPage {
                         }
                         Err(error) => {
                             log::warn!("[Cloud Save] manager: couldn't list the saves: {error}");
+                            panel.groups.clear();
                             panel.error = Some(error);
                         }
                     }
@@ -169,10 +180,10 @@ impl SettingsPage {
 
     pub(super) fn cloud_saves_panel(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let url = hydra_core::self_hosted::url();
-        let stale = self
-            .cloud_saves
-            .as_ref()
-            .is_none_or(|p| p.url != url && !p.loading);
+        let stale = self.cloud_saves.as_ref().is_none_or(|p| {
+            !p.loading
+                && (p.url != url || p.capabilities != hydra_core::self_hosted::has_capabilities())
+        });
         if url.is_some() && stale {
             self.cloud_saves_reload(cx);
         }
@@ -246,10 +257,14 @@ impl SettingsPage {
                 div()
                     .text_size(px(12.))
                     .text_color(hex(theme::DANGER))
-                    .child(tr_with(
-                        "settings.cloud_saves_load_failed",
-                        &[("error", error.as_str().into())],
-                    )),
+                    .child(if error.contains("cloud_save_manager_server_unreachable") {
+                        t("cloud_saves_server_unreachable")
+                    } else {
+                        tr_with(
+                            "settings.cloud_saves_load_failed",
+                            &[("error", error.as_str().into())],
+                        )
+                    }),
             );
         } else if !panel.loading && panel.groups.is_empty() {
             column = column.child(muted(t("no_cloud_saves_found")));
@@ -257,7 +272,7 @@ impl SettingsPage {
         let groups: Vec<AnyElement> = panel
             .groups
             .iter()
-            .map(|group| render_group(group, &panel.busy, &weak))
+            .map(|group| render_group(group, &panel.busy, panel.loading, &weak))
             .collect();
         div()
             .flex()
@@ -314,14 +329,16 @@ fn row(head: gpui::Div, info: gpui::Div, actions: Vec<AnyElement>) -> AnyElement
         .into_any_element()
 }
 
+/// `loading`: the actions wait for the list (it may be another server's).
 fn render_group(
     group: &Group,
     busy: &HashSet<String>,
+    loading: bool,
     page: &WeakEntity<SettingsPage>,
 ) -> AnyElement {
     let mut rows: Vec<AnyElement> = Vec::new();
     for snapshot in &group.snapshots {
-        let busy = busy.contains(&snapshot.id);
+        let busy = loading || busy.contains(&snapshot.id);
         let head = div()
             .flex()
             .items_center()
@@ -382,7 +399,7 @@ fn render_group(
         rows.push(row(head, info, actions));
     }
     for backup in &group.backups {
-        let busy = busy.contains(&backup.id);
+        let busy = loading || busy.contains(&backup.id);
         let label = backup
             .label
             .clone()
@@ -674,6 +691,10 @@ fn restore_failure(error: &str) -> Option<SharedString> {
         (
             "cloud_save_legacy_restore_not_in_library",
             "backup_restore_not_in_library",
+        ),
+        (
+            "cloud_save_legacy_restore_unsupported_platform",
+            "backup_restore_unsupported_platform",
         ),
     ]
     .iter()

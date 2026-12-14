@@ -188,8 +188,32 @@ fn game_folder(root: &Path) -> Option<PathBuf> {
     None
 }
 
-/// Moves one file into place (replacing what is there).
-fn put(source: &Path, destination: &Path, unpacked: &Path) -> Result<bool> {
+/// Where `path` really is: its deepest existing folder with the links
+/// resolved, then the rest of it (`None` when nothing of it resolves).
+fn resolved(path: &Path) -> Option<PathBuf> {
+    let mut existing = path;
+    let mut rest = Vec::new();
+    while std::fs::symlink_metadata(existing).is_err() {
+        rest.push(existing.file_name()?);
+        existing = existing.parent()?;
+    }
+    let mut real = existing.canonicalize().ok()?;
+    real.extend(rest.iter().rev());
+    Some(real)
+}
+
+/// The folder a file goes to is really under one of `real_roots` (a link
+/// on the way, such as a prefix's `dosdevices/z:`, can't lead out).
+fn really_allowed(destination: &Path, real_roots: &[PathBuf]) -> bool {
+    let (Some(parent), Some(name)) = (destination.parent(), destination.file_name()) else {
+        return false;
+    };
+    resolved(parent).is_some_and(|parent| allowed(&parent.join(name), real_roots))
+}
+
+/// Puts one file in place, replacing what is there in one step (a copy
+/// next to it, then a rename over it). `Ok(false)`: skipped.
+fn put(source: &Path, destination: &Path, unpacked: &Path, real_roots: &[PathBuf]) -> Result<bool> {
     let io = |e: std::io::Error| Error::new(format!("{}: {e}", destination.display()));
     // a regular file of the backup, not a link out of it
     let Ok(meta) = std::fs::symlink_metadata(source) else {
@@ -201,15 +225,23 @@ fn put(source: &Path, destination: &Path, unpacked: &Path) -> Result<bool> {
     if !meta.is_file() || !inside {
         return Ok(false);
     }
-    if let Some(parent) = destination.parent() {
-        std::fs::create_dir_all(parent).map_err(io)?;
+    if std::fs::symlink_metadata(destination).is_ok_and(|m| m.is_dir())
+        || !really_allowed(destination, real_roots)
+    {
+        log::warn!("[Cloud Save] v1 restore: skipped {}", destination.display());
+        return Ok(false);
     }
-    if std::fs::symlink_metadata(destination).is_ok() {
-        std::fs::remove_file(destination).map_err(io)?;
+    let (Some(parent), Some(name)) = (destination.parent(), destination.file_name()) else {
+        return Ok(false);
+    };
+    std::fs::create_dir_all(parent).map_err(io)?;
+    let staged = parent.join(format!(".{}.hydra-restore", name.to_string_lossy()));
+    let _ = std::fs::remove_file(&staged);
+    let result = std::fs::copy(source, &staged).and_then(|_| std::fs::rename(&staged, destination));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&staged);
     }
-    if std::fs::rename(source, destination).is_err() {
-        std::fs::copy(source, destination).map_err(io)?;
-    }
+    result.map_err(io)?;
     Ok(true)
 }
 
@@ -252,6 +284,10 @@ fn local_remap(ctx: &Ctx, game: &GameId, answer: &Value) -> Result<(Remap, Vec<P
     let artifact_prefix = text(answer, "winePrefixPath");
     let mut roots = vec![home.clone()];
     let windows_backup = windows_like(&artifact_home) || artifact_prefix.is_some();
+    if windows_backup && !cfg!(target_os = "linux") && !cfg!(windows) {
+        // no Wine here: nothing would read the files
+        return fail("cloud_save_legacy_restore_unsupported_platform");
+    }
     let (local_home, public) = if cfg!(target_os = "linux") && windows_backup {
         // as v4: a Windows backup goes into the game's prefix
         let Some(prefix) = game_prefix(ctx, game)? else {
@@ -280,6 +316,9 @@ fn local_remap(ctx: &Ctx, game: &GameId, answer: &Value) -> Result<(Remap, Vec<P
         home: local_home,
         public,
     };
+    // as given and with links resolved (the profile comes resolved)
+    let real: Vec<PathBuf> = roots.iter().filter_map(|r| r.canonicalize().ok()).collect();
+    roots.extend(real);
     Ok((remap, roots))
 }
 
@@ -328,12 +367,14 @@ pub fn restore(ctx: &Ctx, game: &GameId, artifact_id: &str) -> Result<Restored> 
                 .map_err(|e| Error::new(e.to_string()))?;
             let mapping = parse_mapping(&yaml)?;
             let (moves, mut skipped) = plan(&folder, &mapping, &remap, &roots);
+            let real_roots: Vec<PathBuf> =
+                roots.iter().filter_map(|r| r.canonicalize().ok()).collect();
             let mut files = 0;
             for (source, destination) in moves {
                 if ctx.game_running(game) {
                     return fail("cloud_save_game_running");
                 }
-                if put(&source, &destination, &unpacked)? {
+                if put(&source, &destination, &unpacked, &real_roots)? {
                     files += 1;
                 } else {
                     skipped += 1;
@@ -363,15 +404,18 @@ fn download_and_unpack(url: &str, tar: &Path, into: &Path) -> Result<()> {
         .get(url)
         .send()
         .and_then(|r| r.error_for_status())
-        .map_err(|e| Error::new(format!("Backup download failed: {e}")))?;
+        .map_err(|e| Error::new(format!("Backup download failed: {}", e.without_url())))?;
     let mut file = std::fs::File::create(tar).map_err(|e| Error::new(e.to_string()))?;
     response
         .copy_to(&mut file)
-        .map_err(|e| Error::new(format!("Backup download failed: {e}")))?;
+        .map_err(|e| Error::new(format!("Backup download failed: {}", e.without_url())))?;
     drop(file);
     let file = std::fs::File::open(tar).map_err(|e| Error::new(e.to_string()))?;
-    // `unpack` refuses entries that would land outside `into`
-    tar::Archive::new(file)
+    // `unpack` refuses entries that would land outside `into`; the mask
+    // keeps the archive's modes from making saves writable by others
+    let mut archive = tar::Archive::new(file);
+    archive.set_mask(0o022);
+    archive
         .unpack(into)
         .map_err(|e| Error::new(format!("Invalid backup archive: {e}")))
 }
@@ -408,6 +452,7 @@ backups:
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_windows_backup_goes_into_this_devices_prefix() {
         let mapping = parse_mapping(WINDOWS_MAPPING).unwrap();
@@ -458,6 +503,7 @@ backups:
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn paths_that_walk_out_are_refused() {
         let drives = BTreeMap::from([("drive-C".to_string(), "C:".to_string())]);
@@ -497,6 +543,42 @@ backups:
         assert!(windows_like("C:/Users/old"));
         assert!(!windows_like("/home/old"));
         assert!(!windows_like(""));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_out_of_the_allowed_folders_is_refused() {
+        let dir = std::env::temp_dir().join(format!("hydra-v1-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let home = dir.join("home");
+        let outside = dir.join("outside");
+        std::fs::create_dir_all(home.join("pfx")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        // as a prefix's dosdevices/z: -> /
+        std::os::unix::fs::symlink(&outside, home.join("pfx/z")).unwrap();
+        let roots = [home.canonicalize().unwrap()];
+        let backup = dir.join("backup");
+        std::fs::create_dir_all(&backup).unwrap();
+        let source = backup.join("save");
+        std::fs::write(&source, b"new").unwrap();
+        let unpacked = backup.canonicalize().unwrap();
+
+        let escaping = home.join("pfx/z/evil");
+        assert!(allowed(&escaping, &roots), "only the real path tells");
+        assert!(!put(&source, &escaping, &unpacked, &roots).unwrap());
+        assert!(!outside.join("evil").exists());
+
+        // a save in a new folder replaces nothing; an existing one is replaced
+        let save = home.join("pfx/drive_c/save.dat");
+        assert!(put(&source, &save, &unpacked, &roots).unwrap());
+        std::fs::write(&source, b"newer").unwrap();
+        assert!(put(&source, &save, &unpacked, &roots).unwrap());
+        assert_eq!(std::fs::read(&save).unwrap(), b"newer");
+        assert!(!home.join("pfx/drive_c/.save.dat.hydra-restore").exists());
+        // a folder where the file should go is left alone
+        std::fs::create_dir_all(home.join("pfx/folder")).unwrap();
+        assert!(!put(&source, &home.join("pfx/folder"), &unpacked, &roots).unwrap());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

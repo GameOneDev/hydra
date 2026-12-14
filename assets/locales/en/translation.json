@@ -2333,7 +2333,9 @@
     "backup_restore_failed": "Failed to restore backup",
     "backup_restore_game_running": "Close the game first.",
     "backup_restore_needs_prefix": "This backup was made on Windows. Set a Wine prefix for this game first.",
-    "backup_restore_not_in_library": "Add the game to your library first."
+    "backup_restore_not_in_library": "Add the game to your library first.",
+    "backup_restore_unsupported_platform": "This backup was made on Windows. It can be restored on Windows, or on Linux into the game's Wine prefix.",
+    "cloud_saves_server_unreachable": "Your self-hosted server hasn't answered yet. Check that it is running, then refresh."
   },
   "notifications": {
     "download_complete": "Download complete",

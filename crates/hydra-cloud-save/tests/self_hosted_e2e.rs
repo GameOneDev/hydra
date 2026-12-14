@@ -225,7 +225,11 @@ fn the_manager_restores_and_deletes_kept_versions() {
     assert_eq!(active[0].id, current.id);
     assert_eq!(active[0].version, 3);
     let content = remote::restore_manifest(&ctx, &SnapshotRef::from(&active[0])).expect("manifest");
-    assert_eq!(content.files[0].size_bytes, 3, "not the kept save's bytes");
+    assert_eq!(
+        content.files[0].hash,
+        sha256(b"one"),
+        "not the kept save's bytes"
+    );
 
     // the replaced version was kept in turn; deleting it leaves the current
     let listed = mine(manager::list_all(&ctx).expect("list all"));
@@ -238,8 +242,20 @@ fn the_manager_restores_and_deletes_kept_versions() {
     assert_eq!(listed.len(), 1);
     assert!(!listed[0].retained);
 
+    // a custom location the cloud listed is kept for the next sync
+    let key = hydra_cloud_save::custom_path_store::storage_key_for(&ctx, &game).unwrap();
+    let custom = hydra_db::keys::CLOUD_SAVE_CUSTOM_PATHS;
+    ctx.db
+        .put_in(
+            custom,
+            &key,
+            &serde_json::json!([{"rawPath": "<custom>/e2e", "syncState": "confirmed"}]),
+        )
+        .unwrap();
     manager::delete_current(&ctx, &game).expect("delete current");
     assert!(mine(manager::list_all(&ctx).expect("list all")).is_empty());
+    let entries = ctx.db.get_in::<serde_json::Value>(custom, &key).unwrap();
+    assert_eq!(entries[0]["syncState"], "pending", "{entries}");
 }
 
 #[test]

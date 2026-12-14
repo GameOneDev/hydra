@@ -48,6 +48,7 @@ pub struct State {
     generation: u64,
     /// An active subscription when the saves were (re)loaded.
     subscribed: bool,
+    available: bool, // fork: emulation_saves_available() at that load
     saves: Vec<CloudSave>,
     refreshing: bool,
     /// The open menu: the save's id and where it opens.
@@ -80,9 +81,11 @@ fn mount(system: String, cx: &mut App) {
 /// list.
 fn load(system: String, cx: &mut App) {
     let subscribed = crate::emulation_saves::subscribed(cx);
-    let subscribed = subscribed && crate::services::self_hosted::emulation_saves_available(); // fork
+    let available = crate::services::self_hosted::emulation_saves_available(); // fork
+    let subscribed = subscribed && available; // fork
     let mut generation = 0;
     with(cx, |s| {
+        s.available = available; // fork
         s.subscribed = subscribed;
         generation = s.generation;
         if subscribed {
@@ -205,13 +208,11 @@ pub fn render_section(
     window: &mut Window,
 ) -> Option<AnyElement> {
     let s = &state.cloud;
-    if s.system.as_deref() != Some(system) {
+    // fork: loaded again when a self-hosted server's emulation saves come or go
+    let available = crate::services::self_hosted::emulation_saves_available();
+    if s.system.as_deref() != Some(system) || s.available != available {
         let system = system.to_string();
         window.on_next_frame(move |_, cx| mount(system, cx));
-        return None;
-    }
-    // fork: hidden while a self-hosted server doesn't offer emulation saves
-    if !crate::services::self_hosted::emulation_saves_available() {
         return None;
     }
     if !s.subscribed || s.saves.is_empty() {
