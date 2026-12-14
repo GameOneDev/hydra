@@ -169,6 +169,15 @@ pub fn unlocked_achievements_with_revision(
             Err(_) => (Vec::new(), true),
         }
     };
+    let remote = crate::self_hosted::achievements::with_server_rows_of(
+        api,
+        db,
+        &user_id,
+        shop,
+        object_id,
+        &remote_language,
+        remote,
+    ); // fork
     let souvenirs: HashMap<String, String> = remote
         .iter()
         .filter_map(|a| {
@@ -204,7 +213,10 @@ pub fn unlocked_achievements_with_revision(
     );
 
     if shop == "steam" || shop == "epic" {
-        let combined = api.get(
+        let combined = crate::self_hosted::achievements::combined(
+            api,
+            db,
+            &souvenirs, // fork
             "/profile/achievements/combined",
             &[
                 ("shop", shop.to_string()),

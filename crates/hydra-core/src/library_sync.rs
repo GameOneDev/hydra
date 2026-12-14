@@ -1208,6 +1208,7 @@ pub fn merge_with_remote_games(
     )
     // fork: the self-hosted server's hidden games follow (its own thread)
     .inspect(|_| crate::self_hosted::hidden_games::after_fetch(&remote_games))
+    .inspect(|_| crate::self_hosted::mirror::game_links(ctx.auth.as_ref(), &remote_games)) // fork
 }
 
 /// The merge over rows already fetched (tests and dry runs reuse it).

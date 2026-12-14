@@ -14,6 +14,8 @@
 //!   the real one beside it for the features only official Hydra provides
 //!   ([`subscription_gates`] lists both kinds).
 //!
+//! - [`achievements`]: the server's unlocks, souvenir images and combined
+//!   view read back on a game's page.
 //! - [`artwork`]: the custom artwork the server keeps, read back into the
 //!   own library and onto profiles.
 //! - [`banner`]: the profile banner on the server without a real
@@ -23,16 +25,20 @@
 //!   Hydra's ids.
 //! - [`hidden_games`]: the server's list of hidden games follows the
 //!   official visibility.
+//! - [`mirror`]: the server's copies of the achievement writes (syncs,
+//!   resets, Steam and Epic unlocks, game links).
 //! - [`profile`]: a profile's server banner, member mark and achievement
 //!   sum.
 //!
 //! The state is process-wide: both `HydraApi` instances route by it.
 
+pub mod achievements;
 pub mod artwork;
 pub mod banner;
 pub mod cloud_saves;
 pub mod download_sources;
 pub mod hidden_games;
+pub mod mirror;
 pub mod probe;
 pub mod profile;
 pub mod router;

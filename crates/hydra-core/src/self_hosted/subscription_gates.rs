@@ -120,8 +120,8 @@ pub const GATES: &[Gate] = &[
     Gate {
         file: "crates/hydra-gpui/src/game/side_achievements.rs",
         reader: "subscribed (achievements_not_sync warning)",
-        needs: Needs::RealUntilPorted("achievements"),
-        why: "achievement sync goes to official Hydra until the dual write",
+        needs: Needs::RealOrServer("achievements"),
+        why: "official's sync for a real subscriber; the server keeps a copy of every sync (self_hosted::mirror) and its unlocks are read back",
     },
     Gate {
         file: "crates/hydra-gpui/src/big_picture/pages/profile/mod.rs",

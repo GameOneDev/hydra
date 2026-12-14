@@ -145,6 +145,9 @@ fn publish_unlock(notice: UnlockNotice, cx: &mut App) {
     if notice.achievements.is_empty() || !notifications_enabled() {
         return;
     }
+    if let Some(count) = hydra_core::unlock_notice_cap::collapsed(&notice) {
+        return AppEvents.combined(1, count); // fork: one notice for a big batch
+    }
     let fallback_notice = notice.clone();
     if crate::achievement_notification::publish(
         &notice.achievements,

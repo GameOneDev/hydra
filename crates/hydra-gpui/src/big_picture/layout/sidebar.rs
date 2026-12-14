@@ -931,6 +931,7 @@ impl BigPicture {
                 let this = this.clone();
                 confirmation::SourceArchiveOption {
                     checked: action.delete_source_archive,
+                    label: None, // fork
                     on_change: std::rc::Rc::new(move |checked, _, cx| {
                         let _ = this.update(cx, |root, cx| {
                             if let Some(action) = root.sidebar.pending.as_mut() {

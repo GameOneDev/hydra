@@ -44,6 +44,8 @@ pub fn style(window: &Window) -> ModalStyle {
 #[derive(Clone)]
 pub struct SourceArchiveOption {
     pub checked: bool,
+    /// Fork: another label (the achievement reset's souvenirs).
+    pub label: Option<SharedString>,
     pub on_change: std::rc::Rc<dyn Fn(bool, &mut Window, &mut gpui::App)>,
 }
 
@@ -119,7 +121,12 @@ impl ConfirmationModal {
                         SOURCE_ARCHIVE_ID,
                         option.checked,
                     )
-                    .label(crate::app::tr("downloads.delete_source_archive"))
+                    .label(
+                        option
+                            .label
+                            .clone()
+                            .unwrap_or_else(|| crate::app::tr("downloads.delete_source_archive")),
+                    )
                     .block(true)
                     .disabled(loading)
                     .on_change(move |checked, window, cx| on_change(checked, window, cx))

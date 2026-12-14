@@ -76,5 +76,6 @@ pub mod subscription;
 pub mod support;
 pub mod system_power;
 pub mod test_mode;
+pub mod unlock_notice_cap; // fork
 pub mod uplay_setup;
 pub mod wine;

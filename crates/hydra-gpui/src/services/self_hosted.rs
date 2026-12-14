@@ -254,6 +254,7 @@ pub fn install(cx: &mut App) {
     });
     register_hooks(cx);
     self_hosted::hidden_games::install(app::api(), app::db());
+    self_hosted::mirror::install(app::api());
     self_hosted::init(&app::db());
     // the startup URL is the baseline: the startup fetch of the user already
     // follows it, and the features' own startup work reads the server then.
@@ -310,6 +311,102 @@ fn register_hooks(cx: &mut App) {
 /// isn't a missing subscription).
 pub fn emulation_saves_available() -> bool {
     hydra_core::self_hosted::supports("emulation-saves")
+}
+
+/// A Steam sync read `app`'s achievements (into the memory store).
+pub fn steam_read(read: &std::sync::Mutex<Vec<String>>, app: &str) {
+    if self_hosted::is_enabled()
+        && let Ok(mut read) = read.lock()
+    {
+        read.push(app.to_string());
+    }
+}
+
+/// The server's copies of the Steam unlocks of the games `read` holds,
+/// after the library merge gave them their remote ids (not in a dry run).
+pub fn mirror_steam(
+    api: &hydra_core::api::HydraApi,
+    read: &std::sync::Mutex<Vec<String>>,
+    dry_run: bool,
+) {
+    let apps = read
+        .lock()
+        .map(|mut r| std::mem::take(&mut *r))
+        .unwrap_or_default();
+    if !dry_run {
+        self_hosted::mirror::steam(api.auth_context(), apps);
+    }
+}
+
+fn core_context(auth: &hydra_epic::session::AuthContext) -> hydra_core::api::AuthContext {
+    hydra_core::api::AuthContext {
+        environment: auth.environment.clone(),
+        user_id: auth.user_id.clone(),
+    }
+}
+
+/// The unlocks an Epic sync collected, named by their `externalId` (as v4
+/// sent them), with their times in milliseconds; games without collected
+/// unlocks are left out.
+pub fn epic_unlocks(
+    games: &[hydra_epic::library::SnapshotGame],
+) -> Vec<(String, Vec<hydra_core::achievement_store::StoredUnlock>)> {
+    games
+        .iter()
+        .filter_map(|game| {
+            let Some(Some(list)) = &game.achievements else {
+                return None;
+            };
+            let unlocks: Vec<_> = list
+                .iter()
+                .filter_map(|a| {
+                    let at = chrono::DateTime::parse_from_rfc3339(&a.unlock_time).ok()?;
+                    Some(hydra_core::achievement_store::StoredUnlock::new(
+                        a.external_id.clone(),
+                        at.timestamp_millis(),
+                    ))
+                })
+                .collect();
+            (!unlocks.is_empty()).then(|| (game.object_id(), unlocks))
+        })
+        .collect()
+}
+
+/// Keeps an Epic sync's unlocks for the server until its library merge
+/// (not in a dry run).
+pub fn stash_epic_achievements(
+    auth: &hydra_epic::session::AuthContext,
+    games: &[hydra_epic::library::SnapshotGame],
+) {
+    if self_hosted::is_enabled() && !hydra_epic::runtime::dry_run() {
+        self_hosted::mirror::stash_epic(&core_context(auth), epic_unlocks(games));
+    }
+}
+
+/// The Epic sync's library merge is done: its unlocks go to the server.
+pub fn flush_epic_achievements(auth: &hydra_epic::session::AuthContext) {
+    self_hosted::mirror::flush_epic(&core_context(auth));
+}
+
+/// The achievement reset asks whether the souvenirs go too (a checkbox,
+/// checked) when the server keeps souvenirs. Not for a classic: its
+/// checkbox is RetroAchievements' confirmation, and it always removes them.
+/// Unchecked, the server's and the local souvenirs stay; official's reset
+/// is the same either way.
+pub fn reset_souvenirs_choice(classic: bool) -> bool {
+    !classic && self_hosted::offers("souvenirs")
+}
+
+/// The reset's description with the checkbox: the souvenirs left out.
+pub fn reset_description(shop: &str, title: &str) -> gpui::SharedString {
+    app::tr_with(
+        if shop == "steam" {
+            "game_details.reset_achievements_hydra_description"
+        } else {
+            "game_details.reset_achievements_description"
+        },
+        &[("game", title.to_string().into())],
+    )
 }
 
 /// The status entity views observe.
@@ -422,5 +519,43 @@ mod tests {
         assert!(switch.url_changed);
         assert_eq!(switch.appeared, set(&["souvenirs"]));
         assert_eq!(switch.gone, set(&["souvenirs"]));
+    }
+
+    #[test]
+    fn epic_unlocks_keep_collected_lists_by_external_id() {
+        use hydra_epic::library::{SnapshotAchievement, SnapshotGame};
+        let game = |id: &str, achievements| SnapshotGame {
+            namespace: "ns".into(),
+            catalog_item_id: id.into(),
+            artifact_ids: vec![],
+            name: id.into(),
+            play_time_in_seconds: 0,
+            achievements,
+            dlcs: None,
+        };
+        let unlock = |id: &str, at: &str| SnapshotAchievement {
+            external_set_id: "set".into(),
+            external_id: id.into(),
+            unlock_time: at.into(),
+        };
+        let games = vec![
+            game(
+                "a",
+                Some(Some(vec![
+                    unlock("ach_1", "2024-01-02T03:04:05.000Z"),
+                    unlock("bad", "not a time"),
+                ])),
+            ),
+            // pending, never collected, or empty: nothing
+            game("b", Some(None)),
+            game("c", None),
+            game("d", Some(Some(vec![]))),
+        ];
+        let unlocks = epic_unlocks(&games);
+        assert_eq!(unlocks.len(), 1);
+        assert_eq!(unlocks[0].0, "ns:a");
+        assert_eq!(unlocks[0].1.len(), 1);
+        assert_eq!(unlocks[0].1[0].name, "ach_1");
+        assert_eq!(unlocks[0].1[0].unlock_time, 1_704_164_645_000);
     }
 }

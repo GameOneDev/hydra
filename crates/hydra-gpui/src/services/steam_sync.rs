@@ -608,7 +608,9 @@ pub fn start(origin: Origin) -> SteamSync {
         };
         let aborted = || abort.load(Ordering::SeqCst);
         let persist = |id: Option<&str>| persist_run_id(&db, id);
+        let mirrored = std::sync::Mutex::new(Vec::<String>::new()); // fork: the server's copies
         let counts = |app: &str, schema: u64, unlocked: u64| {
+            super::self_hosted::steam_read(&mirrored, app); // fork
             persist_achievement_counts(&db, app, schema, unlocked)
         };
         let merge = |progress: &(dyn Fn(usize, usize) + Sync)| {
@@ -619,6 +621,7 @@ pub fn start(origin: Origin) -> SteamSync {
                 can_reconcile,
                 Some(progress),
             );
+            super::self_hosted::mirror_steam(&api, &mirrored, dry); // fork
             crate::ui_thread::invoke(crate::shell::reload_library);
         };
         // the imported games' executables get linked (in the achievement batch)
@@ -881,6 +884,7 @@ fn publish_and_merge(
                 Some(collection_order_revision),
             );
         });
+    super::self_hosted::mirror_steam(api, &std::sync::Mutex::new(vec![app.into()]), hydra.dry_run); // fork
     Ok(matches!(updated, Ok(Some(_))))
 }
 

@@ -57,6 +57,9 @@ pub struct DangerState {
     has_archive: bool,
     /// Delete the source archive too; reset with each pending action.
     delete_archive: bool,
+    /// Fork: the achievement reset's souvenirs go too (checked with each
+    /// pending action; asked only for a server that keeps souvenirs).
+    remove_souvenirs: bool,
     /// The screenshot deletions: the one asked about, its confirmation's
     /// motion, and the button to leave once it is spent.
     shots_pending: Option<Deletion>,
@@ -73,6 +76,7 @@ impl Default for DangerState {
             motion: ModalMotion::new(),
             has_archive: false,
             delete_archive: false,
+            remove_souvenirs: true, // fork
             shots_pending: None,
             shots_motion: ModalMotion::new(),
             shots_last: None,
@@ -239,6 +243,7 @@ impl DangerState {
                                     _ => false,
                                 };
                                 m.danger.delete_archive = false;
+                                m.danger.remove_souvenirs = true; // fork
                                 m.danger.pending = Some(action);
                                 m.danger.motion.set_visible(true, Instant::now());
                             }
@@ -447,6 +452,9 @@ impl DangerState {
     ) -> Option<AnyElement> {
         let pending = self.pending.clone()?;
         let title = game.title().to_string();
+        // fork: the reset asks whether the souvenirs go (not for a classic)
+        let souvenirs_choice = matches!(pending, Action::ResetAchievements)
+            && crate::services::self_hosted::reset_souvenirs_choice(game.shop() == "launchbox");
         let with_game = |key: &str, name: &str| tr_with(key, &[("game", name.into())]);
         let (heading, description, confirm) = match &pending {
             Action::RemoveFromLibrary => (
@@ -457,10 +465,12 @@ impl DangerState {
             Action::ResetAchievements => (
                 tr("big_picture.reset_achievements"),
                 with_game(
-                    if game.shop() == "steam" {
-                        "big_picture.reset_achievements_steam_description"
-                    } else {
-                        "big_picture.reset_achievements_souvenirs_description"
+                    // fork: with the souvenirs checkbox they're left out
+                    match (game.shop() == "steam", souvenirs_choice) {
+                        (true, false) => "big_picture.reset_achievements_steam_description",
+                        (true, true) => "big_picture.reset_achievements_steam_hydra_description",
+                        (false, false) => "big_picture.reset_achievements_souvenirs_description",
+                        (false, true) => "big_picture.reset_achievements_description",
                     },
                     &title,
                 ),
@@ -488,10 +498,21 @@ impl DangerState {
             && self.has_archive)
             .then(|| confirmation::SourceArchiveOption {
                 checked: self.delete_archive,
+                label: None, // fork
                 on_change: std::rc::Rc::new(move |checked, _, cx| {
                     update(access, cx, move |m, _| m.danger.delete_archive = checked)
                 }),
             });
+        // fork: the souvenirs checkbox, in the archive checkbox's place
+        let archive = archive.or_else(|| {
+            souvenirs_choice.then(|| confirmation::SourceArchiveOption {
+                checked: self.remove_souvenirs,
+                label: Some(tr("big_picture.reset_achievements_remove_souvenirs")),
+                on_change: std::rc::Rc::new(move |checked, _, cx| {
+                    update(access, cx, move |m, _| m.danger.remove_souvenirs = checked)
+                }),
+            })
+        });
         let element = ConfirmationModal {
             layer_id: "game-danger-zone-confirmation".into(),
             title: exact(&heading),
@@ -697,11 +718,18 @@ impl super::GameSettingsModal {
                 self.danger.loading = true;
                 let (db, api) = (crate::app::db(), crate::app::api());
                 let (shop, object_id) = (shop.clone(), object_id.clone());
+                // fork: unchecked only when the checkbox was shown
+                let remove_souvenirs = self.danger.remove_souvenirs
+                    || !crate::services::self_hosted::reset_souvenirs_choice(shop == "launchbox");
                 crate::ui_thread::spawn(
                     "bp-reset-achievements",
                     move || {
                         crate::game::option_actions::reset_game_achievements(
-                            &db, &api, &shop, &object_id,
+                            &db,
+                            &api,
+                            &shop,
+                            &object_id,
+                            remove_souvenirs,
                         )
                     },
                     move |result, cx| {

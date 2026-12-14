@@ -1709,6 +1709,7 @@ impl Watcher {
                 }
                 Some(_) => {}
             }
+            crate::self_hosted::mirror::sync(context, item, &achievements); // fork: the server's copy, in official order
             (
                 generation,
                 self.api.put(

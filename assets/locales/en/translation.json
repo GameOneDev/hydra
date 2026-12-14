@@ -1047,6 +1047,8 @@
     "reset_achievements_description": "This will reset all achievements for {{game}}",
     "reset_achievements_souvenirs_description": "Resetting all achievements for {{game}} will also permanently delete all associated souvenirs.",
     "reset_achievements_hydra_souvenirs_description": "Only Hydra achievements for {{game}} will be reset. Their associated souvenirs will also be permanently deleted.",
+    "reset_achievements_hydra_description": "Only Hydra achievements for {{game}} will be reset.",
+    "reset_achievements_remove_souvenirs": "Also permanently delete this game's souvenirs",
     "reset_achievements_retroachievements_note": "Reset the achievements on RetroAchievements first, otherwise they will sync back to Hydra.",
     "reset_achievements_retroachievements_link": "Open RetroAchievements Website",
     "reset_achievements_retroachievements_confirm": "I have already reset the achievements for this game on RetroAchievements",

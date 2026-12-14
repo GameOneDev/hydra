@@ -167,3 +167,57 @@ fn a_banner_without_a_real_subscription_lives_on_the_server() {
     banner::mirror_removal(&env.api);
     assert_eq!(banner::fallback(&env.api, &env.user_id), None);
 }
+
+#[test]
+#[ignore = "needs a running hydra-server and the stub official API"]
+fn the_servers_copy_of_a_sync_is_read_back_and_reset() {
+    use hydra_core::achievement_store::StoredUnlock;
+    use hydra_core::self_hosted::{achievements, mirror};
+    let Some(env) = e2e::setup("mirror") else {
+        return;
+    };
+    let context = env.api.auth_context().expect("signed in");
+    let game_key = hydra_db::keys::game("steam", "620");
+    let sync = mirror::Job::Sync {
+        context: context.clone(),
+        game_key: game_key.clone(),
+        remote_id: format!("remote-{}", env.user_id),
+        shop: "steam".into(),
+        object_id: "620".into(),
+        unlocks: vec![StoredUnlock::new("ACH_ONE", 1_700_000_000_000)],
+    };
+    mirror::send(&env.api, &sync);
+    // another device reads it back (official has nothing)
+    let rows = achievements::with_server_rows_of(
+        &env.api,
+        &env.db,
+        &env.user_id,
+        "steam",
+        "620",
+        "en",
+        vec![],
+    );
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0]["name"], "ACH_ONE");
+    assert_eq!(rows[0]["unlockTime"].as_f64(), Some(1_700_000_000_000.0));
+
+    mirror::send(
+        &env.api,
+        &mirror::Job::Reset {
+            context,
+            game_key,
+            remote_id: format!("remote-{}", env.user_id),
+            remove_souvenirs: true,
+        },
+    );
+    let rows = achievements::with_server_rows_of(
+        &env.api,
+        &env.db,
+        &env.user_id,
+        "steam",
+        "620",
+        "en",
+        vec![],
+    );
+    assert!(rows.is_empty(), "{rows:?}");
+}

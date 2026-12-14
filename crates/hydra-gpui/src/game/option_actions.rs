@@ -416,6 +416,7 @@ pub(crate) fn reset_game_achievements(
     api: &hydra_core::api::HydraApi,
     shop: &str,
     object_id: &str,
+    remove_souvenirs: bool, // fork: the server's and the local souvenirs go too
 ) -> Result<(), String> {
     let key = keys::game(shop, object_id);
     if hydra_emulators::session::system(&key).as_deref() == Some("ps3") {
@@ -495,11 +496,15 @@ pub(crate) fn reset_game_achievements(
                 timeout: Some(hydra_core::achievement_watcher::SYNC_REQUEST_TIMEOUT),
             },
         )
-        .map(|_| ())
+        .map(|_| {
+            // fork: the server's copy, queued under the request lock
+            let context = api.auth_context();
+            hydra_core::self_hosted::mirror::reset(context, &key, &remote_id, remove_souvenirs)
+        })
     })
     .map_err(|e| e.to_string())?;
     // the game's local souvenir assets
-    if let Some(worker) = hydra_core::souvenir_worker::get() {
+    if let Some(worker) = hydra_core::souvenir_worker::get().filter(|_| remove_souvenirs) {
         worker.delete_local_assets_for_game(&key);
     }
     Ok(())
@@ -816,7 +821,7 @@ impl GamePage {
             } else {
                 "game_details.reset_achievements_souvenirs_description"
             },
-            &[("game", title.into())],
+            &[("game", title.clone().into())],
         );
         // classics use RetroAchievements, but PS3 and PS4 classics have
         // emulator trophies
@@ -827,8 +832,15 @@ impl GamePage {
                 ),
                 Some("ps3" | "ps4")
             );
+        // fork: a server that keeps souvenirs asks whether they go too
+        let choice = crate::services::self_hosted::reset_souvenirs_choice(launchbox);
+        let description = match choice {
+            true => crate::services::self_hosted::reset_description(&shop, &title),
+            false => description,
+        };
         let target = (shop.clone(), object_id.clone());
         let weak = cx.entity().downgrade();
+        let (fork_weak, fork_target) = (weak.clone(), target.clone()); // fork
         let mut confirm = Confirm::new(
             tr("game_details.reset_achievements_title"),
             description,
@@ -836,7 +848,9 @@ impl GamePage {
             tr("game_details.cancel"),
             true,
             move |_, cx| {
-                let _ = weak.update(cx, |page, cx| page.reset_achievements(target.clone(), cx));
+                let _ = weak.update(cx, |page, cx| {
+                    page.reset_achievements(target.clone(), true, cx)
+                });
             },
         );
         confirm.delete_layout = true;
@@ -854,12 +868,26 @@ impl GamePage {
         } else if shop == "steam" {
             confirm.note = Some(tr("game_details.reset_achievements_steam_note"));
         }
-        modal::confirm(confirm, cx);
+        // fork: the souvenirs checkbox, checked; its state goes to the reset
+        if choice {
+            confirm.checkbox = Some(tr("game_details.reset_achievements_remove_souvenirs"));
+            confirm.on_confirm = Box::new(move |remove, _, cx| {
+                let _ = fork_weak.update(cx, |page, cx| {
+                    page.reset_achievements(fork_target, remove, cx)
+                });
+            });
+        }
+        modal::confirm_checked(confirm, choice, cx);
     }
 
     /// Resets the achievements: the local achievement files in the shared
     /// folders, then the account's unlocks.
-    fn reset_achievements(&mut self, target: (String, String), cx: &mut Context<Self>) {
+    fn reset_achievements(
+        &mut self,
+        target: (String, String),
+        remove_souvenirs: bool, // fork
+        cx: &mut Context<Self>,
+    ) {
         let (shop, object_id) = target;
         let (db, api) = (app::db(), app::api());
         if !api.is_logged_in() {
@@ -870,7 +898,7 @@ impl GamePage {
         let weak = cx.entity().downgrade();
         ui_thread::spawn(
             "reset-achievements",
-            move || reset_game_achievements(&db, &api, &shop, &object_id),
+            move || reset_game_achievements(&db, &api, &shop, &object_id, remove_souvenirs),
             move |result, cx| {
                 with(|s| s.resetting = false);
                 match result {

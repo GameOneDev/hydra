@@ -1573,6 +1573,7 @@ impl orchestrator::Dependencies for Deps {
         if !self.current() || cancel.is_cancelled() {
             return Err(EpicError::cancelled());
         }
+        super::self_hosted::stash_epic_achievements(&self.context.auth, &result.games); // fork
         if let Err(error) = build_chunks(&self.context.connection.connection_id, &result.games) {
             if !error.is("snapshot-too-large") {
                 return Err(error);
@@ -1728,6 +1729,7 @@ impl orchestrator::Dependencies for Deps {
             Some(&report),
         );
         if merged && !cancel.is_cancelled() {
+            super::self_hosted::flush_epic_achievements(&self.context.auth); // fork
             // a fresh connection read: lastSyncedAt and the latest run
             crate::ui_thread::invoke(|_| get_connection(None));
             if self.current() {
