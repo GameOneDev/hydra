@@ -58,6 +58,31 @@ prebuilt; `hydra-torrent`'s build script copies it next to the binary, so
 ship it in the same folder as `hydra`. In WSL, build in a WSL folder, not
 under `/mnt/c`.
 
+### Building the fork on macOS (Apple Silicon)
+
+Fork addition. Not yet built on a Mac (CI is off), so report what breaks.
+The torrent bridge for macOS isn't committed yet: build it once first.
+
+```sh
+xcode-select --install
+brew install ffmpeg dav1d pkgconf ninja powershell git
+# if vcpkg fails on OpenSSL or Boost: brew install autoconf automake libtool
+pwsh crates/hydra-torrent/bridge/prebuilt.ps1 update   # once, 20-40 min: prebuilt/arm64-osx
+cp .env.example .env    # fill MAIN_VITE_API_URL, MAIN_VITE_AUTH_URL, MAIN_VITE_CHECKOUT_URL
+HYDRA_USER_DATA=~/hydra-v5-test cargo run --release -p hydra-gpui
+```
+
+Commit `crates/hydra-torrent/bridge/prebuilt/arm64-osx/` so nobody has to
+build it again. For an app bundle: `zsh tools/bundle.sh`, then copy
+`target/release/libhydra_torrent_bridge.dylib` into
+`target/Hydra.app/Contents/MacOS/` and re-sign it with
+`codesign --force --deep --sign - target/Hydra.app`. FFmpeg comes from
+Homebrew, so this is a dev build, not a package to hand out.
+
+`HYDRA_USER_DATA` keeps the test data apart: a fork 5.x build uses official
+v5's data folder and imports the 4.x data on its first start. The
+self-hosted features need hydra-server 5.0.1 or later.
+
 ### Sidecars
 
 Debug builds find these in the repository; packages carry them beside the
