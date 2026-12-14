@@ -25,6 +25,7 @@
 //! The copy's text shadow is drawn (the vendored `Styled::text_shadow`).
 
 mod sections;
+mod self_hosted_recent; // fork
 mod souvenir_cards;
 pub(in crate::big_picture) mod souvenir_lightbox;
 
@@ -873,6 +874,9 @@ impl ProfilePage {
                         });
                         if !own && subscribed {
                             load_recent_achievements(data.target.clone(), false, generation);
+                        } else if !own && self_hosted_recent::wanted() {
+                            // fork: the server's, without a subscription
+                            load_server_recent(data.target.clone(), false, generation);
                         }
                     }
                 })
@@ -951,6 +955,8 @@ impl ProfilePage {
         let subscribed = crate::services::library_sync::has_real_active_subscription();
         if own && subscribed {
             load_recent_achievements(target.clone(), true, generation);
+        } else if own && self_hosted_recent::wanted() {
+            load_server_recent(target.clone(), true, generation); // fork
         }
         // another user's most played game (the first of `sortBy=playtime`; a
         // failure leaves none) and recently played games
@@ -1946,6 +1952,26 @@ fn load_recent_achievements(user: String, own: bool, generation: u64) {
     crate::ui_thread::spawn(
         "bp-profile-achievements",
         move || recent_achievement_groups(&api, &db, &user, own, show_hidden),
+        move |groups, cx| {
+            with_page(cx, |page| {
+                if let Some(data) = page.data.as_mut().filter(|d| d.generation == generation) {
+                    data.achievement_groups = Some(groups);
+                }
+            })
+        },
+    );
+}
+
+/// Fork: [`load_recent_achievements`] from the self-hosted server.
+fn load_server_recent(user: String, own: bool, generation: u64) {
+    let (api, db) = (crate::app::api(), crate::app::db());
+    let show_hidden = crate::services::prefs::flag(
+        &crate::services::prefs::get(),
+        "showHiddenAchievementsDescription",
+    );
+    crate::ui_thread::spawn(
+        "bp-profile-server-achievements",
+        move || self_hosted_recent::groups(&api, &db, &user, own, show_hidden),
         move |groups, cx| {
             with_page(cx, |page| {
                 if let Some(data) = page.data.as_mut().filter(|d| d.generation == generation) {

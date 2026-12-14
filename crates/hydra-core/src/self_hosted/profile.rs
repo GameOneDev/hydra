@@ -120,6 +120,83 @@ pub fn fill_stats(api: &HydraApi, user_id: &str, query: &[(&str, String)], stats
     }
 }
 
+/// A game of the server's recent achievements of a user.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RecentGame {
+    pub shop: String,
+    pub object_id: String,
+    pub title: String,
+    pub cover: Option<String>,
+    pub unlocked_count: i64,
+    /// (name, unlock time in ms), newest first.
+    pub achievements: Vec<(String, i64)>,
+}
+
+/// The server's `{games: [...]}` answer, newest game first.
+pub fn parse_recent(body: &Value) -> Option<Vec<RecentGame>> {
+    let games = body.get("games")?.as_array()?;
+    let text = |v: &Value, k: &str| {
+        v.get(k)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
+    Some(
+        games
+            .iter()
+            .filter_map(|game| {
+                let shop = text(game, "shop");
+                let object_id = text(game, "objectId");
+                if shop.is_empty() || object_id.is_empty() {
+                    return None;
+                }
+                let achievements = game
+                    .get("achievements")
+                    .and_then(Value::as_array)
+                    .map(|list| {
+                        list.iter()
+                            .filter_map(|a| {
+                                let name = text(a, "name");
+                                let time = a.get("unlockTime").and_then(Value::as_f64)?;
+                                (!name.is_empty()).then_some((name, time as i64))
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                Some(RecentGame {
+                    title: text(game, "title"),
+                    cover: Some(text(game, "coverUrl")).filter(|c| !c.is_empty()),
+                    unlocked_count: game
+                        .get("unlockedCount")
+                        .and_then(Value::as_i64)
+                        .unwrap_or(0),
+                    shop,
+                    object_id,
+                    achievements,
+                })
+            })
+            .collect(),
+    )
+}
+
+/// `user_id`'s recent achievements on the server
+/// (`GET /profile/achievements/{id}`), for a profile without a
+/// subscription; `None` without the feature or when the read failed.
+/// Worker threads.
+pub fn recent_achievements(api: &HydraApi, user_id: &str) -> Option<Vec<RecentGame>> {
+    if user_id.is_empty() || !api.is_logged_in() || !super::offers_answering("achievements") {
+        return None;
+    }
+    let path = format!("/profile/achievements/{}", encode_component(user_id));
+    match api.get(&path, &[], options()) {
+        Ok(body) => parse_recent(&body),
+        Err(error) => {
+            log::warn!("self-hosted: couldn't read a profile's recent achievements: {error}");
+            None
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -220,5 +297,32 @@ mod tests {
             assert_eq!(lacking["unlockedAchievementSum"], Value::Null);
         });
         assert_eq!(log.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn the_servers_recent_achievements_are_read_with_their_shape() {
+        assert_eq!(parse_recent(&Value::Null), None);
+        let body = json!({"games": [
+            {"shop": "steam", "objectId": "620", "title": "Portal 2", "coverUrl": "https://c/620.jpg",
+             "unlockedCount": 12, "achievements": [{"name": "ACH_A", "unlockTime": 200}, {"name": "", "unlockTime": 1}]},
+            {"shop": null, "objectId": "x", "achievements": []},
+        ]});
+        let games = parse_recent(&body).unwrap();
+        assert_eq!(games.len(), 1);
+        assert_eq!(games[0].unlocked_count, 12);
+        assert_eq!(games[0].cover.as_deref(), Some("https://c/620.jpg"));
+        assert_eq!(games[0].achievements, vec![("ACH_A".to_string(), 200)]);
+
+        let (base, log) = test_server::serve_requests(move |_| (200, body.to_string()));
+        let api = HydraApi::for_tests(&base, "u1");
+        with_test_state(State::default(), || {
+            assert_eq!(recent_achievements(&api, "friend"), None);
+        });
+        with_test_state(test_server::server_state(&base, &["achievements"]), || {
+            assert_eq!(recent_achievements(&api, "friend").unwrap().len(), 1);
+        });
+        let sent = test_server::requests(&log);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].path, "/profile/achievements/friend");
     }
 }
