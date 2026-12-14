@@ -286,13 +286,13 @@ fn strip_stored_subscription(db: &Db) {
         && subscription::strip(&mut user)
         && let Err(error) = db.put_in(keys::LOCAL_STORAGE, "userDetails", &user.to_string())
     {
-        log::error!(target: "self-hosted", "couldn't update the stored user: {error}");
+        log::error!("self-hosted: couldn't update the stored user: {error}");
     }
     if let Some(mut user) = db.get::<Value>(keys::USER)
         && subscription::strip(&mut user)
         && let Err(error) = db.put(keys::USER, &user)
     {
-        log::error!(target: "self-hosted", "couldn't update the stored user: {error}");
+        log::error!("self-hosted: couldn't update the stored user: {error}");
     }
 }
 
@@ -318,7 +318,10 @@ fn apply_url(url: Option<String>) {
         Some(_) => {}
     }
     if changed {
-        log::info!(target: "self-hosted", "server: {}", if url.is_some() { "set" } else { "none" });
+        log::info!(
+            "self-hosted: server {}",
+            if url.is_some() { "set" } else { "removed" }
+        );
     }
     refresh_soon();
 }
@@ -369,7 +372,7 @@ fn start_monitor() {
             }
         });
     if let Err(error) = spawned {
-        log::error!(target: "self-hosted", "couldn't start the monitor: {error}");
+        log::error!("self-hosted: couldn't start the monitor: {error}");
     }
 }
 
@@ -433,17 +436,17 @@ pub fn refresh(client: &reqwest::blocking::Client) {
     }
     match &probe.error {
         None => log::info!(
-            target: "self-hosted",
-            "server {} {} ({} ms): {}",
+            "self-hosted: server {} {} ({} ms): {}",
             probe.name.as_deref().unwrap_or("unknown"),
             probe.version.as_deref().unwrap_or("unknown version"),
             probe.latency_ms.unwrap_or_default(),
             probe.features.join(", ")
         ),
-        Some(error) => log::error!(
-            target: "self-hosted",
-            "server probe failed, the features gated on it stay off: {error}"
-        ),
+        Some(error) => {
+            log::error!(
+                "self-hosted: server probe failed, the features gated on it stay off: {error}"
+            )
+        }
     }
     set_status(Status {
         url: Some(url.clone()),

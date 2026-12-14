@@ -191,7 +191,7 @@ impl SettingsPage {
             }
             // the preference couldn't be written: the server isn't applied
             Err(error) => {
-                log::error!(target: "self-hosted", "couldn't save the server: {error}");
+                log::error!("self-hosted: couldn't save the server: {error}");
                 toast::error(
                     tr_with(
                         "settings.self_hosted_save_failed",

@@ -25,7 +25,7 @@ pub fn from_preferences(preferences: &Value) -> Option<String> {
     if is_valid(&url) {
         Some(url)
     } else {
-        log::error!(target: "self-hosted", "ignoring a self-hosted server URL that isn't http(s)");
+        log::error!("ignoring a self-hosted server URL that isn't http(s)");
         None
     }
 }
