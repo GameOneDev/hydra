@@ -6,7 +6,8 @@
 //! presence, game sessions and friend actions). Every count it reports passes
 //! through [`on_online_count`]: a count of 0, or a signed-out session, clears
 //! the list without a request; any other count fetches one page of
-//! `/profile/friends` (50, as v4) and keeps the friends who are online. There
+//! `/profile/friends` (50, as v4; with v5's `shop` params, so a
+//! friend's Classics game shows) and keeps the friends who are online. There
 //! is no timer: v5 stopped polling the friends list.
 
 use std::cell::Cell;
@@ -103,7 +104,8 @@ pub fn on_online_count(count: u32, cx: &mut App) {
         "online-friends",
         move || {
             api.get(
-                "/profile/friends",
+                // v5's own list path: Classics' current games included
+                hydra_core::chat::PROFILE_FRIENDS_PATH,
                 &[("take", PAGE_SIZE.to_string()), ("skip", "0".into())],
                 Options::default(),
             )
