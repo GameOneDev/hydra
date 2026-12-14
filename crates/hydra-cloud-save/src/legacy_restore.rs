@@ -203,8 +203,12 @@ fn resolved(path: &Path) -> Option<PathBuf> {
 }
 
 /// The folder a file goes to is really under one of `real_roots` (a link
-/// on the way, such as a prefix's `dosdevices/z:`, can't lead out).
+/// on the way, such as a prefix's `dosdevices/z:`, can't lead out). Not on
+/// Windows: no Wine links there, and a junctioned Documents is the user's.
 fn really_allowed(destination: &Path, real_roots: &[PathBuf]) -> bool {
+    if cfg!(windows) {
+        return true;
+    }
     let (Some(parent), Some(name)) = (destination.parent(), destination.file_name()) else {
         return false;
     };
@@ -548,7 +552,11 @@ backups:
     #[cfg(unix)]
     #[test]
     fn a_link_out_of_the_allowed_folders_is_refused() {
-        let dir = std::env::temp_dir().join(format!("hydra-v1-link-{}", std::process::id()));
+        // resolved: macOS's temp folder is behind a link
+        let dir = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("hydra-v1-link-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let home = dir.join("home");
         let outside = dir.join("outside");

@@ -149,32 +149,40 @@ impl SettingsPage {
             panel.error = None;
         }
         panel.url = url;
-        panel.capabilities = hydra_core::self_hosted::has_capabilities();
         panel.loading = true;
         panel.generation += 1;
         let generation = panel.generation;
         let weak = cx.entity().downgrade();
-        ui_thread::spawn("cloud-save-manager-list", load, move |loaded, cx| {
-            let _ = weak.update(cx, |page, cx| {
-                if let Some(panel) = page.cloud_saves.as_mut()
-                    && panel.generation == generation
-                {
-                    panel.loading = false;
-                    match loaded {
-                        Ok(groups) => {
-                            panel.groups = groups;
-                            panel.error = None;
-                        }
-                        Err(error) => {
-                            log::warn!("[Cloud Save] manager: couldn't list the saves: {error}");
-                            panel.groups.clear();
-                            panel.error = Some(error);
+        // the server's first answer as the list saw it (its lists wait for it)
+        let load = || (load(), hydra_core::self_hosted::has_capabilities());
+        ui_thread::spawn(
+            "cloud-save-manager-list",
+            load,
+            move |(loaded, capabilities), cx| {
+                let _ = weak.update(cx, |page, cx| {
+                    if let Some(panel) = page.cloud_saves.as_mut()
+                        && panel.generation == generation
+                    {
+                        panel.loading = false;
+                        panel.capabilities = capabilities;
+                        match loaded {
+                            Ok(groups) => {
+                                panel.groups = groups;
+                                panel.error = None;
+                            }
+                            Err(error) => {
+                                log::warn!(
+                                    "[Cloud Save] manager: couldn't list the saves: {error}"
+                                );
+                                panel.groups.clear();
+                                panel.error = Some(error);
+                            }
                         }
                     }
-                }
-                cx.notify();
-            });
-        });
+                    cx.notify();
+                });
+            },
+        );
         cx.notify();
     }
 
