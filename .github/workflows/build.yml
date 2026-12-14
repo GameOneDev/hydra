@@ -750,7 +750,9 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           zsh tools/bundle.sh
-          cp crates/hydra-torrent/bridge/prebuilt/*-osx/lib/libhydra_torrent_bridge.dylib target/Hydra.app/Contents/MacOS/ 2>/dev/null || true
+          # the bridge for this runner's arch (hydra-torrent's build.rs puts it there)
+          cp target/release/libhydra_torrent_bridge.dylib target/Hydra.app/Contents/MacOS/
+          lipo -archs target/Hydra.app/Contents/MacOS/libhydra_torrent_bridge.dylib
           codesign --force --deep --sign - target/Hydra.app
           mkdir -p dist
           ditto -c -k --keepParent target/Hydra.app "dist/Hydra-${{ matrix.artifact }}.zip"
@@ -761,6 +763,8 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force dist/app | Out-Null
           Copy-Item target/release/hydra.exe, target/release/*.dll dist/app
+          # FFmpeg and dav1d are DLLs in the arm64 vcpkg triplet (windows-deps sets FFMPEG_DIR)
+          Copy-Item (Join-Path $env:FFMPEG_DIR 'bin\*.dll') dist/app
           Compress-Archive -Path dist/app/* -DestinationPath "dist/Hydra-${{ matrix.artifact }}.zip"
 
       - name: Keep the build

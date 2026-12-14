@@ -35,6 +35,8 @@ fn main() {
     }
     println!("cargo:rustc-link-search=native={}", lib_dir.display());
     println!("cargo:rerun-if-changed={}", shared.display());
+    // (this crate's own tests and examples; hydra-gpui's build.rs sets the
+    // app binary's)
     if target_os == "linux" {
         println!("cargo:rustc-link-arg=-Wl,-rpath,$ORIGIN");
     } else if target_os == "macos" {

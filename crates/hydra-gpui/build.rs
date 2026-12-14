@@ -42,8 +42,12 @@ fn collect(dir: &Path, root: &Path, ext: &[&str], out: &mut Vec<(String, String)
 fn main() {
     // hydra-torrent copies libhydra_torrent_bridge.so next to the binary;
     // its own rpath link arg doesn't reach this crate's binary.
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
-        println!("cargo:rustc-link-arg-bin=hydra=-Wl,-rpath,$ORIGIN");
+    match std::env::var("CARGO_CFG_TARGET_OS").as_deref() {
+        Ok("linux") => println!("cargo:rustc-link-arg-bin=hydra=-Wl,-rpath,$ORIGIN"),
+        // fork: the macOS builds load libhydra_torrent_bridge.dylib from
+        // beside the binary (Hydra.app/Contents/MacOS) the same way
+        Ok("macos") => println!("cargo:rustc-link-arg-bin=hydra=-Wl,-rpath,@executable_path"),
+        _ => {}
     }
     let manifest = std::env::var("CARGO_MANIFEST_DIR").unwrap();
     let assets = Path::new(&manifest).join("assets");
