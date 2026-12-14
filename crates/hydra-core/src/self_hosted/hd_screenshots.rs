@@ -286,7 +286,30 @@ pub fn attempt(store: &LocalScreenshotStore, api: &HydraApi, client_id: &str, no
     if !leased.as_ref().is_some_and(unchanged) {
         return Outcome::Untouched;
     }
-    match upload(api, auth, &record, &id, store, client_id) {
+    // the server set up now is still the one the attempt started with
+    let same_server = || super::url().map(|u| canonical(&u)) == server.as_deref().map(canonical);
+    let give_back = || {
+        let before = copy_of(&record).and_then(|c| c.next_attempt_at);
+        store.update(client_id, |current| {
+            unchanged(current) && {
+                let mut copy = copy_of(current).unwrap_or_else(HdCopy::pending);
+                copy.next_attempt_at = before;
+                set_copy(current, &copy);
+                true
+            }
+        });
+    };
+    match upload(api, auth, &record, &id, store, client_id, &same_server) {
+        Ok(()) if !same_server() => {
+            // another server set up while the save was out: the copy may be
+            // on the first one (its delete goes there); the next attempt
+            // makes it on the new one
+            if let Some(owner) = owner.as_deref() {
+                queue_delete(api.db(), server.as_deref(), owner, &id);
+            }
+            give_back();
+            Outcome::Untouched
+        }
         Ok(()) => {
             // a local file deleted meanwhile leaves a tombstone that still
             // stands for the published screenshot: it keeps the copy
@@ -316,17 +339,10 @@ pub fn attempt(store: &LocalScreenshotStore, api: &HydraApi, client_id: &str, no
             }
             Outcome::Uploaded
         }
-        Err(_) if !auth.is_current(api) => {
-            // another account now: the lease goes back, nothing is counted
-            let before = copy_of(&record).and_then(|c| c.next_attempt_at);
-            store.update(client_id, |current| {
-                unchanged(current) && {
-                    let mut copy = copy_of(current).unwrap_or_else(HdCopy::pending);
-                    copy.next_attempt_at = before;
-                    set_copy(current, &copy);
-                    true
-                }
-            });
+        Err(_) if !auth.is_current(api) || !same_server() => {
+            // another account or server now: the lease goes back, nothing
+            // is counted
+            give_back();
             Outcome::Untouched
         }
         Err(failure) => {
@@ -371,6 +387,7 @@ fn upload(
     id: &str,
     store: &LocalScreenshotStore,
     client_id: &str,
+    same_server: &dyn Fn() -> bool,
 ) -> Result<(), Failure> {
     let original = std::fs::read(Path::new(&record.path)).map_err(|error| Failure {
         stage: "read",
@@ -442,6 +459,16 @@ fn upload(
             .unwrap_or_else(|| "PUBLIC".into())
     };
     let visibility = visibility_now();
+    // the save goes to the server set up now: not another one than the
+    // attempt's (its caller gives the lease back)
+    if !same_server() {
+        return Err(Failure {
+            stage: "save",
+            message: "another server was set up".into(),
+            status: None,
+            silent: true,
+        });
+    }
     auth.request(api, || {
         with_target(Target::SelfHosted, || {
             api.put(
@@ -521,9 +548,17 @@ pub fn delete(api: &HydraApi, id: &str) -> bool {
 const DELETES_SUBLEVEL: &str = "selfHostedHdCopyDeletes";
 static DELETES: Mutex<()> = Mutex::new(());
 
+/// One spelling per server (host case, a default port): the queue's keys
+/// and the copies' servers compare in it.
+fn canonical(url: &str) -> String {
+    reqwest::Url::parse(url)
+        .map(|parsed| parsed.as_str().trim_end_matches('/').to_string())
+        .unwrap_or_else(|_| url.to_string())
+}
+
 /// The queue's key: the server the copy is on, and its owner.
 fn queue_key(url: &str, owner: &str) -> String {
-    format!("{url} {owner}")
+    format!("{} {owner}", canonical(url))
 }
 
 /// Remembers that `owner`'s copy of `id` on `server` (the one set up now
@@ -586,7 +621,7 @@ pub fn send_deletes(api: &HydraApi) -> bool {
     let mut done = Vec::new();
     for id in &queued {
         // another server set up meanwhile isn't sent this one's
-        if super::url().as_deref() != Some(url.as_str()) {
+        if super::url().map(|now| canonical(&now)) != Some(canonical(&url)) {
             break;
         }
         let result = auth.request(api, || {
@@ -672,6 +707,11 @@ pub fn on_blocked(store: &LocalScreenshotStore, db: &Db, id: &str) -> bool {
         return false;
     };
     let had_copy = copy.state == copy_state::UPLOADED || copy.state == copy_state::PENDING;
+    if had_copy && copy.server.is_none() && super::url().is_none() {
+        // no server to tell: the record keeps its copy, so a block or a
+        // forget with a server set up queues the delete
+        return false;
+    }
     copy.state = copy_state::SKIPPED.into();
     copy.next_attempt_at = None;
     store.update(&record.client_id, |current| {
@@ -1456,6 +1496,37 @@ mod tests {
                 assert!(!send_deletes(&api));
             });
             assert_eq!(calls(&first_log), vec!["DELETE /profile/hd-screenshots/s1"]);
+        }
+
+        #[test]
+        fn one_server_spelled_differently_has_one_queue() {
+            assert_eq!(
+                queue_key("https://Cloud.Example.com:443/", "o"),
+                queue_key("https://cloud.example.com", "o")
+            );
+            assert_ne!(
+                queue_key("https://cloud.example.com", "o"),
+                queue_key("https://other.example.com", "o")
+            );
+        }
+
+        #[test]
+        fn a_block_with_no_server_to_tell_keeps_the_copy() {
+            let dir = temp_dir("blocked-none");
+            let db = Arc::new(Db::open(dir.join("db")).expect("db"));
+            let store = open_store_at(db.clone());
+            let mut uploaded = record("owner-none", &image(&dir));
+            // a copy from before records kept their server
+            uploaded.extra.insert(
+                EXTRA_KEY.into(),
+                json!({ "state": "uploaded", "attempts": 1, "nextAttemptAt": null }),
+            );
+            store.put(uploaded).unwrap();
+            assert!(!on_blocked(&store, &db, "s1"));
+            assert_eq!(
+                copy_of(&store.get("c1").unwrap()).unwrap().state,
+                copy_state::UPLOADED
+            );
         }
 
         #[test]

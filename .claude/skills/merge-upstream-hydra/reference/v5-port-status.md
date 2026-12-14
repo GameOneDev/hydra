@@ -166,6 +166,16 @@ Hooks that change upstream behaviour (not only add a fork call):
   stops counting a game Steam no longer has at the next library load.
 - A marked game Hydra already counted time for, with no resolvable
   executable, may show its earlier sessions twice (Hydra's + Steam's).
+- A marked game's library row counts it installed while Steam has its
+  manifest and folder (any state, an update included), while one of
+  Steam's secondary libraries is unreachable (a drive not mounted), and
+  never without Steam's own folder. A marked game whose executable Steam
+  moved is linked again at the next startup or import.
+- An HD copy whose server was switched while its save was out is deleted
+  on the first server and made again on the new one (not unit-tested: the
+  test state is per thread). Copies from before records kept their server
+  go to the server set up when they're deleted; a block with no server set
+  up leaves the copy for a later block or forget.
 - The friends bar takes the room left beside the sidebar-wide brand, a
   260 px search and an estimate of the right side (440 px); with less than
   60 px it isn't drawn. The search keeps upstream's minimum, so the bar

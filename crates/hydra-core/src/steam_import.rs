@@ -88,15 +88,47 @@ pub fn row_loses_marker(
             .map(|steam| steam_apps::library_folders(&steam))
             .unwrap_or_default()
     });
-    let installed = text(game, "objectId")
-        .and_then(|id| steam_apps::find_installed_app(id, libraries))
-        .is_some();
-    // a library that isn't there now (a drive not mounted) may hold it: as
-    // upstream keeps a game on offline storage installed, keep the marker
-    !installed
-        && libraries
-            .iter()
-            .all(|library| library.join("steamapps").is_dir())
+    // any state: a game Steam is updating (StateFlags without the fully
+    // installed bit) still plays through Steam
+    let installed = text(game, "objectId").is_some_and(|id| {
+        steam_apps::app_install_directories(&HashSet::from([id.to_string()]), libraries)
+            .contains_key(id)
+    });
+    if installed {
+        return false;
+    }
+    // no Steam here (its own folder is missing): nothing plays it
+    let has = |library: &PathBuf| library.join("steamapps").is_dir();
+    if !libraries.first().is_some_and(has) {
+        return true;
+    }
+    // another library that isn't there now (a drive not mounted) may hold
+    // it: as upstream keeps a game on offline storage installed, keep it
+    libraries.iter().skip(1).all(has)
+}
+
+/// Hydra counted the game's sessions (its playtime): Steam's own total
+/// (the marker's localconfig playtime) would count them again.
+fn hydra_counted(game: &Obj) -> bool {
+    game.get("playTimeInMilliseconds")
+        .and_then(Value::as_f64)
+        .is_some_and(|t| t > 0.0)
+}
+
+/// A marked game whose stored executable is gone from a Steam library that
+/// is there (Steam moved or reinstalled it): its path is stale.
+fn stale_executable(game: &Obj, libraries: &[PathBuf]) -> bool {
+    is_marked(game)
+        && text(game, "executablePath").is_some_and(|path| scan::executable_gone(path, libraries))
+}
+
+/// Forgets a stale executable, so the game is linked again (or plays
+/// through Steam's URL).
+fn clear_executable(db: &Db, key: &str) {
+    let _ = library_actions::update_game_record(db, key, |game| {
+        game.remove("executablePath");
+        game.remove("executablePathUpdatedAt");
+    });
 }
 
 /// The URL that plays a [`launches_through_steam`] game.
@@ -225,9 +257,15 @@ pub fn link_launch_through_steam(db: &Db, libraries: &[PathBuf], resolve: &dyn R
         .entries::<Obj>(keys::GAMES)
         .unwrap_or_default()
         .into_iter()
-        .filter(|(_, game)| launches_through_steam(game) && !flag(game, "hasActiveSteamImport"))
+        .filter(|(_, game)| {
+            (launches_through_steam(game) || stale_executable(game, libraries))
+                && !flag(game, "hasActiveSteamImport")
+        })
         .collect();
     for (key, game) in candidates {
+        if text(&game, "executablePath").is_some() {
+            clear_executable(db, &key);
+        }
         let object_id = text(&game, "objectId").unwrap_or_default().to_string();
         let executable = steam_apps::find_installed_app(&object_id, libraries)
             .and_then(|app| resolve.executable(&object_id, &app.install_directory));
@@ -293,19 +331,21 @@ pub fn import_installed(
             Some(game) if !flag(&game, "isDeleted") => {
                 // a game the user linked already is left as it is, and one
                 // with an active Steam import is `steam_link`'s
-                if text(&game, "executablePath").is_some() || flag(&game, "hasActiveSteamImport") {
+                if flag(&game, "hasActiveSteamImport") {
                     continue;
+                }
+                if text(&game, "executablePath").is_some() {
+                    if !stale_executable(&game, libraries) {
+                        continue;
+                    }
+                    clear_executable(db, &key);
                 }
                 // Hydra counted this game's sessions: Steam's own total
                 // (the marker's playtime) would count them again, so with
                 // an executable it stays upstream's (Hydra counts, v5
                 // launches it through Steam). Without one it needs the
                 // marker to play.
-                let counted = game
-                    .get("playTimeInMilliseconds")
-                    .and_then(Value::as_f64)
-                    .is_some_and(|t| t > 0.0);
-                let mark = executable.is_none() || !counted;
+                let mark = executable.is_none() || !hydra_counted(&game);
                 if let Some(record) = mark_and_link(db, &key, executable.as_deref(), mark) {
                     let path = text(&record, "executablePath").unwrap_or_default();
                     result.linked.push(found(&record, object_id, path));
@@ -324,7 +364,11 @@ pub fn import_installed(
                     continue;
                 };
                 let _ = library_actions::update_game_record(db, &key, |game| {
-                    game.insert(MARKER.into(), json!(true));
+                    // a restored game keeps its playtime: the same rule as
+                    // a library game's
+                    if executable.is_none() || !hydra_counted(game) {
+                        game.insert(MARKER.into(), json!(true));
+                    }
                     if executable.is_none() {
                         game.remove("executablePath");
                         game.remove("executablePathUpdatedAt");
@@ -349,12 +393,27 @@ pub fn import_installed(
 /// own folders and app info.
 pub fn import_detected(db: &Db, api: &HydraApi) -> Imported {
     let paths = SteamPaths::detect();
-    let ids: HashSet<String> = steam_apps::installed_apps(&paths.libraries)
-        .into_iter()
-        .map(|app| app.app_id)
+    let apps = steam_apps::installed_apps(&paths.libraries);
+    let ids: HashSet<String> = apps.iter().map(|app| app.app_id.clone()).collect();
+    // the catalogue fallback reads the executables store: signed in, the
+    // library sync fills it (wait, as the watcher does), then ask only for
+    // the games this import may link (not in the library, deleted, or
+    // without an executable), tools left out
+    while executables::is_waiting_for_library(api) {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    let wanted: Vec<&str> = apps
+        .iter()
+        .filter(|app| !app.name.as_deref().is_some_and(is_known_tool))
+        .filter(|app| {
+            let record: Option<Obj> = db.get_in(keys::GAMES, &keys::game("steam", &app.app_id));
+            record.is_none_or(|game| {
+                flag(&game, "isDeleted") || text(&game, "executablePath").is_none()
+            })
+        })
+        .map(|app| app.app_id.as_str())
         .collect();
-    // the catalogue fallback reads the executables store: fill it first
-    executables::ensure_games(api, ids.iter().map(String::as_str), false);
+    executables::ensure_games(api, wanted, false);
     let resolver = SteamResolver::new(&paths, ids);
     let mut imported = import_installed(db, api, &paths.libraries, &resolver);
     let linked = link_launch_through_steam(db, &paths.libraries, &resolver);
@@ -595,6 +654,33 @@ mod tests {
     }
 
     #[test]
+    fn a_moved_game_is_linked_again_and_an_updating_one_stays_playable() {
+        // Steam moved 91 (its old folder is gone, the library is there);
+        // 92 is being updated (StateFlags without the installed bit)
+        let (_l, lib) = library(&[
+            ("91", "Moved", "moved-new", 4, true),
+            ("92", "Updating", "updating", 1026, false),
+        ]);
+        let db = db();
+        let stale = lib.join("steamapps/common/moved-old/game.exe");
+        put(
+            &db,
+            "91",
+            json!({ "shop": "steam", "objectId": "91", "launchThroughSteam": true, "executablePath": stale.to_string_lossy() }),
+        );
+        let linked = link_launch_through_steam(&db, std::slice::from_ref(&lib), &fixture());
+        assert_eq!(linked.linked.len(), 1, "{linked:?}");
+        let moved = get(&db, "91");
+        assert!(text(&moved, "executablePath").is_some_and(|p| p.contains("moved-new")));
+        let updating = json!({ "shop": "steam", "objectId": "92", "launchThroughSteam": true });
+        assert!(!row_loses_marker(
+            updating.as_object().unwrap(),
+            false,
+            &mut Some(vec![lib.clone()])
+        ));
+    }
+
+    #[test]
     fn a_row_loses_the_marker_once_steam_cant_play_the_game() {
         let (_l, lib) = library(&[("70", "Installed", "installed", 4, false)]);
         let game = |v: Value| v.as_object().unwrap().clone();
@@ -618,6 +704,9 @@ mod tests {
             false,
             &mut Some(Vec::new())
         ));
+        // Steam's own folder missing (Steam uninstalled): nothing plays it
+        let gone = || Some(vec![PathBuf::from("/nonexistent/hydra-steam-root")]);
+        assert!(row_loses_marker(&game(marked("70")), false, &mut gone()));
         // a library that isn't mounted may hold it: kept
         let offline = || {
             Some(vec![
