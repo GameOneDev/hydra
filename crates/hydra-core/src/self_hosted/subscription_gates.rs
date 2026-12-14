@@ -149,6 +149,12 @@ pub const GATES: &[Gate] = &[
         why: "as banner_clicked",
     },
     Gate {
+        file: "crates/hydra-gpui/src/game/assets.rs",
+        reader: "subscriber() / subscription_notice (artwork_syncs)",
+        needs: Needs::RealOrServer("custom-artwork"),
+        why: "the artwork uploads and the custom_assets_not_sync notice: with a server set up only when it offers custom-artwork (the router refuses the calls otherwise), without one a real subscription (self_hosted::artwork::syncs)",
+    },
+    Gate {
         file: "crates/hydra-gpui/src/services/library_sync.rs",
         reader: "can_reconcile_custom_artwork (custom-artwork reconcile)",
         needs: Needs::Real,

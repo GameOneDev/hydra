@@ -27,6 +27,23 @@ use crate::library_sync::MergeContext;
 
 pub const FEATURE: &str = "custom-artwork";
 
+/// Whether custom artwork changes sync anywhere: with a server set up, only
+/// when it offers [`FEATURE`] (the router refuses the artwork calls
+/// otherwise, a real subscription included); without one, only for a real
+/// subscriber (official Hydra). Gates the uploads and the "won't sync"
+/// notice of the artwork panel.
+pub fn syncs(real_subscription: bool) -> bool {
+    syncs_with(
+        super::is_enabled(),
+        super::offers(FEATURE),
+        real_subscription,
+    )
+}
+
+fn syncs_with(server: bool, offered: bool, real_subscription: bool) -> bool {
+    if server { offered } else { real_subscription }
+}
+
 /// The server's artwork kinds and the profile rows' fields.
 const FIELDS: [(&str, &str); 4] = [
     ("grids", "customLibraryImageUrl"),
@@ -303,6 +320,16 @@ pub fn overlay_library_response(api: &HydraApi, user_id: &str, response: &mut Va
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn artwork_syncs_where_the_router_sends_it() {
+        // a server set up decides, whatever the subscription
+        assert!(super::syncs_with(true, true, false));
+        assert!(!super::syncs_with(true, false, true));
+        // no server: official Hydra, for a real subscriber only
+        assert!(super::syncs_with(false, false, true));
+        assert!(!super::syncs_with(false, false, false));
+    }
     use crate::self_hosted::{State, test_server, with_test_state};
     use serde_json::json;
     use std::sync::Arc;

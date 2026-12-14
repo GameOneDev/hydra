@@ -173,7 +173,14 @@ fn signed_in() -> bool {
 }
 
 fn subscriber(cx: &App) -> bool {
-    app::session(cx).read(cx).has_subscription && signed_in()
+    // fork: where the artwork calls go (self_hosted::artwork::syncs)
+    artwork_syncs(cx) && signed_in()
+}
+
+/// Fork: the server, when one is set up, decides; otherwise a real
+/// subscription (the synthetic one is on for any server).
+fn artwork_syncs(cx: &App) -> bool {
+    hydra_core::self_hosted::artwork::syncs(app::session(cx).read(cx).has_real_subscription)
 }
 
 fn refresh(cx: &mut App) {
@@ -1899,7 +1906,7 @@ pub(crate) fn panel(
     }
     let custom = shop == "custom";
     let signed_in = signed_in();
-    let subscription_notice = !custom && !app::session(cx).read(cx).has_subscription;
+    let subscription_notice = !custom && !artwork_syncs(cx); // fork
     let mut out = div()
         .flex()
         .flex_col()
