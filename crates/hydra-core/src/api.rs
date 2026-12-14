@@ -900,6 +900,21 @@ mod self_hosted_tests {
     }
 
     #[test]
+    fn a_scope_taken_while_the_token_was_swapped_is_stale_after() {
+        // sign-in and sign-out bump the generation once before the token
+        // swap and once after it: a generation read in between (paired
+        // with the old token's user) is never current afterwards
+        let api = api("http://127.0.0.1:9");
+        let before = api.auth_generation();
+        api.sign_in("token", "refresh", 3600.0);
+        assert_eq!(api.auth_generation(), before + 2);
+        assert!(!api.is_generation_current(before + 1));
+        let signed_in = api.auth_generation();
+        api.clear_session();
+        assert_eq!(api.auth_generation(), signed_in + 2);
+    }
+
+    #[test]
     fn removing_one_download_source_tells_the_server_its_url() {
         let api = api("http://127.0.0.1:1");
         api.db

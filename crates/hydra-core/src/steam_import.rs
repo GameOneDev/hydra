@@ -66,7 +66,8 @@ pub fn launches_through_steam(game: &Obj) -> bool {
 /// reads as upstream's would. It goes when the stored executable was found
 /// gone (Steam uninstalled or moved the game, and the stale path would fail
 /// the launch), and when a game without one isn't installed in any Steam
-/// library (`steam://` would only offer Steam's install dialog).
+/// library while every library is there (`steam://` would only offer
+/// Steam's install dialog).
 /// `libraries` is the row builder's lazily detected list.
 pub fn row_loses_marker(
     game: &Obj,
@@ -87,9 +88,15 @@ pub fn row_loses_marker(
             .map(|steam| steam_apps::library_folders(&steam))
             .unwrap_or_default()
     });
-    text(game, "objectId")
+    let installed = text(game, "objectId")
         .and_then(|id| steam_apps::find_installed_app(id, libraries))
-        .is_none()
+        .is_some();
+    // a library that isn't there now (a drive not mounted) may hold it: as
+    // upstream keeps a game on offline storage installed, keep the marker
+    !installed
+        && libraries
+            .iter()
+            .all(|library| library.join("steamapps").is_dir())
 }
 
 /// The URL that plays a [`launches_through_steam`] game.
@@ -610,6 +617,18 @@ mod tests {
             &game(marked("70")),
             false,
             &mut Some(Vec::new())
+        ));
+        // a library that isn't mounted may hold it: kept
+        let offline = || {
+            Some(vec![
+                lib.clone(),
+                PathBuf::from("/nonexistent/hydra-steam-lib"),
+            ])
+        };
+        assert!(!row_loses_marker(
+            &game(marked("80")),
+            false,
+            &mut offline()
         ));
         // its executable was found gone: the stale path would fail the launch
         let mut linked = marked("70");

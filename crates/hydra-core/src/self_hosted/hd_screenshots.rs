@@ -1372,6 +1372,31 @@ mod tests {
         }
 
         #[test]
+        fn a_record_forgotten_during_the_save_gets_no_visibility_fix() {
+            let dir = temp_dir("forgotten");
+            let db = Arc::new(Db::open(dir.join("db")).expect("db"));
+            let store = Arc::new(open_store_at(db.clone()));
+            store.put(record("owner-gone", &image(&dir))).unwrap();
+            let forgetting = store.clone();
+            let (url, log) = server_with(200, move |r| {
+                if r.method == "PUT" && r.path == "/profile/hd-screenshots/s1" {
+                    forgetting.delete("c1");
+                }
+            });
+            let api = HydraApi::for_tests("http://127.0.0.1:9", "owner-gone");
+            with_test_state(test_server::server_state(&url, &[FEATURE]), || {
+                attempt(&store, &api, "c1", 1_000)
+            });
+            let seen = calls(&log);
+            // the copy goes, it isn't made public first
+            assert!(!seen.iter().any(|c| c.starts_with("PATCH")), "{seen:?}");
+            assert!(
+                seen.contains(&"DELETE /profile/hd-screenshots/s1".to_string()),
+                "{seen:?}"
+            );
+        }
+
+        #[test]
         fn deletes_wait_for_the_server_and_their_owner() {
             let dir = temp_dir("deletes");
             let failing = Arc::new(std::sync::atomic::AtomicBool::new(true));

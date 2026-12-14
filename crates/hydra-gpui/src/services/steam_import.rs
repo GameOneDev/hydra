@@ -34,10 +34,11 @@ pub fn startup() {
     let spawned = std::thread::Builder::new()
         .name("steam-import-link".into())
         .spawn(move || {
-            let linked = hydra_core::steam_import::link_detected(&db, &api);
-            // Steam's count of the games it manages (reloads the library
-            // when it changed)
+            // Steam's count of the games it manages first (reloads the
+            // library when it changed): the link may wait for the library
+            // sync's catalogue
             hydra_core::steam_local_playtime::refresh();
+            let linked = hydra_core::steam_import::link_detected(&db, &api);
             if linked.linked.is_empty() {
                 return;
             }

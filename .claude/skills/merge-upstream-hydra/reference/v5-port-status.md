@@ -81,13 +81,48 @@ subscription reader against it.
 | `b71dccf1a` `5389546fc` | Souvenirs: upload host (Server / Official / Hold / NoSubscription), list server-first, writes follow the listing host, visibility mirror, gates `RealOrServer("souvenirs")`, review fixes. |
 | `0d2d52bfb` `b937703ac` | Playtime mirror (after official accepted, own thread, quit waits ≤ 2 s), untracked Steam/Epic time, 13-week heatmap; 1080p HD screenshot copies with a delete queue; review fixes. |
 | `8624b4491` `8fcb1fc5d` | Sidebar pins the running game; online friends bar in the title bar (one `/profile/friends?take=50` only when the online count > 0). |
-| `567f0999a` `371524ae1` | Steam: v4 `launchThroughSteam` games get their executable at startup; unresolved ones keep a `steam://rungameid` fallback; one-click Steam import button (every OS); review fixes. |
+| `567f0999a` `371524ae1` `f647f1807` | Steam: v4 `launchThroughSteam` games get their executable at startup; unresolved ones keep a `steam://rungameid` fallback; one-click Steam import button (every OS); review fixes. |
 | `72291c31f` | Steam playtime of marked games from `localconfig.vdf`; Hydra stops counting its own time for them when run from the Steam library. |
 | `a6758ece1` `c6053d96a` | Big Picture self-hosted settings, a section at the end of the Integrations tab (status, URL via the virtual keyboard, test, save, check again, remove). |
+| `f647f1807` | Review fixes: friends list tied to the session it was fetched for, friends bar room, BP section focus, Steam startup link waits for the catalogue only when needed. |
+| `ef29250f2` | HD copy deletes go to the server the copy is on; `HydraApi` bumps the auth generation again after a sign-in/sign-out token swap. |
 
 hydra-server (same branch): `DELETE /profile/games/achievements/{id}?removeSouvenirs=true`
 deletes the game's souvenirs and their images; without the parameter v4
 launchers keep today's behaviour.
+
+### Fork edits in upstream files
+Fork logic lives in fork-owned files (`crates/hydra-core/src/self_hosted/`,
+`steam_import.rs`, `steam_local_playtime.rs`, `services/self_hosted.rs`,
+`services/steam_import.rs`, `services/online_friends.rs`,
+`online_friends_bar.rs`, `self_hosted_text.rs`, the settings/profile fork
+views). Upstream files carry short hooks marked `// fork`. Regenerate the
+list on every merge, and re-check each hook a conflict touched:
+
+    git grep -n "// fork" -- crates
+
+Files with hooks (count): crates/hydra-gpui/src/big_picture/pages/profile/mod.rs (15), crates/hydra-launch/src/watcher.rs (9), crates/hydra-gpui/src/pages/settings/mod.rs (9), crates/hydra-gpui/src/pages/profile/mod.rs (8), crates/hydra-core/src/api.rs (8), crates/hydra-gpui/src/services/steam_sync.rs (7), crates/hydra-gpui/src/big_picture/pages/settings/mod.rs (7), crates/hydra-gpui/src/big_picture/modals/game_settings/danger.rs (7), crates/hydra-core/src/profile.rs (7), crates/hydra-gpui/src/main.rs (6), crates/hydra-gpui/src/game/option_actions.rs (6), crates/hydra-core/src/library_sync.rs (6), crates/hydra-gpui/src/big_picture/pages/settings/emulation/cloud_saves.rs (5), crates/hydra-gpui/src/titlebar.rs (4), crates/hydra-gpui/src/screenshots/mod.rs (4), crates/hydra-core/src/souvenir_worker/host.rs (4), crates/hydra-core/src/lib.rs (4), crates/hydra-gpui/src/services/mod.rs (3), crates/hydra-gpui/src/services/library_sync.rs (3), crates/hydra-gpui/src/pages/profile/hero.rs (3), crates/hydra-gpui/src/emulation_saves/detail_view.rs (3), crates/hydra-gpui/src/app.rs (3), crates/hydra-core/src/library.rs (3), crates/hydra-core/src/achievements.rs (3), crates/hydra-update/build.rs (2), crates/hydra-gpui/src/sidebar.rs (2), crates/hydra-gpui/src/services/epic.rs (2), crates/hydra-gpui/src/screenshots/removal.rs (2), crates/hydra-gpui/src/pages/profile/souvenirs.rs (2), crates/hydra-gpui/src/pages/profile/edit.rs (2), crates/hydra-gpui/src/library.rs (2), crates/hydra-gpui/src/game/options.rs (2), crates/hydra-gpui/src/emulation_saves/mod.rs (2), crates/hydra-gpui/src/data.rs (2), crates/hydra-gpui/src/big_picture/modals/game_settings/mod.rs (2), crates/hydra-gpui/src/big_picture/layout/sidebar.rs (2), crates/hydra-core/src/library_actions.rs (2), crates/hydra-cloud-save/src/lib.rs (2), crates/hydra-cloud-save/src/automatic.rs (2), crates/hydra-torrent/build.rs (1), crates/hydra-gpui/src/souvenir_sync.rs (1), crates/hydra-gpui/src/souvenir_capture.rs (1), crates/hydra-gpui/src/services/support.rs (1), crates/hydra-gpui/src/services/steam_sessions.rs (1), crates/hydra-gpui/src/services/realtime.rs (1), crates/hydra-gpui/src/services/prefs.rs (1), crates/hydra-gpui/src/services/games.rs (1), crates/hydra-gpui/src/services/game_menu.rs (1), crates/hydra-gpui/src/services/app_update.rs (1), crates/hydra-gpui/src/services/achievements.rs (1), crates/hydra-gpui/src/screenshots/upload.rs (1), crates/hydra-gpui/src/screenshot_ui/panel.rs (1), crates/hydra-gpui/src/screenshot_ui/manage.rs (1), crates/hydra-gpui/src/pages/settings/sources.rs (1), crates/hydra-gpui/src/pages/settings/integrations_steam.rs (1), crates/hydra-gpui/src/pages/settings/account.rs (1), crates/hydra-gpui/src/pages/recompilation/rom_sources.rs (1), crates/hydra-gpui/src/pages/profile/rail.rs (1), crates/hydra-gpui/src/pages/achievements.rs (1), crates/hydra-gpui/src/game/side_achievements.rs (1), crates/hydra-gpui/src/game/hero.rs (1), crates/hydra-gpui/src/game/download_flow.rs (1), crates/hydra-gpui/src/big_picture/pages/settings/integrations.rs (1), crates/hydra-gpui/src/big_picture/pages/settings/emulation/memory_cards.rs (1), crates/hydra-gpui/src/big_picture/pages/settings/downloads.rs (1), crates/hydra-gpui/src/big_picture/pages/home/hero.rs (1), crates/hydra-gpui/src/big_picture/pages/game_achievements/mod.rs (1), crates/hydra-gpui/src/big_picture/pages/game/mod.rs (1), crates/hydra-gpui/src/big_picture/pages/game/local_sidebar.rs (1), crates/hydra-gpui/src/big_picture/pages/game/hero.rs (1), crates/hydra-gpui/src/big_picture/modals/download_game/options.rs (1), crates/hydra-gpui/build.rs (1), crates/hydra-emulators/src/souvenir_config.rs (1), crates/hydra-emulators/src/rpcs3_session_config.rs (1), crates/hydra-emulators/src/ra_sync.rs (1), crates/hydra-downloads/src/hosters/mod.rs (1), crates/hydra-core/src/test_mode.rs (1), crates/hydra-core/src/support.rs (1), crates/hydra-core/src/self_hosted/mod.rs (1), crates/hydra-core/src/artwork.rs (1), crates/hydra-core/src/achievement_watcher.rs (1), crates/hydra-cloud-save/src/sync.rs (1), crates/hydra-cloud-save/src/eligibility.rs (1), crates/hydra-cloud-save/src/custom_path_store.rs (1), crates/hydra-bp-data/src/library_page.rs (1).
+
+Hooks that change upstream behaviour (not only add a fork call):
+- `hydra-core/src/api.rs` `sign_in` / `clear_session`: a second
+  auth-generation bump after the token swap (a scope captured mid-swap is
+  stale); also the per-request route, the server 401 that never signs out,
+  the `/profile/me` injection.
+- `hydra-core/src/library.rs` `is_installed` / `is_playable` count steam://
+  fallback games; `load_library` clears the row's marker when Steam can't
+  play the game.
+- `hydra-core/src/library_actions.rs` `merge_play_time`: `keep_local` for
+  Steam-managed games.
+- `hydra-gpui/src/services/steam_sessions.rs` `on_open`: Hydra's playtime
+  count off for Steam-managed games run from the Steam library.
+- `hydra-launch/src/watcher.rs`: untracked time, the playtime mirror,
+  the localconfig re-read on close, a 2 s cap on quit for server copies.
+- `hydra-bp-data/src/library_page.rs` `is_playable`, BP sidebar and heroes,
+  desktop sidebar `play_or_warn`: steam:// fallback games are playable; the
+  BP home hero's label follows `is_playable` (a Classics game with a disc
+  now says Launch, as its click already did).
+- `hydra-gpui/src/titlebar.rs`: the friends bar (the search keeps
+  upstream's 64 px minimum).
 
 ### Deliberate decisions (official requests stay as v5 sends them)
 - Banner: the server's URL never goes to official; official's `PATCH /profile`
@@ -107,9 +142,11 @@ launchers keep today's behaviour.
 
 ### Accepted limits
 - A real subscriber is Held (no souvenir upload) while their server is down.
-- Cloud saves v2 commits send two sequential PUTs (official contract).
+- A souvenir sync sends two PUTs one after the other (official, then the
+  server) under the watcher's request lock, each up to 20 s.
 - A server that is down falls back to official's souvenir list.
-- `game/data.rs` is not hooked for the server read-back (the page is).
+- The signed-out public achievements path in `game/data.rs` is not hooked
+  for the server read-back (signed in, it is).
 - Playtime backlog lands on the day it is sent; the heatmap's levels are
   fixed, not scaled per user.
 - HD copies made on other devices aren't deleted from this one. A copy's
@@ -120,7 +157,8 @@ launchers keep today's behaviour.
   when souvenirs appear.
 - A lapsed subscriber with no server no longer sends the souvenir presign
   (official answered 403; same end state, paused).
-- The hidden-games import/scan exclusion is one-way.
+- The Steam import refuses to start during a game scan, but a scan can
+  still start during an import (the exclusion is one-way).
 - steam:// fallback games aren't tracked by the process watcher (no
   executable); their Steam playtime refreshes at startup and after an
   import. Steam installs and uninstalls of marked games aren't watched live
@@ -234,7 +272,7 @@ subscription readers, Big Picture settings.)
   tests use a stub.
 - On screen: the friends bar (the stub has no realtime WebSocket), a real
   Steam import (no Steam installed here), the Cloud Save Manager's v1
-  restore on Windows, the reset checkbox and the heatmap (unit-tested
-  only). Checked under Xvfb against a local hydra-server and the stub: the
+  restore on Windows, the reset checkbox (unit-tested only) and the
+  heatmap (its server data has an e2e test, the view doesn't). Checked under Xvfb against a local hydra-server and the stub: the
   desktop and Big Picture self-hosted settings, the Cloud Save Manager
   (v2 and v1 rows), the Steam import button and its empty toast.
