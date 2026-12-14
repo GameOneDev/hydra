@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-exclude = ["third_party/rusty-leveldb"]
+exclude = ["third_party/rusty-leveldb", "third_party/gpui-ce-apple"]
 
 [workspace.package]
 version = "0.1.0"
@@ -124,4 +124,7 @@ gpui_ce_windows = { git = "https://github.com/hydralauncher/gpui-ce", rev = "8a4
 # The Linux renderer, for the mask / transform groups and Chromium's grayscale text
 # (HYDRA-PATCHES.md, "gpui_ce_wgpu 0.3.0").
 gpui_ce_wgpu = { git = "https://github.com/hydralauncher/gpui-ce", rev = "8a481f31b9d5e019096ada3bf0c41eb85fff42c8" }
+# The macOS Metal renderer, made to build against the patched gpui_ce_render
+# (third_party/gpui-ce-apple/HYDRA-PATCHES.md).
+gpui_ce_apple = { path = "third_party/gpui-ce-apple" }
 rusty-leveldb = { path = "third_party/rusty-leveldb" }

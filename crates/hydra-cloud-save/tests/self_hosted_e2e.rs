@@ -311,6 +311,7 @@ fn the_manager_unpins_and_deletes_v1_backups() {
 }
 
 /// A v4 backup tar: `<title>/mapping.yaml` and the files under their drive.
+#[cfg(target_os = "linux")]
 fn legacy_tar(title: &str, files: &[(&str, &str, &[u8])]) -> Vec<u8> {
     let mut mapping = String::from(
         "name: e2e\ndrives:\n  drive-C: \"C:\"\nbackups:\n  - name: \".\"\n    files:\n",
