@@ -171,6 +171,12 @@ impl TitleBar {
             }
         }));
         let signed_in = session.read(cx).signed_in;
+        // fork: the self-hosted server's pill follows its status
+        subs.push(
+            cx.observe(&crate::services::self_hosted::status(cx), |_, _, cx| {
+                cx.notify()
+            }),
+        );
         // Only a size or maximize change redraws the bar. Moves fire this
         // too, and a redraw per move made dragging the window lag.
         subs.push(cx.observe_window_bounds(window, |this, window, cx| {
@@ -300,6 +306,66 @@ fn nav_arrow(id: &'static str, name: &'static str, enabled: bool) -> gpui::State
                 )),
         );
     crate::components::title_tip::title(el, title)
+}
+
+/// Fork: the self-hosted server's pill (dot and a word or the latency),
+/// left of the feedback button; opens its settings. None without a server.
+fn self_hosted_pill(cx: &gpui::App) -> Option<impl IntoElement> {
+    use crate::app::{tr, tr_with};
+    use hydra_core::self_hosted::ServerState;
+    let status = crate::services::self_hosted::status(cx)
+        .read(cx)
+        .status
+        .clone();
+    let url = status.url.clone()?;
+    let latency = (status.latency_ms.unwrap_or_default() as i64).into();
+    let (label, color) = match status.state {
+        ServerState::Disabled => return None,
+        ServerState::Checking => (tr("bottom_panel.self_hosted_checking"), theme::SUBTLE),
+        ServerState::Online => (
+            tr_with(
+                "bottom_panel.self_hosted_online_compact",
+                &[("latency", latency)],
+            ),
+            theme::SUCCESS,
+        ),
+        ServerState::Degraded => (tr("bottom_panel.self_hosted_degraded"), theme::WARNING),
+        ServerState::Offline => (tr("bottom_panel.self_hosted_offline"), theme::DANGER),
+    };
+    let mut tip = tr_with(
+        "bottom_panel.self_hosted_tooltip",
+        &[("url", url.as_str().into())],
+    )
+    .to_string();
+    if let Some(error) = &status.error {
+        tip.push('\n');
+        tip.push_str(&tr_with(
+            "bottom_panel.self_hosted_tooltip_error",
+            &[("error", error.as_str().into())],
+        ));
+    }
+    let el = div()
+        .id("title-bar-self-hosted")
+        .occlude()
+        .map(crate::components::focus::keyboard_button)
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(6.))
+        .mr(px(4.))
+        .px(px(6.))
+        .h(px(24.))
+        .rounded(px(4.))
+        .opacity(0.8)
+        .text_size(px(theme::SMALL_SIZE))
+        .text_color(hex(theme::MUTED))
+        .whitespace_nowrap()
+        .cursor_pointer()
+        .hover(|s| s.opacity(1.).bg(white(0.1)))
+        .child(div().size(px(6.)).rounded(px(3.)).bg(hex(color)))
+        .child(label)
+        .on_click(|_, _, cx| crate::shell::navigate("/settings?tab=self_hosted", cx));
+    Some(crate::components::title_tip::title(el, tip))
 }
 
 /// The feedback button left of Big Picture: an icon in the Big Picture
@@ -783,6 +849,7 @@ impl Render for TitleBar {
                     .px(px(16.))
                     .child(field),
             )
+            .children(self_hosted_pill(cx))
             .when(self.signed_in, |bar| {
                 let route = self.route.clone();
                 bar.child(feedback_button(route))

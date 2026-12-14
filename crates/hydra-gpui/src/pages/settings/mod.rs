@@ -12,6 +12,8 @@ pub(crate) mod integrations;
 mod logic;
 pub(crate) mod replacement;
 pub(crate) mod screenshots;
+// fork: the self-hosted server
+mod self_hosted;
 mod sources;
 
 use std::sync::OnceLock;
@@ -62,6 +64,8 @@ fn categories(cx: &gpui::App) -> Vec<(&'static str, SharedString, &'static str)>
         list.push(("screenshots", tr("settings.screenshots_category"), ""));
     }
     list.push(("integrations", tr("settings.integrations"), ""));
+    // fork: the self-hosted server
+    list.push(("self_hosted", tr("settings.self_hosted_server"), ""));
     list.push(("compatibility", tr("settings.compatibility"), ""));
     if app::session(cx).read(cx).signed_in {
         list.push((
@@ -83,6 +87,7 @@ fn category_icon(id: &str) -> &'static str {
         "content_gameplay" => "play",
         "screenshots" => "camera",
         "integrations" => "cloud",
+        "self_hosted" => "database-16",
         "compatibility" => "wrench",
         "account_privacy" => "shield-check",
         _ => "gamepad-2",
@@ -136,6 +141,8 @@ pub struct SettingsPage {
     comments_policy: Select,
     blocked: Vec<account::Blocked>,
     debrid: debrid::Forms,
+    /// fork: the self-hosted server's form (made on first show)
+    self_hosted: Option<self_hosted::Form>,
     emulation: emulation::State,
     compat: compat::State,
     shots: screenshots::State,
@@ -231,6 +238,7 @@ impl SettingsPage {
             comments_policy: Select::default(),
             blocked: Vec::new(),
             debrid: Default::default(),
+            self_hosted: None,
             emulation: Default::default(),
             compat: Default::default(),
             shots: Default::default(),
@@ -2110,6 +2118,7 @@ impl Render for SettingsPage {
             "download_sources" => Some(self.sources_panel(now, window, cx)),
             "account_privacy" => Some(self.account_panel(window, cx)),
             "integrations" => Some(self.integrations_panel(now, window, cx)),
+            "self_hosted" => Some(self.self_hosted_panel(cx)),
             "emulation" => Some(self.emulation_panel(window, cx)),
             "compatibility" => Some(self.compat_panel(window, cx)),
             "screenshots" => Some(self.screenshots_panel(window, cx)),

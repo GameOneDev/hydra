@@ -1058,6 +1058,7 @@ pub fn settings_screen(category: &str) -> &'static str {
         "content_gameplay" => "settings.content_gameplay",
         "screenshots" => "settings.screenshots",
         "integrations" => "settings.integrations",
+        "self_hosted" => "settings.self_hosted",
         "compatibility" => "settings.compatibility",
         "account_privacy" => "settings.account_privacy",
         "big_picture" => "settings.big_picture",
