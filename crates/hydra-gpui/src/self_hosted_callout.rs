@@ -5,9 +5,10 @@
 //!
 //! Modeled on the update callout (`update_callout`): it opens by itself
 //! under the pill, once per run for each (server URL, server version), and
-//! not again after it is closed. It never takes the focus; a press anywhere
-//! else closes it and still does what it was aimed at; Escape closes it once
-//! Tab has reached its buttons. Open settings goes to the server's settings,
+//! not again after it is closed. It never takes the focus. Unlike the update
+//! callout it stays open through presses elsewhere (they still do what they
+//! were aimed at): it is meant to be hard to ignore. Only Open settings,
+//! Later, or Escape once Tab has reached its buttons close it. Open settings goes to the server's settings,
 //! Later only closes it. It closes for good when the server is updated,
 //! removed or replaced; a server that is only unreachable or unhealthy for a
 //! moment closes it too, but it opens again once that server answers as
@@ -371,6 +372,8 @@ impl Render for SelfHostedCallout {
             closing,
             place.origin,
         )
+        // a warning-yellow frame in place of the menu's faint white one
+        .border_color(hex(theme::WARNING))
         .absolute()
         .left(px(place.x))
         .top(px(place.y))
@@ -387,8 +390,8 @@ impl Render for SelfHostedCallout {
                         }
                     }),
                 )
-                // not modal: the press still goes where it was aimed
-                .on_mouse_down_out(cx.listener(|c: &mut SelfHostedCallout, _, _, cx| c.close(cx)))
+                // a press elsewhere goes where it was aimed but leaves the
+                // callout open: only its buttons (or Escape) close it
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         })
         .child(content)
