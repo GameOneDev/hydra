@@ -374,7 +374,14 @@ fn self_hosted_pill(cx: &gpui::App) -> Option<impl IntoElement> {
         .child(div().size(px(6.)).rounded(px(3.)).bg(hex(color)))
         .child(label)
         .on_click(|_, _, cx| crate::shell::navigate("/settings?tab=self_hosted", cx));
-    Some(crate::components::title_tip::title(el, tip))
+    // fork: the app's own dark tooltip (the light native-style one looked out
+    // of place here, mostly on macOS)
+    Some(crate::components::tooltip::attach(
+        el,
+        "title-bar-self-hosted",
+        tip,
+        crate::components::tooltip::Place::Bottom,
+    ))
 }
 
 /// The feedback button left of Big Picture: an icon in the Big Picture
