@@ -1539,6 +1539,14 @@ impl Render for Shell {
                     callout,
                 )
             }))
+            // fork: the outdated self-hosted server's callout
+            .children(crate::self_hosted_callout::entity(cx).map(|callout| {
+                crate::overlay::window_layer(
+                    window,
+                    crate::overlay::priority::UPDATE_CALLOUT,
+                    callout,
+                )
+            }))
             .children(crate::components::dropdown::entity(cx).map(|menus| {
                 crate::overlay::window_layer(window, crate::overlay::priority::MENU, menus)
             }))

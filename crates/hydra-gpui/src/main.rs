@@ -55,6 +55,7 @@ mod screenshot_ui;
 mod screenshots;
 mod scroll;
 mod search;
+mod self_hosted_callout; // fork
 mod self_hosted_text; // fork
 mod services;
 mod shell;
@@ -369,6 +370,7 @@ fn main() {
             components::image_crop::install(cx);
             components::dropdown::install(cx);
             update_callout::install(cx);
+            self_hosted_callout::install(cx); // fork
             components::context_menu::install(cx);
             components::prompt::install(cx);
             library_modals::install(cx);

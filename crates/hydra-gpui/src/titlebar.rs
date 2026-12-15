@@ -353,8 +353,15 @@ fn self_hosted_pill(cx: &gpui::App) -> Option<impl IntoElement> {
         tip.push('\n');
         tip.push_str(&outdated);
     }
+    // an outdated server keeps features off until it is updated: a warning
+    // pill (tinted, with the alert glyph) and its callout, not a grey dot
+    let outdated = status.state == ServerState::Outdated;
+    let warning = hex(theme::WARNING);
+    // its callout under it: pressed, and no tooltip over the callout
+    let callout_open = outdated && crate::self_hosted_callout::is_open(cx);
     let el = div()
         .id("title-bar-self-hosted")
+        .relative()
         .occlude()
         .map(crate::components::focus::keyboard_button)
         .flex()
@@ -365,17 +372,50 @@ fn self_hosted_pill(cx: &gpui::App) -> Option<impl IntoElement> {
         .px(px(6.))
         .h(px(24.))
         .rounded(px(4.))
-        .opacity(0.8)
         .text_size(px(theme::SMALL_SIZE))
-        .text_color(hex(theme::MUTED))
         .whitespace_nowrap()
         .cursor_pointer()
-        .hover(|s| s.opacity(1.).bg(white(0.1)))
-        .child(div().size(px(6.)).rounded(px(3.)).bg(hex(color)))
+        .map(|d| {
+            if outdated {
+                d.border_1()
+                    .border_color(theme::with_alpha(warning, 0.45))
+                    .text_color(warning)
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .bg(theme::with_alpha(
+                        warning,
+                        if callout_open { 0.24 } else { 0.14 },
+                    ))
+                    .hover(move |s| s.bg(theme::with_alpha(warning, 0.24)))
+                    .child(
+                        svg()
+                            .flex_none()
+                            .path(icon("alert-fill-12"))
+                            .size(px(12.))
+                            .text_color(warning),
+                    )
+            } else {
+                d.opacity(0.8)
+                    .text_color(hex(theme::MUTED))
+                    .hover(|s| s.opacity(1.).bg(white(0.1)))
+                    .child(div().size(px(6.)).rounded(px(3.)).bg(hex(color)))
+            }
+        })
         .child(label)
+        // where the outdated server's callout opens from
+        .child(
+            gpui::canvas(
+                |b, _, cx| crate::self_hosted_callout::set_anchor(b, cx),
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0(),
+        )
         .on_click(|_, _, cx| crate::shell::navigate("/settings?tab=self_hosted", cx));
     // fork: the app's own dark tooltip (the light native-style one looked out
     // of place here, mostly on macOS)
+    if callout_open {
+        return Some(el);
+    }
     Some(crate::components::tooltip::attach(
         el,
         "title-bar-self-hosted",
