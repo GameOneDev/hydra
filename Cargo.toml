@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-exclude = ["third_party/rusty-leveldb", "third_party/gpui-ce-apple"]
+exclude = ["third_party/rusty-leveldb", "third_party/gpui-ce-apple", "third_party/gpui-ce-macos"]
 
 [workspace.package]
 version = "0.1.0"
@@ -127,4 +127,7 @@ gpui_ce_wgpu = { git = "https://github.com/hydralauncher/gpui-ce", rev = "40352d
 # The macOS Metal renderer, made to build against the patched gpui_ce_render
 # (third_party/gpui-ce-apple/HYDRA-PATCHES.md).
 gpui_ce_apple = { path = "third_party/gpui-ce-apple" }
+# The macOS platform: the startup deadlock fixed
+# (third_party/gpui-ce-macos/HYDRA-PATCHES.md).
+gpui_ce_macos = { path = "third_party/gpui-ce-macos" }
 rusty-leveldb = { path = "third_party/rusty-leveldb" }

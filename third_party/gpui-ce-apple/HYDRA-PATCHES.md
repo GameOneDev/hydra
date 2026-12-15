@@ -32,3 +32,6 @@ Checked: `cargo check --target aarch64-apple-darwin --workspace --all-targets`
 from Linux (a stub C compiler and Linux FFmpeg headers, so type checking
 only). Not checked: linking, the Metal shader compile at startup, and drawing
 on a Mac.
+
+The same Cargo patch table also points `gpui_ce_macos` at
+`third_party/gpui-ce-macos` (a startup deadlock; its own HYDRA-PATCHES.md).
