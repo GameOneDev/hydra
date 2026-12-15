@@ -62,19 +62,20 @@ impl PlaytimeBox {
     }
 }
 
+/// One purple to pink ramp, each level lighter and stronger than the last.
 fn heat_color(level: u8) -> gpui::Rgba {
     match level {
-        1 => theme::rgba8(34, 199, 238, 0.28),
-        2 => theme::rgba8(106, 140, 255, 0.62),
-        3 => hex(0xc98dff),
+        1 => theme::rgba8(124, 77, 255, 0.32),
+        2 => theme::rgba8(168, 92, 255, 0.66),
+        3 => hex(0xe38cff),
         _ => white(0.06),
     }
 }
 
 fn heat_glow(level: u8) -> Vec<BoxShadow> {
     let (blur, color) = match level {
-        2 => (4.0, theme::rgba8(106, 140, 255, 0.3)),
-        3 => (6.0, theme::rgba8(176, 92, 255, 0.55)),
+        2 => (4.0, theme::rgba8(168, 92, 255, 0.3)),
+        3 => (6.0, theme::rgba8(227, 140, 255, 0.55)),
         _ => return Vec::new(),
     };
     vec![BoxShadow::new(px(0.), px(0.), color).blur_radius(px(blur))]
