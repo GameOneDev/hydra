@@ -2490,11 +2490,16 @@ impl PlatformWindow for MacWindow {
     }
 
     fn start_window_move(&self) {
-        let this = self.0.lock();
-        if this.simple_fullscreen_state.is_some() {
-            return;
-        }
-        let window = this.native_window;
+        // Hydra patch: the lock is released before AppKit runs the drag,
+        // whose window callbacks (windowDidMove:, the titlebar's opaque rect)
+        // lock the window state.
+        let window = {
+            let this = self.0.lock();
+            if this.simple_fullscreen_state.is_some() {
+                return;
+            }
+            this.native_window
+        };
 
         unsafe {
             let app: ObjcId = msg_send![class!(NSApplication), sharedApplication];

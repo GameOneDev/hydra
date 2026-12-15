@@ -1459,35 +1459,46 @@ fn open_urls(this: &GPUIApplicationDelegate, native_urls: &NSArray<NSURL>) {
 
 fn handle_menu_item(this: &GPUIApplicationDelegate, item: &NSMenuItem) {
     let platform = get_mac_platform(this);
-    let mut lock = platform.0.lock();
-    if let Some(mut callback) = lock.menu_command.take() {
-        let index = item.tag() as usize;
-        if let Some(action) = lock.menu_actions.get(index) {
-            let action = action.boxed_clone();
-            drop(lock);
-            callback(&*action);
-        }
-        platform.0.lock().menu_command.get_or_insert(callback);
+    // Hydra patch: the guard is released on every path before the lock is
+    // taken again (an item with no action, e.g. Hydra sets no menus, kept it
+    // held and the re-lock deadlocked the main thread).
+    let (mut callback, action) = {
+        let mut lock = platform.0.lock();
+        let Some(callback) = lock.menu_command.take() else {
+            return;
+        };
+        let action = lock
+            .menu_actions
+            .get(item.tag() as usize)
+            .map(|action| action.boxed_clone());
+        (callback, action)
+    };
+    if let Some(action) = action {
+        callback(&*action);
     }
+    platform.0.lock().menu_command.get_or_insert(callback);
 }
 
 fn validate_menu_item(this: &GPUIApplicationDelegate, item: &NSMenuItem) -> bool {
-    let mut result = false;
     let platform = get_mac_platform(this);
-    let mut lock = platform.0.lock();
-    if let Some(mut callback) = lock.validate_menu_command.take() {
-        let index = item.tag() as usize;
-        if let Some(action) = lock.menu_actions.get(index) {
-            let action = action.boxed_clone();
-            drop(lock);
-            result = callback(action.as_ref());
-        }
-        platform
-            .0
-            .lock()
-            .validate_menu_command
-            .get_or_insert(callback);
-    }
+    // Hydra patch: as handle_menu_item.
+    let (mut callback, action) = {
+        let mut lock = platform.0.lock();
+        let Some(callback) = lock.validate_menu_command.take() else {
+            return false;
+        };
+        let action = lock
+            .menu_actions
+            .get(item.tag() as usize)
+            .map(|action| action.boxed_clone());
+        (callback, action)
+    };
+    let result = action.is_some_and(|action| callback(action.as_ref()));
+    platform
+        .0
+        .lock()
+        .validate_menu_command
+        .get_or_insert(callback);
     result
 }
 
