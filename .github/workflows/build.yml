@@ -707,7 +707,16 @@ jobs:
 
       - name: Install FFmpeg and dav1d (Homebrew)
         if: runner.os == 'macOS'
-        run: brew install ffmpeg dav1d pkgconf
+        # Intel runners build these from source (Homebrew Tier 3), and a
+        # dependency's link can collide with a file the image already has
+        # (python@3.15's idle3.15): link over it and try once more (fork)
+        run: |
+          brew install ffmpeg dav1d pkgconf || {
+            for formula in $(brew list --formula); do
+              brew link --overwrite "$formula" >/dev/null 2>&1 || true
+            done
+            brew install ffmpeg dav1d pkgconf
+          }
 
       # libclang for FFmpeg's bindgen, native ARM64 (an x64 LLVM can't load
       # into an ARM64 build script)
@@ -782,7 +791,23 @@ jobs:
           sleep 20
           if kill -0 "$pid" 2>/dev/null; then
             echo "Hydra is still running after 20 s"
-            kill "$pid"; status=0
+            # its windows, from CoreGraphics (no permission needed): none
+            # means the UI thread never got as far as showing one
+            cat > "$RUNNER_TEMP/windows.swift" <<'SWIFT'
+          import CoreGraphics
+          let pid = Int(CommandLine.arguments[1])!
+          let all = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as! [[String: Any]]
+          let mine = all.filter { ($0["kCGWindowOwnerPID"] as? Int) == pid && ($0["kCGWindowLayer"] as? Int) == 0 }
+          for w in mine { print("window", w["kCGWindowBounds"] ?? "?", "on screen:", w["kCGWindowIsOnscreen"] ?? false) }
+          exit(mine.contains { ($0["kCGWindowIsOnscreen"] as? Bool) == true } ? 0 : 1)
+          SWIFT
+            if swift "$RUNNER_TEMP/windows.swift" "$pid"; then status=0; else
+              echo "::warning::Hydra is running but shows no window"
+              sample "$pid" 3 -file dist/hydra-sample.txt >/dev/null 2>&1 || true
+              grep -m 40 -A2 "com.apple.main-thread" dist/hydra-sample.txt || true
+              status=1
+            fi
+            kill "$pid"
           else
             status=0; wait "$pid" || status=$?
             echo "::warning::Hydra exited within 20 s (status $status)"
