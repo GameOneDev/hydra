@@ -1,8 +1,9 @@
 //! Fork: v4's version tag next to the Hydra mark (`.title-bar__version`):
 //! the running version in a small bordered box. Upstream's v5 dropped it.
 
-use gpui::{Div, ParentElement, Styled, div, prelude::*, px};
+use gpui::{App, Div, ParentElement, Styled, div, prelude::*, px};
 
+use crate::services::app_update::Phase;
 use crate::theme::{self, hex, white};
 
 /// v4's `gap: $spacing-unit` between the title and the tag.
@@ -22,13 +23,18 @@ fn label() -> String {
     format!("v{}", hydra_core::config::app_version())
 }
 
-/// The tag, if the brand row has `room` for it and still the update
-/// indicator's smallest size; `after_mark`: the mark comes before it (the
-/// gap only sits between the two, as in v4's flex gap).
-pub fn fits(room: f32, after_mark: bool) -> Option<VersionTag> {
+/// The tag, if the brand row has `room` for it: with no update showing,
+/// the whole room (macOS's traffic lights leave little else); while the
+/// update indicator shows, only if that keeps its smallest size (the tag
+/// gives way, not the indicator). `after_mark`: the mark comes before it
+/// (the gap only sits between the two, as in v4's flex gap).
+pub fn fits(room: f32, after_mark: bool, cx: &App) -> Option<VersionTag> {
     let text = label().chars().count() as f32 * 6.5;
     let width = text + 2.0 * 8.0 + 2.0 + if after_mark { GAP } else { 0.0 };
-    (room - width >= INDICATOR_MIN).then_some(VersionTag { width, after_mark })
+    let updating = crate::services::app_update::entity(cx)
+        .is_some_and(|u| !matches!(u.read(cx).phase, Phase::Hidden));
+    let needed = if updating { INDICATOR_MIN } else { 0.0 };
+    (room - width >= needed).then_some(VersionTag { width, after_mark })
 }
 
 impl VersionTag {

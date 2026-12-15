@@ -177,6 +177,10 @@ impl TitleBar {
                 cx.notify()
             }),
         );
+        // fork: the version tag gives way to an update indicator
+        if let Some(update) = crate::services::app_update::entity(cx) {
+            subs.push(cx.observe(&update, |_, _, cx| cx.notify()));
+        }
         // fork: the online friends bar follows its list
         if let Some(friends) = crate::services::online_friends::entity(cx) {
             subs.push(cx.observe(&friends, |_, _, cx| cx.notify()));
@@ -665,7 +669,7 @@ impl Render for TitleBar {
             - UPDATE_ARROWS_CLEARANCE
             - arrows_w;
         // fork: v4's version tag, when it leaves the indicator its room
-        let version_tag = crate::version_chip::fits(room, mark_w > 0.0);
+        let version_tag = crate::version_chip::fits(room, mark_w > 0.0, cx);
         self.update_room
             .set(room - version_tag.as_ref().map_or(0.0, |tag| tag.width));
         let brand = div()
