@@ -10,11 +10,17 @@ use reqwest::blocking::Client;
 use serde_json::Value;
 
 use super::ServerState;
+use super::compat::LauncherRequirement;
 
 pub const HEALTH_PATH: &str = "/health";
 pub const CAPABILITIES_PATH: &str = "/capabilities";
 pub const HEALTHY_STATUS: &str = "ok";
 pub const TIMEOUT: Duration = Duration::from_secs(10);
+/// Sent on every probe: a server then knows this launcher reads the
+/// `launcher` requirement itself, and keeps `/health`'s status `ok` (it
+/// tells launchers that don't, and are too old, through the status).
+pub const COMPAT_HEADER: &str = "X-Hydra-Compat";
+pub const COMPAT_VERSION: &str = "1";
 
 /// One probe's outcome.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -29,6 +35,8 @@ pub struct Probe {
     pub status: Option<String>,
     pub version: Option<String>,
     pub features: Vec<String>,
+    /// `/capabilities`' `launcher`: what the server asks of launchers.
+    pub launcher: Option<LauncherRequirement>,
     /// A short reason the probe didn't succeed.
     pub error: Option<String>,
 }
@@ -74,8 +82,16 @@ pub fn ensure_crypto_provider() {
 /// A client for probes: no session, short timeout.
 pub fn client() -> Client {
     ensure_crypto_provider();
+    let mut headers = reqwest::header::HeaderMap::new();
+    if let Ok(name) = reqwest::header::HeaderName::from_bytes(COMPAT_HEADER.as_bytes()) {
+        headers.insert(
+            name,
+            reqwest::header::HeaderValue::from_static(COMPAT_VERSION),
+        );
+    }
     Client::builder()
         .timeout(TIMEOUT)
+        .default_headers(headers)
         .user_agent(crate::api::HydraApi::user_agent())
         .build()
         .unwrap_or_else(|_| Client::new())
@@ -127,6 +143,16 @@ fn text(value: &Value, key: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+/// `/capabilities`' `launcher` object; none when absent or not an object.
+pub fn launcher_requirement(body: &Value) -> Option<LauncherRequirement> {
+    let launcher = body.get("launcher").filter(|v| v.is_object())?;
+    Some(LauncherRequirement {
+        minimum: text(launcher, "minimum"),
+        recommended: text(launcher, "recommended"),
+        floor: text(launcher, "floor"),
+    })
+}
+
 /// The probe from both endpoints' answers. `/health` is the liveness signal:
 /// failing it, or reporting anything but `ok`, is a broken server. A healthy
 /// server with unreadable capabilities is degraded too: its features stay
@@ -170,6 +196,7 @@ pub fn summarize(health: &Endpoint, capabilities: &Endpoint) -> Probe {
         status,
         version: text(&health.body, "version"),
         features,
+        launcher: launcher_requirement(&capabilities.body),
         error,
     }
 }
@@ -219,6 +246,29 @@ mod tests {
         assert_eq!(probe.features, vec!["cloud-saves-v2", "souvenirs"]);
         assert_eq!(probe.version.as_deref(), Some("5.0.1"));
         assert_eq!(probe.latency_ms, Some(12));
+        assert_eq!(probe.launcher, None);
+    }
+
+    #[test]
+    fn reads_the_launcher_requirement() {
+        let probe = summarize(
+            &healthy(),
+            &ok(json!({
+                "features": [],
+                "launcher": { "minimum": "5.0.3", "floor": "5.0.0", "recommended": "" }
+            })),
+        );
+        assert_eq!(
+            probe.launcher,
+            Some(LauncherRequirement {
+                minimum: Some("5.0.3".into()),
+                recommended: None,
+                floor: Some("5.0.0".into()),
+            })
+        );
+        // not an object: no requirement
+        let probe = summarize(&healthy(), &ok(json!({ "launcher": "5.0.3" })));
+        assert_eq!(probe.launcher, None);
     }
 
     #[test]

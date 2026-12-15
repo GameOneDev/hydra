@@ -334,6 +334,10 @@ fn self_hosted_pill(cx: &gpui::App) -> Option<impl IntoElement> {
             theme::SUCCESS,
         ),
         ServerState::Outdated => (tr("bottom_panel.self_hosted_outdated"), theme::WARNING),
+        // fork: the server needs a newer launcher
+        ServerState::ClientOutdated => {
+            (tr("bottom_panel.self_hosted_update_hydra"), theme::WARNING)
+        }
         ServerState::Degraded => (tr("bottom_panel.self_hosted_degraded"), theme::WARNING),
         ServerState::Offline => (tr("bottom_panel.self_hosted_offline"), theme::DANGER),
     };
@@ -349,13 +353,15 @@ fn self_hosted_pill(cx: &gpui::App) -> Option<impl IntoElement> {
             &[("error", error.as_str().into())],
         ));
     }
-    if let Some(outdated) = crate::self_hosted_text::outdated_line(&status) {
+    // fork: one line per version mismatch (a recommendation only here)
+    for (line, _) in crate::self_hosted_text::mismatch_lines(&status) {
         tip.push('\n');
-        tip.push_str(&outdated);
+        tip.push_str(&line);
     }
-    // an outdated server keeps features off until it is updated: a warning
-    // pill (tinted, with the alert glyph) and its callout, not a grey dot
-    let outdated = status.state == ServerState::Outdated;
+    // a version mismatch keeps features off until one side is updated: a
+    // warning pill (tinted, with the alert glyph) and its callout, not a
+    // grey dot
+    let outdated = crate::self_hosted_text::is_alert_state(status.state);
     let warning = hex(theme::WARNING);
     // its callout under it: pressed, and no tooltip over the callout
     let callout_open = outdated && crate::self_hosted_callout::is_open(cx);

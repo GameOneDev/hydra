@@ -83,6 +83,7 @@ pub fn server_state(url: &str, features: &[&str]) -> super::State {
             url: url.to_string(),
             version: None,
             features: features.iter().map(|f| f.to_string()).collect(),
+            launcher: None,
         }),
     }
 }

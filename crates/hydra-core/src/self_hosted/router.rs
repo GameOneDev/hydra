@@ -165,13 +165,22 @@ pub fn is_server_path(path: &str) -> bool {
     rule(path).is_some()
 }
 
+/// Why a request isn't sent while the server says this launcher is too old
+/// for it ([`State::client_blocked`]).
+pub(crate) const CLIENT_BLOCKED: &str =
+    "this launcher is older than the self-hosted server's minimum: update Hydra";
+
 /// Where `path` goes. `forced` comes from [`with_target`].
 pub fn route(state: &State, path: &str, forced: Option<Target>) -> Route {
     // the session's own calls never leave official Hydra
     if under(path, "/auth") {
         return Route::Official;
     }
+    // the server says this launcher is too old for it: nothing goes to it
+    // (and nothing falls back to official Hydra)
+    let blocked = state.client_blocked();
     let server = || match &state.url {
+        Some(_) if blocked => Route::Refused(CLIENT_BLOCKED.into()),
         Some(url) => Route::SelfHosted(url.clone()),
         None => Route::Refused("no self-hosted server is set up".into()),
     };
@@ -197,7 +206,7 @@ pub fn route(state: &State, path: &str, forced: Option<Target>) -> Route {
         // without a server, `server()` refuses it
         Need::ServerOnly(None) => server(),
         Need::ServerOnly(Some(feature)) => {
-            if state.url.is_none() || state.supports(feature) {
+            if state.url.is_none() || blocked || state.supports(feature) {
                 server()
             } else {
                 missing(feature)
@@ -205,6 +214,7 @@ pub fn route(state: &State, path: &str, forced: Option<Target>) -> Route {
         }
         _ if state.url.is_none() => Route::Official,
         Need::Feature(None) => server(),
+        Need::Feature(Some(_)) if blocked => server(),
         Need::Feature(Some(feature)) => {
             if state.supports(feature) {
                 server()
@@ -256,6 +266,7 @@ mod tests {
                 url: URL.into(),
                 version: Some("5.0.1".into()),
                 features: features.iter().map(|f| f.to_string()).collect(),
+                launcher: None,
             }),
         }
     }

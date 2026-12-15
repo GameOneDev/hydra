@@ -114,8 +114,10 @@ pub enum UploadHost {
     /// Official Hydra: a real subscriber with no server, or whose server
     /// lacks souvenirs.
     Official,
-    /// A server is set up but its capabilities aren't known: retried later
-    /// (a real subscriber's souvenirs aren't sent to official meanwhile).
+    /// A server is set up but its capabilities aren't known, or it says
+    /// this launcher is too old for it: retried later (a network failure,
+    /// which no retry cap counts), and a real subscriber's souvenirs aren't
+    /// sent to official meanwhile.
     Hold,
     /// No server taking souvenirs and no real subscription (a souvenir
     /// queued for a server that is gone included): paused until either
@@ -132,7 +134,9 @@ pub fn upload_host_of(state: &State, real_subscription: bool) -> UploadHost {
             UploadHost::NoSubscription
         };
     }
-    if !state.has_capabilities() {
+    // unknown yet, or this launcher too old for the server: kept for the
+    // server (never sent to official Hydra meanwhile)
+    if !state.has_capabilities() || state.client_blocked() {
         return UploadHost::Hold;
     }
     if state.supports(FEATURE) {
@@ -156,6 +160,9 @@ pub fn upload_host(db: &Db) -> UploadHost {
 }
 
 fn held() -> ApiError {
+    if super::state().client_blocked() {
+        return ApiError::Network(super::router::CLIENT_BLOCKED.into());
+    }
     ApiError::Network("the self-hosted server hasn't answered yet".into())
 }
 
@@ -517,6 +524,11 @@ pub fn list(
     let Some(url) = super::url() else {
         return official();
     };
+    // this launcher too old for the server: its list isn't read, and
+    // official's doesn't stand in for it
+    if super::state().client_blocked() {
+        return Err(ApiError::Network(super::router::CLIENT_BLOCKED.into()));
+    }
     let is_me = api
         .auth_context()
         .is_some_and(|context| context.user_id == user_id);
@@ -631,9 +643,13 @@ pub fn write_route(state: &State, path: &str) -> WriteRoute {
             url.and_then(|url| sources.by_profile.get(&format!("{url}|{owner}")).copied());
         (remembered, profile, sources.from_servers.contains(id))
     });
-    let host = remembered
-        .or(profile)
-        .or_else(|| (url.is_some() && state.supports(FEATURE)).then_some(Host::SelfHosted));
+    // this launcher too old for the server: a souvenir not known to be
+    // official's is the server's (the router then refuses it), never sent
+    // to official Hydra
+    let blocked = url.is_some() && state.client_blocked();
+    let host = remembered.or(profile).or_else(|| {
+        (url.is_some() && (blocked || state.supports(FEATURE))).then_some(Host::SelfHosted)
+    });
     match host {
         Some(Host::SelfHosted) => WriteRoute::To(Target::SelfHosted),
         Some(Host::Official) if remembered.is_some() || !from_server => {
@@ -753,6 +769,18 @@ mod tests {
         test_server::server_state("https://cloud.example.com", features)
     }
 
+    /// A server taking souvenirs whose minimum launcher is above this one.
+    fn blocking() -> State {
+        let mut state = server(TAKES_THEM);
+        if let Some(caps) = state.capabilities.as_mut() {
+            caps.launcher = Some(super::super::compat::LauncherRequirement {
+                minimum: Some("999.0.0".into()),
+                ..Default::default()
+            });
+        }
+        state
+    }
+
     fn unknown() -> State {
         State {
             url: Some("https://cloud.example.com".into()),
@@ -833,6 +861,28 @@ mod tests {
         assert_eq!(
             upload_host_of(&server(&[FEATURE]), false),
             UploadHost::NoSubscription
+        );
+        // this launcher too old for the server: kept for it, never official
+        assert_eq!(upload_host_of(&blocking(), true), UploadHost::Hold);
+        assert_eq!(upload_host_of(&blocking(), false), UploadHost::Hold);
+    }
+
+    #[test]
+    fn a_blocked_launcher_never_sends_an_unknown_souvenir_write_to_official() {
+        // the server's (the router then refuses it), not the table's
+        assert_eq!(
+            write_route(&blocking(), "/profile/souvenirs/b-unknown"),
+            WriteRoute::To(Target::SelfHosted)
+        );
+        assert_eq!(
+            crate::self_hosted::router::route(
+                &blocking(),
+                "/profile/souvenirs/b-unknown",
+                Some(Target::SelfHosted)
+            ),
+            crate::self_hosted::router::Route::Refused(
+                crate::self_hosted::router::CLIENT_BLOCKED.into()
+            )
         );
     }
 

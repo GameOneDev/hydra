@@ -1,4 +1,6 @@
-//! Fork: Big Picture's copy of the outdated-server alert, a yellow warning
+//! Fork: Big Picture's copy of the version mismatch alert (the server too
+//! old, this launcher too old, or both: a title and a sentence each), a
+//! yellow warning
 //! card in the bottom-right corner, where Big Picture's toasts appear: a
 //! shown toast keeps its place at the bottom and the card stacks above it
 //! (a toast never replaces it, and neither covers the other).
@@ -13,7 +15,8 @@
 //! pad and the keyboard. Its two buttons are screen actions on the two
 //! buttons no page uses, Menu for Later and View for Open settings, and
 //! keys (F2 and F3, from `nav::input::key_down`); each button shows its pad
-//! glyph and its key. They only work while the app's own layer is active
+//! glyph and its key. When this launcher is too old the View button checks
+//! for updates instead (`super::primary`). They only work while the app's own layer is active
 //! (a modal or the on-screen keyboard keeps its buttons). Outside gamepad
 //! mode a click works too.
 
@@ -58,11 +61,22 @@ fn later(cx: &mut App) {
     }
 }
 
-/// Open settings: the alert closes and Big Picture shows the self-hosted
-/// server's section (the Integrations tab's last).
+/// The primary button: the alert closes, then Big Picture shows the
+/// self-hosted server's section (the Integrations tab's last), or the
+/// updater looks for a new Hydra.
 fn open_settings(cx: &mut App) {
+    let status = crate::services::self_hosted::status(cx)
+        .read(cx)
+        .status
+        .clone();
+    let first = super::primary(&status, cx);
     later(cx);
-    crate::big_picture::navigate(SETTINGS_ROUTE, cx);
+    match first {
+        super::Primary::CheckForUpdates => super::check_for_updates(cx),
+        super::Primary::OpenSettings => {
+            crate::big_picture::navigate(SETTINGS_ROUTE, cx);
+        }
+    }
 }
 
 /// The keyboard's Later (F2) and Open settings (F3), from Big Picture's key
@@ -141,15 +155,13 @@ pub fn big_picture_alert(
     };
     let warning = theme::alert();
 
-    let title = crate::app::tr("settings.self_hosted_outdated_title");
-    // short and fixed: it names the version the server needs
-    let body = crate::app::tr_with(
-        "settings.self_hosted_outdated_toast",
-        &[(
-            "version",
-            hydra_core::self_hosted::compat::MINIMUM_VERSION.into(),
-        )],
-    );
+    let status = crate::services::self_hosted::status(cx)
+        .read(cx)
+        .status
+        .clone();
+    // short and fixed: each names the version needed
+    let sections = crate::self_hosted_text::alert_sections(&status, true);
+    let primary_label = super::primary_label(super::primary(&status, cx));
 
     let media = div()
         .flex()
@@ -167,23 +179,29 @@ pub fn big_picture_alert(
         .gap(px(4.))
         .flex_1()
         .min_w_0()
-        .child(
+        .children(sections.into_iter().map(|(title, body)| {
             div()
-                .text_color(warning)
-                .text_size(px(14.))
-                .line_height(px(18.))
-                .font_weight(FontWeight::BOLD)
-                .child(title),
-        )
-        // no line clamp: the version the server needs stays readable
-        .child(
-            div()
-                .text_color(theme::text())
-                .text_size(px(14.))
-                .line_height(px(18.))
-                .opacity(0.65)
-                .child(body),
-        );
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .child(
+                    div()
+                        .text_color(warning)
+                        .text_size(px(14.))
+                        .line_height(px(18.))
+                        .font_weight(FontWeight::BOLD)
+                        .child(title),
+                )
+                // no line clamp: the version needed stays readable
+                .child(
+                    div()
+                        .text_color(theme::text())
+                        .text_size(px(14.))
+                        .line_height(px(18.))
+                        .opacity(0.65)
+                        .child(body),
+                )
+        }));
 
     let button = |id: &'static str,
                   label: SharedString,
@@ -226,7 +244,7 @@ pub fn big_picture_alert(
         .gap(px(8.))
         .child(button(
             "self-hosted-alert-settings",
-            crate::app::tr("settings.self_hosted_outdated_open_settings"),
+            primary_label,
             "xbox-button-view",
             "F3",
             open_settings,

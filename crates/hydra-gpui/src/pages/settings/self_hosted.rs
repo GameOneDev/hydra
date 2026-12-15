@@ -14,7 +14,7 @@ use super::SettingsPage;
 use crate::app::{self, tr, tr_with};
 use crate::components::text_field::{FieldTheme, field, text_state};
 use crate::components::{ButtonTheme, button, toast};
-use crate::self_hosted_text::{Severity, details, outdated_line, status_line, test_line};
+use crate::self_hosted_text::{Severity, details, mismatch_lines, status_line, test_line};
 use crate::theme::{self, hex};
 use crate::ui_thread;
 
@@ -168,14 +168,19 @@ impl SettingsPage {
         let (status_text, severity) = status_line(&status);
         let status_color = color(severity);
         let details = details(&status);
-        // the features a server too old for launcher 5.x keeps off
-        let outdated = outdated_line(&status).map(|text| {
-            div()
-                .id("self-hosted-outdated")
-                .text_size(px(12.))
-                .text_color(hex(color(Severity::Warning)))
-                .child(text)
-        });
+        // one line per version mismatch (what the server or this launcher
+        // is too old for)
+        let outdated: Vec<_> = mismatch_lines(&status)
+            .into_iter()
+            .enumerate()
+            .map(|(i, (text, severity))| {
+                div()
+                    .id(("self-hosted-outdated", i))
+                    .text_size(px(12.))
+                    .text_color(hex(color(severity)))
+                    .child(text)
+            })
+            .collect();
         let body = |text: SharedString| div().text_color(hex(theme::BODY)).child(text);
         let url_row = div()
             .flex()

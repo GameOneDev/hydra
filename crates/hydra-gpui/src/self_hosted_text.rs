@@ -1,11 +1,12 @@
 //! Fork: the self-hosted server's status and connection-test sentences,
 //! shared by the desktop settings category and the Big Picture tab (each
-//! picks its own colors for the severity).
+//! picks its own colors for the severity), and the version mismatch
+//! sentences the title bar's pill, its callout and Big Picture's card use.
 
 use std::collections::BTreeSet;
 
 use gpui::SharedString;
-use hydra_core::self_hosted::{ServerState, Status, compat, probe::Probe};
+use hydra_core::self_hosted::{Mismatch, ServerState, Status, compat, probe::Probe};
 
 use crate::app::{tr, tr_count, tr_with};
 
@@ -25,6 +26,10 @@ pub fn status_key(state: ServerState) -> (&'static str, Severity) {
         ServerState::Checking => ("settings.self_hosted_status_checking", Severity::Muted),
         ServerState::Online => ("settings.self_hosted_status_online", Severity::Success),
         ServerState::Outdated => ("settings.self_hosted_status_outdated", Severity::Warning),
+        ServerState::ClientOutdated => (
+            "settings.self_hosted_status_client_outdated",
+            Severity::Warning,
+        ),
         ServerState::Degraded => ("settings.self_hosted_status_degraded", Severity::Warning),
         ServerState::Offline => ("settings.self_hosted_status_offline", Severity::Danger),
     }
@@ -46,27 +51,31 @@ pub fn test_key(state: ServerState) -> (&'static str, Severity) {
     }
 }
 
-/// A connection test's key and severity, and the features the server
-/// answered as too old for ([`compat::outdated`]): a working server that is
-/// too old for some is a warning.
-pub fn test_outcome(probe: &Probe) -> (&'static str, Severity, Vec<&'static str>) {
+/// A connection test's key and severity, and what this launcher and the
+/// server answered don't agree on ([`compat::mismatches`]): a working
+/// server with a mismatch that holds features back is a warning.
+pub fn test_outcome(probe: &Probe) -> (&'static str, Severity, Vec<Mismatch>) {
+    test_outcome_at(probe, hydra_core::config::app_version())
+}
+
+fn test_outcome_at(probe: &Probe, client: &str) -> (&'static str, Severity, Vec<Mismatch>) {
     let (key, severity) = test_key(probe.state());
     let advertised: BTreeSet<String> = probe.features.iter().cloned().collect();
-    let outdated = match probe.state() {
-        ServerState::Online => compat::outdated(&advertised),
+    let mismatches = match probe.state() {
+        ServerState::Online => compat::mismatches(&advertised, probe.launcher.as_ref(), client),
         _ => Vec::new(),
     };
-    if outdated.is_empty() {
-        (key, severity, outdated)
+    if mismatches.iter().any(Mismatch::is_blocking) {
+        (key, Severity::Warning, mismatches)
     } else {
-        (key, Severity::Warning, outdated)
+        (key, severity, mismatches)
     }
 }
 
-/// What a connection test found, in a sentence (with what the server is
-/// too old for, as the status says once it is saved).
+/// What a connection test found, in a sentence (with the mismatches, as
+/// the status says once it is saved).
 pub fn test_line(probe: &Probe) -> (SharedString, Severity) {
-    let (key, severity, outdated) = test_outcome(probe);
+    let (key, severity, mismatches) = test_outcome(probe);
     let error = probe.error.clone().unwrap_or_default();
     let latency = probe.latency_ms.unwrap_or_default() as i64;
     let line = tr_with(
@@ -76,10 +85,25 @@ pub fn test_line(probe: &Probe) -> (SharedString, Severity) {
             ("latency", latency.into()),
         ],
     );
-    match outdated_sentence(&outdated) {
-        Some(outdated) => (format!("{line}. {outdated}").into(), severity),
-        None => (line, severity),
+    let mut text = line.to_string();
+    for (sentence, _) in mismatches.iter().map(mismatch_line) {
+        append_sentence(&mut text, &sentence);
     }
+    (text.into(), severity)
+}
+
+/// Appends `sentence` to `text`, closing `text` with a period first when it
+/// doesn't end a sentence already.
+fn append_sentence(text: &mut String, sentence: &str) {
+    let trimmed = text.trim_end().len();
+    text.truncate(trimmed);
+    if !text.is_empty() {
+        if !text.ends_with(['.', '!', '?', '…']) {
+            text.push('.');
+        }
+        text.push(' ');
+    }
+    text.push_str(sentence);
 }
 
 /// The translation key of a feature's name, for the features a server can
@@ -94,37 +118,127 @@ pub fn feature_key(feature: &str) -> Option<&'static str> {
     })
 }
 
-/// What an outdated server is too old for, and the release to update to;
-/// none when it isn't.
-pub fn outdated_line(status: &Status) -> Option<SharedString> {
-    outdated_sentence(&status.outdated)
+/// The status shows a mismatch that holds features back: the pill's strong
+/// look and the callout.
+pub fn is_alert_state(state: ServerState) -> bool {
+    matches!(state, ServerState::Outdated | ServerState::ClientOutdated)
 }
 
-/// "This server is too old for: …" for `features`; none when empty.
-fn outdated_sentence(features: &[impl AsRef<str>]) -> Option<SharedString> {
-    if features.is_empty() {
-        return None;
+/// One mismatch in a sentence, and how strongly to show it: what the
+/// server is too old for and the release to update to, the Hydra release
+/// the server needs, or the one it recommends.
+pub fn mismatch_line(mismatch: &Mismatch) -> (SharedString, Severity) {
+    let current = hydra_core::config::app_version();
+    match mismatch {
+        Mismatch::ServerTooOld {
+            features,
+            server_version_needed,
+        } => {
+            let names: Vec<String> = features
+                .iter()
+                .map(|feature| match feature_key(feature) {
+                    Some(key) => tr(key).to_string(),
+                    None => feature.clone(),
+                })
+                .collect();
+            (
+                tr_with(
+                    "settings.self_hosted_outdated",
+                    &[
+                        ("features", names.join(", ").as_str().into()),
+                        ("version", server_version_needed.as_str().into()),
+                    ],
+                ),
+                Severity::Warning,
+            )
+        }
+        Mismatch::ClientTooOld { minimum } => (
+            tr_with(
+                "settings.self_hosted_client_outdated",
+                &[
+                    ("minimum", minimum.as_str().into()),
+                    ("current", current.into()),
+                ],
+            ),
+            Severity::Warning,
+        ),
+        Mismatch::ClientUpdateRecommended { recommended } => (
+            tr_with(
+                "settings.self_hosted_client_update_recommended",
+                &[
+                    ("recommended", recommended.as_str().into()),
+                    ("current", current.into()),
+                ],
+            ),
+            Severity::Muted,
+        ),
     }
-    let names: Vec<String> = features
+}
+
+/// One line per mismatch the status carries (settings, the pill's
+/// tooltip).
+pub fn mismatch_lines(status: &Status) -> Vec<(SharedString, Severity)> {
+    status.mismatches.iter().map(mismatch_line).collect()
+}
+
+/// A title and a body for each mismatch that holds features back, for the
+/// callout (`short`: Big Picture's card, one short sentence each).
+pub fn alert_sections(status: &Status, short: bool) -> Vec<(SharedString, SharedString)> {
+    status
+        .mismatches
         .iter()
-        .map(|feature| match feature_key(feature.as_ref()) {
-            Some(key) => tr(key).to_string(),
-            None => feature.as_ref().to_string(),
+        .filter_map(|mismatch| match mismatch {
+            Mismatch::ServerTooOld {
+                server_version_needed,
+                ..
+            } => {
+                let body = if short {
+                    tr_with(
+                        "settings.self_hosted_outdated_toast",
+                        &[("version", server_version_needed.as_str().into())],
+                    )
+                } else {
+                    format!(
+                        "{} {}",
+                        mismatch_line(mismatch).0,
+                        tr("settings.self_hosted_outdated_off")
+                    )
+                    .into()
+                };
+                Some((tr("settings.self_hosted_outdated_title"), body))
+            }
+            Mismatch::ClientTooOld { minimum } => {
+                let body = if short {
+                    tr_with(
+                        "settings.self_hosted_client_outdated_toast",
+                        &[("minimum", minimum.as_str().into())],
+                    )
+                } else {
+                    mismatch_line(mismatch).0
+                };
+                Some((tr("settings.self_hosted_client_outdated_title"), body))
+            }
+            Mismatch::ClientUpdateRecommended { .. } => None,
         })
-        .collect();
-    Some(tr_with(
-        "settings.self_hosted_outdated",
-        &[
-            ("features", names.join(", ").as_str().into()),
-            ("version", compat::MINIMUM_VERSION.into()),
-        ],
-    ))
+        .collect()
+}
+
+/// This launcher is too old for the server: the callout's and the card's
+/// first button updates Hydra.
+pub fn client_too_old(status: &Status) -> bool {
+    status
+        .mismatches
+        .iter()
+        .any(|m| matches!(m, Mismatch::ClientTooOld { .. }))
 }
 
 /// The online server's version, latency and feature count (the features it
 /// is too old for not counted).
 pub fn details(status: &Status) -> Vec<SharedString> {
-    if !matches!(status.state, ServerState::Online | ServerState::Outdated) {
+    if !matches!(
+        status.state,
+        ServerState::Online | ServerState::Outdated | ServerState::ClientOutdated
+    ) {
         return Vec::new();
     }
     vec![
@@ -158,6 +272,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn sentences_join_with_one_period() {
+        let mut text = "Connected in 12 ms".to_string();
+        append_sentence(&mut text, "Too old.");
+        append_sentence(&mut text, "Update Hydra.");
+        assert_eq!(text, "Connected in 12 ms. Too old. Update Hydra.");
+        let mut text = String::new();
+        append_sentence(&mut text, "Alone.");
+        assert_eq!(text, "Alone.");
+    }
+
+    #[test]
     fn every_state_has_its_sentence_and_severity() {
         assert_eq!(
             status_key(ServerState::Checking),
@@ -168,6 +293,13 @@ mod tests {
         assert_eq!(
             status_key(ServerState::Outdated),
             ("settings.self_hosted_status_outdated", Severity::Warning)
+        );
+        assert_eq!(
+            status_key(ServerState::ClientOutdated),
+            (
+                "settings.self_hosted_status_client_outdated",
+                Severity::Warning
+            )
         );
         assert_eq!(status_key(ServerState::Offline).1, Severity::Danger);
         assert_eq!(status_key(ServerState::Disabled).1, Severity::Muted);
@@ -193,7 +325,10 @@ mod tests {
             (
                 "settings.self_hosted_test_success",
                 Severity::Warning,
-                vec!["cloud-saves-v2", "download-sources"]
+                vec![Mismatch::ServerTooOld {
+                    features: vec!["cloud-saves-v2".into(), "download-sources".into()],
+                    server_version_needed: "5.0.2".into(),
+                }]
             )
         );
         // with the fixes: a plain success
@@ -216,12 +351,38 @@ mod tests {
     }
 
     #[test]
+    fn a_test_of_a_server_that_needs_a_newer_launcher_is_a_warning() {
+        let mut probe = answered(&["achievements"]);
+        probe.launcher = Some(compat::LauncherRequirement {
+            minimum: Some("5.0.3".into()),
+            recommended: Some("5.1.0".into()),
+            floor: None,
+        });
+        let (_, severity, found) = test_outcome_at(&probe, "5.0.2");
+        assert_eq!(severity, Severity::Warning);
+        assert_eq!(
+            found,
+            vec![Mismatch::ClientTooOld {
+                minimum: "5.0.3".into()
+            }]
+        );
+        // only a recommendation: still a success
+        let (_, severity, found) = test_outcome_at(&probe, "5.0.4");
+        assert_eq!(severity, Severity::Success);
+        assert!(!found[0].is_blocking());
+        // an unknown version: nothing
+        assert!(test_outcome_at(&probe, "dev").2.is_empty());
+    }
+
+    #[test]
     fn every_feature_a_server_can_be_too_old_for_has_a_name() {
-        for (feature, _) in compat::REQUIREMENTS {
-            assert!(feature_key(feature).is_some(), "{feature}");
+        for row in compat::REQUIREMENTS {
+            assert!(feature_key(row.feature).is_some(), "{}", row.feature);
         }
         assert_eq!(feature_key("hidden-games"), None);
         // nothing outdated: no line
-        assert_eq!(outdated_line(&Status::disabled()), None);
+        assert!(mismatch_lines(&Status::disabled()).is_empty());
+        assert!(!is_alert_state(ServerState::Online));
+        assert!(is_alert_state(ServerState::ClientOutdated));
     }
 }

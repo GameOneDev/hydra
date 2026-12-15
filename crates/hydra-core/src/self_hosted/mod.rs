@@ -21,8 +21,9 @@
 //! - [`banner`]: the profile banner on the server without a real
 //!   subscription.
 //! - [`cloud_saves`]: which v2 cloud saves the server stores, by shop.
-//! - [`compat`]: the features held back on a server too old for launcher
-//!   5.x (one without the fixes 5.x needs).
+//! - [`compat`]: what the launcher and the server need of each other: the
+//!   features held back on a server too old for launcher 5.x, and all of
+//!   them for a launcher older than the server's minimum ([`Mismatch`]).
 //! - [`download_sources`]: sources synced from the server get official
 //!   Hydra's ids.
 //! - [`hidden_games`]: the server's list of hidden games follows the
@@ -68,6 +69,8 @@ use std::time::Duration;
 use hydra_db::{Db, keys};
 use serde_json::{Map, Value};
 
+pub use compat::Mismatch;
+
 /// The preference that holds the server URL.
 pub const URL_PREFERENCE: &str = "selfHostedCloudUrl";
 /// How often the server is probed again.
@@ -85,6 +88,8 @@ pub struct Capabilities {
     pub url: String,
     pub version: Option<String>,
     pub features: BTreeSet<String>,
+    /// What it asks of launchers (`/capabilities`' `launcher`).
+    pub launcher: Option<compat::LauncherRequirement>,
 }
 
 /// The configured server and what it offers.
@@ -105,13 +110,15 @@ impl State {
     }
 
     /// Without a server, official Hydra offers everything. With one, only
-    /// what it advertised (fails closed until it answers), and not a feature
-    /// it is too old for ([`compat`]).
+    /// what it advertised (fails closed until it answers), not a feature it
+    /// is too old for, and nothing while this launcher is too old for it
+    /// ([`compat`]).
     pub fn supports(&self, feature: &str) -> bool {
         if self.url.is_none() {
             return true;
         }
         self.has_capabilities()
+            && !self.client_blocked()
             && self.capabilities.as_ref().is_some_and(|caps| {
                 caps.features.contains(feature) && !compat::is_held_back(&caps.features, feature)
             })
@@ -121,6 +128,7 @@ impl State {
     /// nothing before its answer, or without a server.
     pub fn usable_features(&self) -> BTreeSet<String> {
         match &self.capabilities {
+            Some(_) if self.client_blocked() => BTreeSet::new(),
             Some(caps) if self.has_capabilities() => compat::usable(&caps.features),
             _ => BTreeSet::new(),
         }
@@ -131,6 +139,36 @@ impl State {
     pub fn outdated_features(&self) -> Vec<&'static str> {
         match &self.capabilities {
             Some(caps) if self.has_capabilities() => compat::outdated(&caps.features),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The server's answer says this launcher is older than its minimum
+    /// ([`compat::client_too_old`]): every feature is held back, and the
+    /// router refuses the server's requests.
+    pub fn client_blocked(&self) -> bool {
+        self.client_blocked_at(crate::config::app_version())
+    }
+
+    pub(crate) fn client_blocked_at(&self, client: &str) -> bool {
+        match &self.capabilities {
+            Some(caps) if self.has_capabilities() => {
+                compat::client_too_old(caps.launcher.as_ref(), client).is_some()
+            }
+            _ => false,
+        }
+    }
+
+    /// What this launcher and the server don't agree on
+    /// ([`compat::mismatches`]): none before its answer, or without a
+    /// server.
+    pub fn mismatches(&self) -> Vec<Mismatch> {
+        match &self.capabilities {
+            Some(caps) if self.has_capabilities() => compat::mismatches(
+                &caps.features,
+                caps.launcher.as_ref(),
+                crate::config::app_version(),
+            ),
             _ => Vec::new(),
         }
     }
@@ -145,9 +183,13 @@ pub enum ServerState {
     Checking,
     Online,
     /// It answered as a working server, but is too old for some of the
-    /// features it advertised ([`Status::outdated`]): those stay off, the
-    /// rest work.
+    /// features it advertised ([`Mismatch::ServerTooOld`]): those stay off,
+    /// the rest work.
     Outdated,
+    /// It answered as a working server, but this launcher is older than its
+    /// minimum ([`Mismatch::ClientTooOld`]): every self-hosted feature stays
+    /// off until Hydra is updated.
+    ClientOutdated,
     /// It answered, but not as a working server (old, unhealthy, or not a
     /// Hydra server): before its first good answer the features gated on it
     /// stay off; after one, they keep what it said last.
@@ -165,8 +207,9 @@ pub struct Status {
     pub version: Option<String>,
     /// The features it offers for real ([`compat::usable`]).
     pub features: Vec<String>,
-    /// The features it advertised but is too old for ([`compat::outdated`]).
-    pub outdated: Vec<String>,
+    /// What this launcher and the server don't agree on
+    /// ([`compat::mismatches`]), from what the router goes by.
+    pub mismatches: Vec<Mismatch>,
     pub error: Option<String>,
     /// Unix ms of the last finished probe.
     pub checked_at: Option<i64>,
@@ -180,10 +223,21 @@ impl Status {
             latency_ms: None,
             version: None,
             features: Vec::new(),
-            outdated: Vec::new(),
+            mismatches: Vec::new(),
             error: None,
             checked_at: None,
         }
+    }
+
+    /// The features the server is too old for (none when it isn't).
+    pub fn outdated(&self) -> &[String] {
+        self.mismatches
+            .iter()
+            .find_map(|m| match m {
+                Mismatch::ServerTooOld { features, .. } => Some(features.as_slice()),
+                _ => None,
+            })
+            .unwrap_or_default()
     }
 
     fn checking(url: &str) -> Status {
@@ -565,14 +619,13 @@ pub fn refresh(client: &reqwest::blocking::Client) {
     global().applied.store(sequence, Ordering::SeqCst);
     // the status says what the router goes by: after a failed probe, what
     // the same server said last
-    let (usable, outdated) = match global().state.write() {
+    let (usable, mismatches) = match global().state.write() {
         Ok(mut state) => {
             state.capabilities = next_capabilities(state.capabilities.take(), &url, &probe);
-            (state.usable_features(), state.outdated_features())
+            (state.usable_features(), state.mismatches())
         }
         Err(_) => (BTreeSet::new(), Vec::new()),
     };
-    let advertised: BTreeSet<String> = probe.features.iter().cloned().collect();
     match &probe.error {
         None => {
             log::info!(
@@ -582,13 +635,13 @@ pub fn refresh(client: &reqwest::blocking::Client) {
                 probe.latency_ms.unwrap_or_default(),
                 probe.features.join(", ")
             );
-            if !outdated.is_empty() {
+            if !mismatches.is_empty() {
+                let client = crate::config::app_version();
+                let found: Vec<String> = mismatches.iter().map(|m| m.describe(client)).collect();
                 log::warn!(
-                    "self-hosted: server {} is too old for {} (it doesn't advertise {}; hydra-server {} or later does): they stay off",
+                    "self-hosted: launcher {client} and server {} don't match: {}",
                     probe.version.as_deref().unwrap_or("of unknown version"),
-                    outdated.join(", "),
-                    compat::missing(&advertised).join(", "),
-                    compat::MINIMUM_VERSION
+                    found.join("; ")
                 );
             }
         }
@@ -600,21 +653,34 @@ pub fn refresh(client: &reqwest::blocking::Client) {
     }
     set_status(Status {
         url: Some(url.clone()),
-        state: state_after_probe(probe.state(), &advertised),
+        state: state_after_probe(probe.state(), &mismatches),
         latency_ms: probe.latency_ms,
         version: probe.version.clone(),
         features: usable.into_iter().collect(),
-        outdated: outdated.iter().map(|f| f.to_string()).collect(),
+        mismatches,
         error: probe.error.clone(),
         checked_at: Some(chrono::Utc::now().timestamp_millis()),
     });
     settle(Some(url));
 }
 
-/// The status a probe's `state` makes with what the server `advertised`: a
-/// working server too old for some of it is [`ServerState::Outdated`].
-pub(crate) fn state_after_probe(state: ServerState, advertised: &BTreeSet<String>) -> ServerState {
-    if state == ServerState::Online && !compat::outdated(advertised).is_empty() {
+/// The status a probe's `state` makes with the `mismatches`: a working
+/// server this launcher is too old for is [`ServerState::ClientOutdated`]
+/// (everything is off), one too old for some features
+/// [`ServerState::Outdated`]; a recommendation changes nothing.
+pub(crate) fn state_after_probe(state: ServerState, mismatches: &[Mismatch]) -> ServerState {
+    if state != ServerState::Online {
+        return state;
+    }
+    if mismatches
+        .iter()
+        .any(|m| matches!(m, Mismatch::ClientTooOld { .. }))
+    {
+        ServerState::ClientOutdated
+    } else if mismatches
+        .iter()
+        .any(|m| matches!(m, Mismatch::ServerTooOld { .. }))
+    {
         ServerState::Outdated
     } else {
         state
@@ -637,6 +703,7 @@ fn next_capabilities(
             url: url.to_string(),
             version: probe.version.clone(),
             features: probe.features.iter().cloned().collect(),
+            launcher: probe.launcher.clone(),
         });
     }
     current.filter(|caps| caps.url == url)
@@ -800,6 +867,7 @@ mod tests {
                 url: url.clone(),
                 version: None,
                 features: features.iter().map(|f| f.to_string()).collect(),
+                launcher: None,
             }),
         };
         with_test_state(with(&["souvenirs", compat::LAUNCHER_5]), || {

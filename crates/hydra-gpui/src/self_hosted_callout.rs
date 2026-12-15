@@ -1,11 +1,18 @@
-//! Fork: the callout under the title bar's self-hosted pill when the server
-//! is too old for some features (`ServerState::Outdated`): those features
-//! stay off until hydra-server is updated, and the small "Server outdated"
-//! pill alone was easy to miss.
+//! Fork: the callout under the title bar's self-hosted pill when the
+//! launcher and the server don't match in a way that holds features back
+//! (`Mismatch::ServerTooOld`, `ServerState::Outdated`: some features stay
+//! off until hydra-server is updated; `Mismatch::ClientTooOld`,
+//! `ServerState::ClientOutdated`: all of them stay off until Hydra is
+//! updated). The small pill alone was easy to miss. Each mismatch gets its
+//! title and sentence; when Hydra is too old the first button checks for
+//! updates (where this build can), else it opens the settings. A
+//! recommended update has no callout (the pill's tooltip and the settings
+//! say it).
 //!
 //! Modeled on the update callout (`update_callout`): it opens by itself
-//! under the pill, once per run for each (server URL, server version), and
-//! not again after it is closed. It never takes the focus. Unlike the update
+//! under the pill, once per run for each (server URL, server version,
+//! mismatches and the versions they name), and not again after it is
+//! closed. It never takes the focus. Unlike the update
 //! callout it stays open through presses elsewhere (they still do what they
 //! were aimed at): it is meant to be hard to ignore. Only Open settings,
 //! Later, or Escape once Tab has reached its buttons close it. Open settings goes to the server's settings,
@@ -36,6 +43,8 @@ use gpui::{
 };
 use hydra_core::self_hosted::{ServerState, Status};
 
+use crate::self_hosted_text::{alert_sections, client_too_old, is_alert_state};
+
 use crate::assets::icon;
 use crate::components::button::{ButtonTheme, button};
 use crate::components::menu_surface::{self, Align, Motion};
@@ -60,8 +69,9 @@ const ACTIONS_GAP: f32 = 12.0;
 const BUTTON_GAP: f32 = 8.0;
 const SETTINGS_ROUTE: &str = "/settings?tab=self_hosted";
 
-/// The server the alert is about: its URL and the version it reported.
-type Key = (String, Option<String>);
+/// The server the alert is about: its URL, the version it reported, and
+/// the mismatches that hold features back (`Mismatch::tag`).
+type Key = (String, Option<String>, Vec<String>);
 
 thread_local! {
     /// The pill's bounds, from its last frame (window coordinates).
@@ -83,13 +93,74 @@ pub fn set_anchor(bounds: Bounds<Pixels>, cx: &mut App) {
     }
 }
 
-/// The outdated server `status` is about; none when it isn't outdated (or
-/// there is nothing to say about it).
+/// The mismatched server `status` is about; none when nothing holds
+/// features back (or there is nothing to say about it).
 fn outdated_key(status: &Status) -> Option<Key> {
-    if status.state != ServerState::Outdated || status.outdated.is_empty() {
+    if !is_alert_state(status.state) {
         return None;
     }
-    Some((status.url.clone()?, status.version.clone()))
+    let tags: Vec<String> = status
+        .mismatches
+        .iter()
+        .filter(|m| m.is_blocking())
+        .map(|m| m.tag())
+        .collect();
+    if tags.is_empty() {
+        return None;
+    }
+    Some((status.url.clone()?, status.version.clone(), tags))
+}
+
+/// The callout's and the card's first button: update Hydra when it is too
+/// old for the server and this build can look for updates, else the
+/// server's settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Primary {
+    CheckForUpdates,
+    OpenSettings,
+}
+
+pub(crate) fn primary(status: &Status, cx: &App) -> Primary {
+    if client_too_old(status) && can_check_for_updates(cx) {
+        Primary::CheckForUpdates
+    } else {
+        Primary::OpenSettings
+    }
+}
+
+/// The primary button's label.
+pub(crate) fn primary_label(primary: Primary) -> gpui::SharedString {
+    crate::app::tr(match primary {
+        Primary::CheckForUpdates => "settings.self_hosted_check_for_updates",
+        Primary::OpenSettings => "settings.self_hosted_outdated_open_settings",
+    })
+}
+
+/// The updater can be asked: this copy only links to its release page, or
+/// a release feed is configured (without one the check does nothing).
+fn can_check_for_updates(cx: &App) -> bool {
+    static FEED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    manual_page(cx)
+        || *FEED.get_or_init(|| {
+            hydra_update::Config::from_env()
+                .is_ok_and(|c| c.feed_url.is_some() || c.releases_feed.is_some())
+        })
+}
+
+/// The updater found an update this copy can't install itself, with a page.
+fn manual_page(cx: &App) -> bool {
+    use crate::services::app_update::{Phase, entity};
+    entity(cx).is_some_and(|e| matches!(&e.read(cx).phase, Phase::Manual { page: Some(_), .. }))
+}
+
+/// Check for updates: the release page when this copy can't update itself,
+/// else a check now (the title bar's update indicator shows what it finds).
+pub(crate) fn check_for_updates(cx: &mut App) {
+    if manual_page(cx) {
+        crate::services::app_update::open_release_page(cx);
+    } else {
+        crate::services::app_update::check(cx);
+    }
 }
 
 /// The server to alert about now: outdated and not alerted about yet in
@@ -283,17 +354,19 @@ impl Render for SelfHostedCallout {
         let place = menu_surface::below_trigger(anchor, mw, mh, Align::End, vw, vh);
         let size_cell = open.size.clone();
 
-        let title = crate::app::tr("settings.self_hosted_outdated_title");
-        let body = crate::self_hosted_text::outdated_line(&status).unwrap_or_default();
-        let off = crate::app::tr("settings.self_hosted_outdated_off");
+        let sections = alert_sections(&status, false);
+        let first = primary(&status, cx);
         let settings = button("self-hosted-callout-settings", ButtonTheme::Primary)
             .small(true)
-            .label(crate::app::tr(
-                "settings.self_hosted_outdated_open_settings",
-            ))
-            .on_click(cx.listener(|c: &mut SelfHostedCallout, _, _, cx| {
+            .label(primary_label(first))
+            .on_click(cx.listener(move |c: &mut SelfHostedCallout, _, _, cx| {
                 c.close(cx);
-                cx.defer(|cx| crate::shell::navigate(SETTINGS_ROUTE, cx));
+                match first {
+                    Primary::CheckForUpdates => cx.defer(check_for_updates),
+                    Primary::OpenSettings => {
+                        cx.defer(|cx| crate::shell::navigate(SETTINGS_ROUTE, cx))
+                    }
+                }
             }));
         let later = button("self-hosted-callout-later", ButtonTheme::Outline)
             .small(true)
@@ -312,7 +385,8 @@ impl Render for SelfHostedCallout {
             .flex_col()
             .gap(px(ACTIONS_GAP))
             .p(px(PADDING))
-            .child(
+            // each mismatch: its title and sentence
+            .children(sections.into_iter().map(|(title, body)| {
                 div()
                     .flex()
                     .flex_col()
@@ -339,8 +413,7 @@ impl Render for SelfHostedCallout {
                             ),
                     )
                     .child(text(body))
-                    .child(text(off)),
-            )
+            }))
             .child(
                 div()
                     .flex()
@@ -408,19 +481,34 @@ impl Render for SelfHostedCallout {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hydra_core::self_hosted::Mismatch;
+
+    fn too_old(outdated: &[&str]) -> Vec<Mismatch> {
+        if outdated.is_empty() {
+            return Vec::new();
+        }
+        vec![Mismatch::ServerTooOld {
+            features: outdated.iter().map(|f| f.to_string()).collect(),
+            server_version_needed: "5.0.2".into(),
+        }]
+    }
 
     fn status(state: ServerState, version: Option<&str>, outdated: &[&str]) -> Status {
         Status {
             url: Some("https://saves.example".into()),
             state,
             version: version.map(Into::into),
-            outdated: outdated.iter().map(|f| f.to_string()).collect(),
+            mismatches: too_old(outdated),
             ..Status::disabled()
         }
     }
 
     fn key(version: Option<&str>) -> Key {
-        ("https://saves.example".into(), version.map(Into::into))
+        (
+            "https://saves.example".into(),
+            version.map(Into::into),
+            vec!["server-too-old:5.0.2".into()],
+        )
     }
 
     #[test]
@@ -448,6 +536,35 @@ mod tests {
         let mut no_url = outdated.clone();
         no_url.url = None;
         assert_eq!(due(&no_url, &[]), None);
+    }
+
+    #[test]
+    fn a_launcher_too_old_is_due_a_recommendation_is_not() {
+        let mut client = status(ServerState::ClientOutdated, Some("5.1.0"), &[]);
+        client.mismatches = vec![Mismatch::ClientTooOld {
+            minimum: "5.0.3".into(),
+        }];
+        let k = due(&client, &[]).unwrap();
+        assert_eq!(k.2, vec!["client-too-old:5.0.3".to_string()]);
+        // the server raises its minimum: a new alert
+        let mut raised = client.clone();
+        raised.mismatches = vec![Mismatch::ClientTooOld {
+            minimum: "5.0.4".into(),
+        }];
+        assert_eq!(follow(&k, &raised), Follow::CloseForGood);
+        assert!(due(&raised, std::slice::from_ref(&k)).is_some());
+        // both: one alert naming both
+        let mut both = status(ServerState::ClientOutdated, Some("4.4.0"), &["souvenirs"]);
+        both.mismatches.push(Mismatch::ClientTooOld {
+            minimum: "5.0.3".into(),
+        });
+        assert_eq!(due(&both, &[]).unwrap().2.len(), 2);
+        // a recommendation alone: no callout
+        let mut note = status(ServerState::Online, Some("5.1.0"), &[]);
+        note.mismatches = vec![Mismatch::ClientUpdateRecommended {
+            recommended: "5.1.0".into(),
+        }];
+        assert_eq!(due(&note, &[]), None);
     }
 
     #[test]
@@ -479,7 +596,11 @@ mod tests {
         elsewhere.url = Some("https://other.example".into());
         assert_eq!(
             due(&elsewhere, &alerted),
-            Some(("https://other.example".into(), Some("4.4.0".into())))
+            Some((
+                "https://other.example".into(),
+                Some("4.4.0".into()),
+                vec!["server-too-old:5.0.2".into()]
+            ))
         );
     }
 

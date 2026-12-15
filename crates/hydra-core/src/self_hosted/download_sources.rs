@@ -230,12 +230,14 @@ impl AccountDelete {
     }
 
     /// Sends it (blocking). Refused because the server is too old for
-    /// download sources: remembered for the server's update.
+    /// download sources, or this launcher too old for the server:
+    /// remembered for the update.
     pub fn send(&self, db: &Db, api: &HydraApi) {
         if api.delete(&self.path, Options::default()).is_ok() {
             return;
         }
-        if !super::outdated().contains(&super::compat::DOWNLOAD_SOURCES) {
+        let client_blocked = super::state().client_blocked();
+        if !client_blocked && !super::outdated().contains(&super::compat::DOWNLOAD_SOURCES) {
             return;
         }
         let (Some(server), Some(context)) = (super::url(), api.auth_context()) else {
@@ -249,6 +251,9 @@ impl AccountDelete {
             });
             let key = held_back_key(&server, &context.user_id, url);
             match db.put_in(HELD_BACK_DELETES_SUBLEVEL, &key, &record) {
+                Ok(()) if client_blocked => log::info!(
+                    "self-hosted: this launcher is too old for the server: {url} is deleted there once Hydra is updated"
+                ),
                 Ok(()) => log::info!(
                     "self-hosted: the server is too old for download source deletes: {url} is deleted there once it is updated"
                 ),
