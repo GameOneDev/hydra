@@ -7,16 +7,18 @@
 //!   friendship); another member's heatmap leaves out the games they hid.
 //! - Loaded again on the profile's reload and when the server starts or
 //!   stops offering it.
-//! - Days are the player's local days, as the launcher reported them; the
-//!   intensity levels are the leaderboards' fixed thresholds (v4 scaled
-//!   them to the period's busiest day).
+//! - Days are the player's local days, as the launcher reported them; four
+//!   intensity levels above none, scaled to the period's busiest day, as in
+//!   v4.
+//! - A day's playtime shows in a tooltip on hover (v4's), the caption under
+//!   the grid keeps the period's total.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, BoxShadow, Context, InteractiveElement, IntoElement, MouseMoveEvent, ParentElement,
-    Styled, Subscription, canvas, div, prelude::*, px,
+    AnyElement, BoxShadow, Context, InteractiveElement, IntoElement, ParentElement, Styled,
+    Subscription, canvas, div, prelude::*, px,
 };
 use hydra_core::leaderboards::{self as lb, PlayDay};
 use hydra_core::self_hosted::playtime;
@@ -25,20 +27,25 @@ use serde_json::Value;
 
 use super::ProfilePage;
 use crate::app::{self, tr};
+use crate::components::tooltip::{self, Place};
 use crate::theme::{self, hex, white};
 use crate::ui_thread;
 
 /// The rail's section state of the box (after the Level box's).
 pub(super) const SELF_HOSTED_PLAYTIME_SECTION: usize = 8;
-const GAP: f32 = 6.0;
+/// v4's 3px between days (the leaderboards' grid keeps its 6px).
+const GAP: f32 = 3.0;
+/// The weekday labels' column, as in the leaderboards' layout.
+const DAY_LABELS_WIDTH: f32 = 36.0;
+const MIN_CELL: f32 = 12.0;
+const MAX_CELL: f32 = 32.0;
+/// Levels above "not played" (v4's `HEATMAP_LEVELS`).
+const LEVELS: u8 = 4;
 
 #[derive(Default)]
 pub(super) struct PlaytimeBox {
     request: u64,
     days: Option<Vec<PlayDay>>,
-    hover: Option<usize>,
-    /// The grid's bounds, measured last frame (for the hover).
-    grid: Rc<Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     /// The box's width, measured last frame.
     width: Rc<Cell<Option<f32>>>,
     /// What the server offered when the box last loaded.
@@ -58,27 +65,47 @@ impl PlaytimeBox {
     pub(super) fn reset(&mut self) {
         self.request += 1;
         self.days = None;
-        self.hover = None;
     }
 }
 
 /// One purple to pink ramp, each level lighter and stronger than the last.
 fn heat_color(level: u8) -> gpui::Rgba {
     match level {
-        1 => theme::rgba8(124, 77, 255, 0.32),
-        2 => theme::rgba8(168, 92, 255, 0.66),
-        3 => hex(0xe38cff),
+        1 => theme::rgba8(124, 77, 255, 0.28),
+        2 => theme::rgba8(140, 84, 255, 0.52),
+        3 => theme::rgba8(176, 96, 255, 0.8),
+        4 => hex(0xe38cff),
         _ => white(0.06),
     }
 }
 
 fn heat_glow(level: u8) -> Vec<BoxShadow> {
     let (blur, color) = match level {
-        2 => (4.0, theme::rgba8(168, 92, 255, 0.3)),
-        3 => (6.0, theme::rgba8(227, 140, 255, 0.55)),
+        3 => (4.0, theme::rgba8(176, 96, 255, 0.3)),
+        4 => (6.0, theme::rgba8(227, 140, 255, 0.55)),
         _ => return Vec::new(),
     };
     vec![BoxShadow::new(px(0.), px(0.), color).blur_radius(px(blur))]
+}
+
+/// v4's `intensityLevel`: 1 to 4 by the share of the busiest day.
+fn heat_level(seconds: f64, max_seconds: f64) -> u8 {
+    if seconds <= 0.0 || max_seconds <= 0.0 {
+        return 0;
+    }
+    ((seconds / max_seconds * f64::from(LEVELS)).ceil() as u8).clamp(1, LEVELS)
+}
+
+/// How many weeks fit and the day's size: the leaderboards' rule with v4's
+/// 3px gap, so days grow instead of the gaps.
+fn layout(width: f32, total_weeks: usize) -> (usize, f32) {
+    let available = width - DAY_LABELS_WIDTH;
+    let fit = ((available + GAP) / (MIN_CELL + GAP)).floor().max(1.0) as usize;
+    let weeks = total_weeks.min(fit).max(1);
+    let cell = ((available - GAP * (weeks as f32 - 1.0)) / weeks as f32)
+        .floor()
+        .clamp(MIN_CELL, MAX_CELL);
+    (weeks, cell)
 }
 
 /// "Today · 1 h 20 min · Portal 2" (the leaderboards' strings).
@@ -185,7 +212,6 @@ impl ProfilePage {
                     // a failed reload keeps what was shown
                     if days.is_some() || !page.self_hosted_playtime.offered {
                         page.self_hosted_playtime.days = days;
-                        page.self_hosted_playtime.hover = None;
                         cx.notify();
                     }
                 });
@@ -196,7 +222,7 @@ impl ProfilePage {
     /// The box's body, once loaded.
     pub(super) fn self_hosted_playtime_body(
         &mut self,
-        cx: &mut Context<Self>,
+        _cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let days = self.self_hosted_playtime.days.clone()?;
         let language = app::i18n().language().to_string();
@@ -204,86 +230,58 @@ impl ProfilePage {
         let heatmap = lb::build_heatmap(&days, now, playtime::WEEKS);
         let measured = self.self_hosted_playtime.width.clone();
         let width = measured.get().unwrap_or(248.0);
-        let layout = lb::heatmap_layout(Some(width as f64), heatmap.len() / lb::DAYS_PER_WEEK);
-        let cells = heatmap[heatmap.len() - layout.weeks * lb::DAYS_PER_WEEK..].to_vec();
-        let cell = layout.cell_size as f32;
+        let (weeks, cell) = layout(width, heatmap.len() / lb::DAYS_PER_WEEK);
+        let cells = heatmap[heatmap.len() - weeks * lb::DAYS_PER_WEEK..].to_vec();
         let step = cell + GAP;
-        let weeks = layout.weeks;
         let grid_w = weeks as f32 * step - GAP;
         let grid_h = 7.0 * step - GAP;
         let months = lb::heatmap_months(&cells);
-        let hover = self
-            .self_hosted_playtime
-            .hover
-            .filter(|&i| i < cells.len() && !cells[i].is_future);
+        let max_seconds = cells.iter().map(|c| c.seconds).fold(0.0, f64::max);
         let (seconds, played) = lb::sum_heatmap(&cells);
         let i18n = app::i18n();
-        let caption = match hover {
-            Some(i) => cell_summary(&cells[i], &language),
-            None => match lb::heatmap_total(seconds, played) {
-                lb::HeatTotal::None => i18n.t("user_profile.no_playtime_data"),
-                lb::HeatTotal::Minutes(minutes) => i18n.t_count(
-                    "leaderboards.activity_total_minutes",
-                    played as f64,
-                    &[("minutes", (minutes as i64).to_string().into())],
-                ),
-                lb::HeatTotal::Hours(hours) => i18n.t_count(
-                    "leaderboards.activity_total",
-                    played as f64,
-                    &[("hours", i18n.format_number(hours).into())],
-                ),
-            },
+        let caption = match lb::heatmap_total(seconds, played) {
+            lb::HeatTotal::None => i18n.t("user_profile.no_playtime_data"),
+            lb::HeatTotal::Minutes(minutes) => i18n.t_count(
+                "leaderboards.activity_total_minutes",
+                played as f64,
+                &[("minutes", (minutes as i64).to_string().into())],
+            ),
+            lb::HeatTotal::Hours(hours) => i18n.t_count(
+                "leaderboards.activity_total",
+                played as f64,
+                &[("hours", i18n.format_number(hours).into())],
+            ),
         };
-        let bounds = self.self_hosted_playtime.grid.clone();
-        let grid = div()
-            .id("self-hosted-heat-grid")
-            .relative()
-            .w(px(grid_w))
-            .h(px(grid_h))
-            .on_mouse_move(cx.listener(move |page, ev: &MouseMoveEvent, _, cx| {
-                let Some(bounds) = page.self_hosted_playtime.grid.get() else {
-                    return;
-                };
-                let x = f32::from(ev.position.x - bounds.origin.x);
-                let y = f32::from(ev.position.y - bounds.origin.y);
-                let (column, row) = ((x / step).floor(), (y / step).floor());
-                let index = column as i64 * 7 + row as i64;
-                let next = (x >= 0.0 && y >= 0.0 && row <= 6.0 && index < (weeks * 7) as i64)
-                    .then_some(index as usize);
-                if page.self_hosted_playtime.hover != next {
-                    page.self_hosted_playtime.hover = next;
-                    cx.notify();
-                }
-            }))
-            .on_hover(cx.listener(|page, hovered: &bool, _, cx| {
-                if !hovered && page.self_hosted_playtime.hover.is_some() {
-                    page.self_hosted_playtime.hover = None;
-                    cx.notify();
-                }
-            }))
-            .child(
-                canvas(move |b, _, _| bounds.set(Some(b)), |_, _, _, _| {})
-                    .absolute()
-                    .inset_0(),
-            )
-            .children(cells.iter().enumerate().map(|(i, c)| {
-                div()
-                    .absolute()
-                    .left(px((i / 7) as f32 * step))
-                    .top(px((i % 7) as f32 * step))
-                    .size(px(cell))
-                    .rounded(px(2.))
-                    .when(!c.is_future, |d| {
-                        d.bg(heat_color(c.level)).shadow(heat_glow(c.level))
-                    })
-                    .when(c.is_today || hover == Some(i), |d| {
-                        d.border_1().border_color(if c.is_today {
-                            hex(theme::MUTED)
-                        } else {
-                            white(0.6)
-                        })
-                    })
-            }));
+        let grid =
+            div()
+                .relative()
+                .w(px(grid_w))
+                .h(px(grid_h))
+                .children(cells.iter().enumerate().map(|(i, c)| {
+                    let level = heat_level(c.seconds, max_seconds);
+                    let day = div()
+                        .id(("self-hosted-heat-day", i))
+                        .absolute()
+                        .left(px((i / 7) as f32 * step))
+                        .top(px((i % 7) as f32 * step))
+                        .size(px(cell))
+                        .rounded(px(3.))
+                        .when(c.is_today, |d| d.border_1().border_color(hex(theme::MUTED)));
+                    if c.is_future {
+                        return day.into_any_element();
+                    }
+                    let day = day
+                        .bg(heat_color(level))
+                        .shadow(heat_glow(level))
+                        .hover(|s| s.border_1().border_color(white(0.6)));
+                    tooltip::attach(
+                        day,
+                        format!("self-hosted-heat-day-{i}"),
+                        cell_summary(c, &language),
+                        Place::Top,
+                    )
+                    .into_any_element()
+                }));
         let months_row = div()
             .relative()
             .h(px(14.))
@@ -323,7 +321,7 @@ impl ProfilePage {
                     .text_color(hex(theme::BODY))
                     .child(tr("leaderboards.legend_less")),
             )
-            .children([0u8, 1, 2, 3].map(|level| {
+            .children((0..=LEVELS).map(|level| {
                 div()
                     .size(px(10.))
                     .rounded(px(2.))

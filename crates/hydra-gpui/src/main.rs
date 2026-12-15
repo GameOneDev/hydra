@@ -70,6 +70,7 @@ mod titlebar;
 mod ui_thread;
 mod update_callout;
 mod update_indicator;
+mod version_chip; // fork
 mod whats_new;
 
 use std::borrow::Cow;

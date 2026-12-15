@@ -662,6 +662,7 @@ impl Render for TitleBar {
                 - left
                 - BRAND_RIGHT_INSET
                 - mark_w
+                - crate::version_chip::width() // fork
                 - update_indicator::MARGIN
                 - UPDATE_ARROWS_CLEARANCE
                 - arrows_w,
@@ -742,6 +743,7 @@ impl Render for TitleBar {
                                 .children(after),
                         )
                     })
+                    .child(crate::version_chip::chip()) // fork: v4's version tag
                     .child(self.update.clone()),
             )
             .child(nav);
