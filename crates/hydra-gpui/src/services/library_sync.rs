@@ -382,6 +382,13 @@ pub fn sync_download_sources_from_api(subscribed: bool) {
                 return;
             }
         };
+        // fork: the sources deleted here while the server was too old to
+        // delete them go there now, and aren't stored again
+        let profile_sources = hydra_core::self_hosted::download_sources::apply_held_back_deletes(
+            &db,
+            &api,
+            profile_sources,
+        );
         let existing: Vec<Value> = db.values(keys::DOWNLOAD_SOURCES).unwrap_or_default();
         let urls: Vec<&str> = existing
             .iter()

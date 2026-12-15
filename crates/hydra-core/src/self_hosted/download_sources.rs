@@ -182,6 +182,162 @@ pub fn register_on_official(db: &Db, api: &HydraApi, dry_run: bool) -> Outcome {
     })
 }
 
+/// Fork: the account's copies of download sources deleted while the server
+/// was too old for download sources ([`super::compat`]): the router refuses
+/// the `DELETE`, so the server keeps them, and once it is updated at the
+/// same URL the sync would store them again. Each is remembered by server,
+/// account and source URL (`{url, userId, sourceUrl}`), and deleted on the
+/// server by the first sync that reads its list ([`apply_held_back_deletes`]).
+/// A "remove all" remembers each source stored here, never the whole list:
+/// a source another launcher adds to the server later stays.
+pub const HELD_BACK_DELETES_SUBLEVEL: &str = "self-hosted-download-source-deletes";
+
+/// One delete of the account's copy: the source `id`, or all of them.
+/// Made before the local records go (it reads their URLs), sent after.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AccountDelete {
+    pub path: String,
+    /// The URLs it deletes, as stored here.
+    urls: Vec<String>,
+}
+
+impl AccountDelete {
+    pub fn new(db: &Db, id: Option<&str>) -> AccountDelete {
+        let url_of = |source: &Value| {
+            source
+                .get("url")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        };
+        let urls = match id {
+            Some(id) => db
+                .get_in::<Value>(keys::DOWNLOAD_SOURCES, id)
+                .as_ref()
+                .and_then(url_of)
+                .into_iter()
+                .collect(),
+            None => db
+                .values::<Value>(keys::DOWNLOAD_SOURCES)
+                .unwrap_or_default()
+                .iter()
+                .filter_map(url_of)
+                .collect(),
+        };
+        AccountDelete {
+            path: super::download_sources_delete_path(db, id),
+            urls,
+        }
+    }
+
+    /// Sends it (blocking). Refused because the server is too old for
+    /// download sources: remembered for the server's update.
+    pub fn send(&self, db: &Db, api: &HydraApi) {
+        if api.delete(&self.path, Options::default()).is_ok() {
+            return;
+        }
+        if !super::outdated().contains(&super::compat::DOWNLOAD_SOURCES) {
+            return;
+        }
+        let (Some(server), Some(context)) = (super::url(), api.auth_context()) else {
+            return;
+        };
+        for url in self.urls.iter().filter(|url| !url.trim().is_empty()) {
+            let record = json!({
+                "url": server,
+                "userId": context.user_id,
+                "sourceUrl": url,
+            });
+            let key = held_back_key(&server, &context.user_id, url);
+            match db.put_in(HELD_BACK_DELETES_SUBLEVEL, &key, &record) {
+                Ok(()) => log::info!(
+                    "self-hosted: the server is too old for download source deletes: {url} is deleted there once it is updated"
+                ),
+                Err(error) => {
+                    log::error!("self-hosted: couldn't remember the delete of {url}: {error}")
+                }
+            }
+        }
+    }
+}
+
+fn held_back_key(server: &str, user_id: &str, source_url: &str) -> String {
+    let normal = source_url.trim().trim_end_matches('/');
+    format!("{server}|{user_id}|{normal}")
+}
+
+/// The deletes [`AccountDelete::send`] remembered for the current server
+/// and account, applied to `profile_sources` (the server's list, just read):
+/// each server copy of a remembered URL is deleted there and left out of
+/// the list, so the sync doesn't store it again. A remembered URL stored
+/// here again (re-added) is forgotten and stays. Blocking.
+pub fn apply_held_back_deletes(db: &Db, api: &HydraApi, profile_sources: Vec<Value>) -> Vec<Value> {
+    let (Some(server), Some(context)) = (super::url(), api.auth_context()) else {
+        return profile_sources;
+    };
+    let prefix = held_back_key(&server, &context.user_id, "");
+    let remembered: Vec<(String, Value)> = db
+        .entries_with_prefix(HELD_BACK_DELETES_SUBLEVEL, &prefix)
+        .unwrap_or_default();
+    if remembered.is_empty() {
+        return profile_sources;
+    }
+    let local: Vec<String> = db
+        .values::<Value>(keys::DOWNLOAD_SOURCES)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|s| s.get("url").and_then(Value::as_str).map(str::to_string))
+        .collect();
+    let url_of = |source: &Value| {
+        source
+            .get("url")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
+    let mut kept = profile_sources;
+    for (key, record) in remembered {
+        let source_url = record
+            .get("sourceUrl")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        if local.iter().any(|stored| same_url(stored, &source_url)) {
+            let _ = db.delete_in(HELD_BACK_DELETES_SUBLEVEL, &key);
+            continue;
+        }
+        let mut deleted = true;
+        let encode = |value: &str| {
+            ::url::form_urlencoded::byte_serialize(value.as_bytes()).collect::<String>()
+        };
+        for copy in kept.iter().filter(|s| same_url(&url_of(s), &source_url)) {
+            let mut path = format!(
+                "/profile/download-sources?all=false&url={}",
+                encode(&url_of(copy))
+            );
+            match copy.get("id") {
+                Some(Value::String(id)) if !id.is_empty() => {
+                    path.push_str(&format!("&downloadSourceId={}", encode(id)))
+                }
+                Some(Value::Number(id)) => path.push_str(&format!("&downloadSourceId={id}")),
+                _ => {}
+            }
+            if let Err(error) = api.delete(&path, Options::default()) {
+                log::error!(
+                    "self-hosted: couldn't delete download source {source_url} on the server: {error}"
+                );
+                deleted = false;
+            }
+        }
+        if deleted {
+            log::info!("self-hosted: download source {source_url} deleted on the updated server");
+            let _ = db.delete_in(HELD_BACK_DELETES_SUBLEVEL, &key);
+        }
+        // removed here: not stored again, even if the server kept it
+        kept.retain(|s| !same_url(&url_of(s), &source_url));
+    }
+    kept
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -387,5 +543,75 @@ mod tests {
         assert_eq!(requests[0].method, "POST");
         assert_eq!(requests[0].body, json!({ "url": "https://x" }));
         assert!(get(&db, "AbCd1234").is_some());
+    }
+
+    #[test]
+    fn a_delete_a_too_old_server_refused_is_made_once_it_is_updated() {
+        use crate::self_hosted::{compat, with_test_state};
+        let (base, log) = test_server::serve_requests(|_| (200, "{}".into()));
+        let api = HydraApi::for_tests(&base, "u1");
+        let db = api.db();
+        let a = "https://a.example/s.json";
+        let b = "https://b.example/s.json";
+        put(db, "AbCd1234", json!({ "url": a }));
+        put(db, "EfGh5678", json!({ "url": b }));
+        // 4.4: the router refuses the delete; both are remembered (a
+        // "remove all" by URL)
+        with_test_state(
+            test_server::server_state(&base, &[compat::DOWNLOAD_SOURCES]),
+            || {
+                AccountDelete::new(db, Some("AbCd1234")).send(db, &api);
+                AccountDelete::new(db, None).send(db, &api);
+            },
+        );
+        assert!(test_server::requests(&log).is_empty());
+        let remembered: Vec<(String, Value)> =
+            db.entries(HELD_BACK_DELETES_SUBLEVEL).unwrap_or_default();
+        assert_eq!(remembered.len(), 2);
+        // a is deleted here; b is added again on this device
+        db.delete_in(keys::DOWNLOAD_SOURCES, "AbCd1234").unwrap();
+        // updated: the server's copy of a goes, b stays, as does a source
+        // another launcher added since
+        let server = vec![
+            json!({ "id": "srv-a", "url": a }),
+            json!({ "id": "srv-b", "url": b }),
+            json!({ "id": "srv-c", "url": "https://c.example/s.json" }),
+        ];
+        let kept = with_test_state(
+            test_server::server_state(
+                &base,
+                &[compat::DOWNLOAD_SOURCES, compat::DOWNLOAD_SOURCES_DELETES],
+            ),
+            || apply_held_back_deletes(db, &api, server),
+        );
+        let ids: Vec<&str> = kept.iter().filter_map(|s| s["id"].as_str()).collect();
+        assert_eq!(ids, ["srv-b", "srv-c"]);
+        let sent = test_server::requests(&log);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].method, "DELETE");
+        assert!(
+            sent[0]
+                .path
+                .starts_with("/profile/download-sources?all=false&url=")
+        );
+        assert!(sent[0].path.contains("downloadSourceId=srv-a"));
+        assert!(
+            db.entries::<Value>(HELD_BACK_DELETES_SUBLEVEL)
+                .unwrap_or_default()
+                .is_empty()
+        );
+        // a server with the fix deletes for real: nothing is remembered
+        with_test_state(
+            test_server::server_state(
+                &base,
+                &[compat::DOWNLOAD_SOURCES, compat::DOWNLOAD_SOURCES_DELETES],
+            ),
+            || AccountDelete::new(db, Some("EfGh5678")).send(db, &api),
+        );
+        assert!(
+            db.entries::<Value>(HELD_BACK_DELETES_SUBLEVEL)
+                .unwrap_or_default()
+                .is_empty()
+        );
     }
 }

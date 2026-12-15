@@ -182,10 +182,13 @@ impl SettingsPage {
             "sources-remove",
             move || {
                 if subscribed {
-                    // fork: with the source's URL for the self-hosted server
-                    let path =
-                        hydra_core::self_hosted::download_sources_delete_path(&db, id.as_deref());
-                    let _ = api.delete(&path, Options::default());
+                    // fork: with the source's URL for the self-hosted server,
+                    // remembered when the server is too old to delete it
+                    hydra_core::self_hosted::download_sources::AccountDelete::new(
+                        &db,
+                        id.as_deref(),
+                    )
+                    .send(&db, &api);
                 }
                 match &id {
                     Some(id) => {

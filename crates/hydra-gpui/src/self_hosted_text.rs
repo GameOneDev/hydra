@@ -2,6 +2,8 @@
 //! shared by the desktop settings category and the Big Picture tab (each
 //! picks its own colors for the severity).
 
+use std::collections::BTreeSet;
+
 use gpui::SharedString;
 use hydra_core::self_hosted::{ServerState, Status, compat, probe::Probe};
 
@@ -44,21 +46,40 @@ pub fn test_key(state: ServerState) -> (&'static str, Severity) {
     }
 }
 
-/// What a connection test found, in a sentence.
-pub fn test_line(probe: &Probe) -> (SharedString, Severity) {
+/// A connection test's key and severity, and the features the server
+/// answered as too old for ([`compat::outdated`]): a working server that is
+/// too old for some is a warning.
+pub fn test_outcome(probe: &Probe) -> (&'static str, Severity, Vec<&'static str>) {
     let (key, severity) = test_key(probe.state());
+    let advertised: BTreeSet<String> = probe.features.iter().cloned().collect();
+    let outdated = match probe.state() {
+        ServerState::Online => compat::outdated(&advertised),
+        _ => Vec::new(),
+    };
+    if outdated.is_empty() {
+        (key, severity, outdated)
+    } else {
+        (key, Severity::Warning, outdated)
+    }
+}
+
+/// What a connection test found, in a sentence (with what the server is
+/// too old for, as the status says once it is saved).
+pub fn test_line(probe: &Probe) -> (SharedString, Severity) {
+    let (key, severity, outdated) = test_outcome(probe);
     let error = probe.error.clone().unwrap_or_default();
     let latency = probe.latency_ms.unwrap_or_default() as i64;
-    (
-        tr_with(
-            key,
-            &[
-                ("error", error.as_str().into()),
-                ("latency", latency.into()),
-            ],
-        ),
-        severity,
-    )
+    let line = tr_with(
+        key,
+        &[
+            ("error", error.as_str().into()),
+            ("latency", latency.into()),
+        ],
+    );
+    match outdated_sentence(&outdated) {
+        Some(outdated) => (format!("{line}. {outdated}").into(), severity),
+        None => (line, severity),
+    }
 }
 
 /// The translation key of a feature's name, for the features a server can
@@ -76,15 +97,19 @@ pub fn feature_key(feature: &str) -> Option<&'static str> {
 /// What an outdated server is too old for, and the release to update to;
 /// none when it isn't.
 pub fn outdated_line(status: &Status) -> Option<SharedString> {
-    if status.outdated.is_empty() {
+    outdated_sentence(&status.outdated)
+}
+
+/// "This server is too old for: …" for `features`; none when empty.
+fn outdated_sentence(features: &[impl AsRef<str>]) -> Option<SharedString> {
+    if features.is_empty() {
         return None;
     }
-    let names: Vec<String> = status
-        .outdated
+    let names: Vec<String> = features
         .iter()
-        .map(|feature| match feature_key(feature) {
+        .map(|feature| match feature_key(feature.as_ref()) {
             Some(key) => tr(key).to_string(),
-            None => feature.clone(),
+            None => feature.as_ref().to_string(),
         })
         .collect();
     Some(tr_with(
@@ -148,6 +173,51 @@ mod tests {
         assert_eq!(status_key(ServerState::Disabled).1, Severity::Muted);
         assert_eq!(test_key(ServerState::Checking).1, Severity::Danger);
         assert_eq!(test_key(ServerState::Online).1, Severity::Success);
+    }
+
+    fn answered(features: &[&str]) -> Probe {
+        Probe {
+            reachable: true,
+            latency_ms: Some(12),
+            features: features.iter().map(|f| f.to_string()).collect(),
+            ..Probe::default()
+        }
+    }
+
+    #[test]
+    fn a_test_of_a_server_too_old_for_some_features_is_a_warning() {
+        // 4.4-style: the base features without their fixes
+        let old = answered(&["cloud-saves-v2", "download-sources", "achievements"]);
+        assert_eq!(
+            test_outcome(&old),
+            (
+                "settings.self_hosted_test_success",
+                Severity::Warning,
+                vec!["cloud-saves-v2", "download-sources"]
+            )
+        );
+        // with the fixes: a plain success
+        let new = answered(&[
+            "cloud-saves-v2",
+            compat::V2_STABLE_IDS,
+            "download-sources",
+            compat::DOWNLOAD_SOURCES_DELETES,
+        ]);
+        assert_eq!(
+            test_outcome(&new),
+            (
+                "settings.self_hosted_test_success",
+                Severity::Success,
+                vec![]
+            )
+        );
+        // a server that didn't answer as one isn't called outdated
+        let broken = Probe {
+            error: Some("HTTP_500".into()),
+            ..old
+        };
+        assert_eq!(test_outcome(&broken).1, Severity::Warning);
+        assert!(test_outcome(&broken).2.is_empty());
     }
 
     #[test]

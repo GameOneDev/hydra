@@ -80,6 +80,9 @@ pub enum Job {
         context: AuthContext,
         links: Vec<Value>,
     },
+    /// The souvenirs resets asked to delete while the server was too old
+    /// for souvenirs ([`SOUVENIR_PURGES_SUBLEVEL`]).
+    PurgeSouvenirs { context: AuthContext },
 }
 
 impl Job {
@@ -89,13 +92,15 @@ impl Job {
             | Job::Reset { context, .. }
             | Job::Steam { context, .. }
             | Job::Epic { context, .. }
-            | Job::GameLinks { context, .. } => context,
+            | Job::GameLinks { context, .. }
+            | Job::PurgeSouvenirs { context } => context,
         }
     }
 
     fn feature(&self) -> &'static str {
         match self {
             Job::GameLinks { .. } => LINKS_FEATURE,
+            Job::PurgeSouvenirs { .. } => super::souvenirs::FEATURE,
             _ => FEATURE,
         }
     }
@@ -111,6 +116,16 @@ static SENT: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
 /// one, the game's server unlocks aren't read back (they would bring the
 /// reset unlocks back) and its souvenirs wait.
 pub const RESETS_SUBLEVEL: &str = "self-hosted-achievement-resets";
+/// Resets that asked to delete the game's souvenirs from a server too old
+/// for souvenirs ([`super::compat`]: it ignores `removeSouvenirs` and keeps
+/// them), saved by server, account and game key (`{url, userId, gameKey,
+/// remoteId, shop, objectId, before}`, `before` the reset's time in ms).
+/// Once the server takes souvenirs, the game's souvenirs captured until
+/// then are deleted one by one ([`purge_souvenirs`]); the reset isn't sent
+/// again (it would also delete the unlocks earned since).
+pub const SOUVENIR_PURGES_SUBLEVEL: &str = "self-hosted-souvenir-purges";
+/// The owner's souvenirs are read this many at a time (the server's most).
+const PURGE_PAGE: usize = 100;
 /// Epic's unlocks between the snapshot and the library merge.
 type EpicGames = Vec<(String, Vec<StoredUnlock>)>;
 static EPIC: Mutex<Option<(AuthContext, EpicGames)>> = Mutex::new(None);
@@ -125,6 +140,7 @@ pub fn install(api: Arc<HydraApi>) {
         .name("self-hosted-achievements".into())
         .spawn(move || {
             retry_resets(&api);
+            purge_souvenirs(&api);
             for job in receiver {
                 crate::api_gate::with_priority(crate::api_gate::Priority::Background, || {
                     send(&api, &job)
@@ -210,6 +226,23 @@ pub fn reset(api: &HydraApi, game_key: &str, remote_id: &str, remove_souvenirs: 
 pub fn retry_resets(api: &HydraApi) {
     for job in saved_resets(api) {
         queue(job);
+    }
+}
+
+/// Queues the deletion of the souvenirs saved resets asked for while the
+/// server was too old for souvenirs (the worker's start, the feature
+/// appearing); sent once the server takes souvenirs.
+pub fn purge_souvenirs(api: &HydraApi) {
+    let (Some(context), Some(url)) = (api.auth_context(), super::url()) else {
+        return;
+    };
+    let prefix = reset_key(&url, &context.user_id, "");
+    let saved = api
+        .db()
+        .entries_with_prefix::<Value>(SOUVENIR_PURGES_SUBLEVEL, &prefix)
+        .unwrap_or_default();
+    if !saved.is_empty() {
+        queue(Job::PurgeSouvenirs { context });
     }
 }
 
@@ -516,6 +549,11 @@ pub fn send(api: &HydraApi, job: &Job) {
             if let Err(error) = &result {
                 log::warn!(target: "achievements", "self-hosted: reset {game_key}: {error}");
             }
+            // a server too old for souvenirs ignores removeSouvenirs: its
+            // copies are deleted once it is updated
+            if done && *remove_souvenirs && super::outdated().contains(&super::souvenirs::FEATURE) {
+                save_purge(db, key, *stamp, game_key, remote_id, shop, object_id);
+            }
             if done {
                 forget_game(context, game_key);
                 if is_saved(db, key, *stamp) {
@@ -566,6 +604,7 @@ pub fn send(api: &HydraApi, job: &Job) {
                 }
             }
         }
+        Job::PurgeSouvenirs { context } => purge(api, context),
         Job::GameLinks { context, links } => {
             let Some(key) = sent_key(context, "links") else {
                 return;
@@ -580,6 +619,142 @@ pub fn send(api: &HydraApi, job: &Job) {
                     log::warn!(target: "achievements", "self-hosted: game links: {error}")
                 }
             }
+        }
+    }
+}
+
+/// Saves the souvenir deletion of a reset (`key`, `stamp`) the server
+/// ignored `removeSouvenirs` of.
+fn save_purge(
+    db: &Db,
+    key: &str,
+    stamp: i64,
+    game_key: &str,
+    remote_id: &str,
+    shop: &str,
+    object_id: &str,
+) {
+    let url = key.split('|').next().unwrap_or_default();
+    let user_id = key.split('|').nth(1).unwrap_or_default();
+    let record = json!({
+        "url": url,
+        "userId": user_id,
+        "gameKey": game_key,
+        "remoteId": remote_id,
+        "shop": shop,
+        "objectId": object_id,
+        "before": stamp / 1000,
+    });
+    match db.put_in(SOUVENIR_PURGES_SUBLEVEL, key, &record) {
+        Ok(()) => log::info!(
+            target: "achievements",
+            "self-hosted: the server is too old for souvenirs: {game_key}'s are deleted there once it is updated"
+        ),
+        Err(error) => log::warn!(target: "achievements", "self-hosted: reset {game_key}: {error}"),
+    }
+}
+
+/// The owner's souvenirs on the server, every page; None when a page
+/// couldn't be read.
+fn server_souvenirs(api: &HydraApi, user_id: &str) -> Option<Vec<Value>> {
+    let path = format!(
+        "/users/{}/souvenirs",
+        crate::screenshots::feed::encode_component(user_id)
+    );
+    let mut all = Vec::new();
+    loop {
+        let query = [
+            ("take", PURGE_PAGE.to_string()),
+            ("skip", all.len().to_string()),
+        ];
+        let page = match with_target(Target::SelfHosted, || api.get(&path, &query, options())) {
+            Ok(page) => page,
+            Err(error) => {
+                log::warn!(target: "achievements", "self-hosted: souvenirs to delete: {error}");
+                return None;
+            }
+        };
+        let items = page.get("items").and_then(Value::as_array)?.clone();
+        let count = items.len();
+        all.extend(items);
+        if count < PURGE_PAGE || all.len() >= 100_000 {
+            return Some(all);
+        }
+    }
+}
+
+/// A server souvenir is one of the game's (by its remote id or its keys)
+/// captured until `before`.
+fn purges(record: &Value, souvenir: &Value) -> bool {
+    let text = |value: &Value, name: &str| {
+        value
+            .get(name)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
+    let remote_id = text(record, "remoteId");
+    let (shop, object_id) = (text(record, "shop"), text(record, "objectId"));
+    let by_id = !remote_id.is_empty() && text(souvenir, "gameId") == remote_id;
+    let by_keys = !shop.is_empty()
+        && !object_id.is_empty()
+        && text(souvenir, "shop") == shop
+        && text(souvenir, "objectId") == object_id;
+    let before = record.get("before").and_then(Value::as_i64).unwrap_or(0);
+    (by_id || by_keys)
+        && souvenir
+            .get("capturedAt")
+            .and_then(Value::as_i64)
+            .is_some_and(|at| at <= before)
+}
+
+/// Deletes the souvenirs the saved purges of this server and account name
+/// (see [`SOUVENIR_PURGES_SUBLEVEL`]); a purge stays saved until each of
+/// its souvenirs is gone.
+fn purge(api: &HydraApi, context: &AuthContext) {
+    let Some(url) = super::url() else { return };
+    let db = api.db();
+    let prefix = reset_key(&url, &context.user_id, "");
+    let saved = db
+        .entries_with_prefix::<Value>(SOUVENIR_PURGES_SUBLEVEL, &prefix)
+        .unwrap_or_default();
+    if saved.is_empty() {
+        return;
+    }
+    let Some(souvenirs) = server_souvenirs(api, &context.user_id) else {
+        return;
+    };
+    for (key, record) in saved {
+        let game_key = record
+            .get("gameKey")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let mut done = true;
+        let mut deleted = 0;
+        for souvenir in souvenirs.iter().filter(|s| purges(&record, s)) {
+            let Some(id) = souvenir.get("id").and_then(Value::as_str) else {
+                continue;
+            };
+            let path = format!(
+                "/profile/souvenirs/{}",
+                crate::screenshots::feed::encode_component(id)
+            );
+            match with_target(Target::SelfHosted, || api.delete(&path, options())) {
+                Ok(_) => deleted += 1,
+                // gone already
+                Err(ApiError::Status { status: 404, .. }) => {}
+                Err(error) => {
+                    log::warn!(target: "achievements", "self-hosted: souvenir {id} of {game_key}: {error}");
+                    done = false;
+                }
+            }
+        }
+        if done {
+            log::info!(
+                target: "achievements",
+                "self-hosted: deleted {deleted} souvenir(s) of {game_key} its reset asked for"
+            );
+            let _ = db.delete_in(SOUVENIR_PURGES_SUBLEVEL, &key);
         }
     }
 }
@@ -615,7 +790,10 @@ mod tests {
         assert_eq!(copy["shop"], "steam");
         assert_eq!(copy["hasActiveSteamImport"], true);
         // official's body is untouched
-        let keys: Vec<&String> = official.as_object().unwrap().keys().collect();
+        // (sorted: serde_json keeps insertion order when another crate in
+        // the build turns on `preserve_order`)
+        let mut keys: Vec<&String> = official.as_object().unwrap().keys().collect();
+        keys.sort();
         assert_eq!(keys, ["achievements", "id"]);
         assert!(
             body("R1", &unlocks, "epic", "e", None)
@@ -860,5 +1038,84 @@ mod tests {
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0].path, LINKS_PATH);
         assert_eq!(sent[0].body[0]["canonicalId"], "c");
+    }
+
+    #[test]
+    fn souvenirs_a_too_old_server_kept_on_a_reset_go_once_it_is_updated() {
+        use crate::self_hosted::{compat, souvenirs};
+        let (base, log) = test_server::serve_requests(|request| {
+            if request.method == "GET" && request.path.starts_with("/users/u1/souvenirs") {
+                let items = json!({ "items": [
+                    // the game's, by remote id and by its keys
+                    { "id": "s-old", "gameId": "R1", "capturedAt": 1 },
+                    { "id": "s-keys", "gameId": "", "shop": "steam", "objectId": "10", "capturedAt": 2 },
+                    // captured after the reset, and another game's
+                    { "id": "s-later", "gameId": "R1", "capturedAt": i64::MAX },
+                    { "id": "s-other", "gameId": "R2", "capturedAt": 1 },
+                ] });
+                (200, items.to_string())
+            } else {
+                (200, "{}".into())
+            }
+        });
+        let api = HydraApi::for_tests(&base, "u1");
+        let context = api.auth_context().unwrap();
+        let game = keys::game("steam", "10");
+        let old = [FEATURE, souvenirs::FEATURE];
+        let new = [FEATURE, souvenirs::FEATURE, compat::SOUVENIRS_LAUNCHER_5];
+        // 4.4: the reset goes, its souvenir deletion is saved
+        with_test_state(test_server::server_state(&base, &old), || {
+            super::reset(&api, &game, "R1", true);
+            send(&api, &saved_reset(&api, &game));
+            // nothing to purge while the server is too old
+            send(
+                &api,
+                &Job::PurgeSouvenirs {
+                    context: context.clone(),
+                },
+            );
+        });
+        let saved: Vec<(String, Value)> = api
+            .db()
+            .entries(SOUVENIR_PURGES_SUBLEVEL)
+            .unwrap_or_default();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].1["remoteId"], "R1");
+        assert_eq!(test_server::requests(&log).len(), 1);
+        // updated: the game's souvenirs captured until the reset go
+        with_test_state(test_server::server_state(&base, &new), || {
+            send(
+                &api,
+                &Job::PurgeSouvenirs {
+                    context: context.clone(),
+                },
+            );
+        });
+        let deleted: Vec<String> = test_server::requests(&log)
+            .into_iter()
+            .filter(|r| r.method == "DELETE" && r.path.starts_with("/profile/souvenirs/"))
+            .map(|r| r.path)
+            .collect();
+        assert_eq!(
+            deleted,
+            ["/profile/souvenirs/s-old", "/profile/souvenirs/s-keys"]
+        );
+        assert!(
+            api.db()
+                .entries::<Value>(SOUVENIR_PURGES_SUBLEVEL)
+                .unwrap_or_default()
+                .is_empty()
+        );
+        // a server with the fix deletes them itself: nothing is saved
+        with_test_state(test_server::server_state(&base, &new), || {
+            super::reset(&api, &game, "R1", true);
+            send(&api, &saved_reset(&api, &game));
+        });
+        assert!(
+            api.db()
+                .entries::<Value>(SOUVENIR_PURGES_SUBLEVEL)
+                .unwrap_or_default()
+                .is_empty()
+        );
     }
 }

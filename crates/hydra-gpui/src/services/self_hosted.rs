@@ -307,6 +307,13 @@ fn register_hooks(cx: &mut App) {
             self_hosted::mirror::retry_resets(&app::api());
         }
     });
+    // the souvenirs resets asked to delete while the server was too old for
+    // souvenirs go once it takes them
+    on_server_change(cx, |change, _| {
+        if change.appeared.contains(self_hosted::souvenirs::FEATURE) {
+            self_hosted::mirror::purge_souvenirs(&app::api());
+        }
+    });
     // the game page's cloud save panel re-reads its eligibility
     on_server_change(cx, |change, _| {
         let cloud = |set: &BTreeSet<String>| set.iter().any(|f| f.starts_with("cloud-saves-v2"));

@@ -563,11 +563,16 @@ pub fn refresh(client: &reqwest::blocking::Client) {
         return;
     }
     global().applied.store(sequence, Ordering::SeqCst);
-    if let Ok(mut state) = global().state.write() {
-        state.capabilities = next_capabilities(state.capabilities.take(), &url, &probe);
-    }
+    // the status says what the router goes by: after a failed probe, what
+    // the same server said last
+    let (usable, outdated) = match global().state.write() {
+        Ok(mut state) => {
+            state.capabilities = next_capabilities(state.capabilities.take(), &url, &probe);
+            (state.usable_features(), state.outdated_features())
+        }
+        Err(_) => (BTreeSet::new(), Vec::new()),
+    };
     let advertised: BTreeSet<String> = probe.features.iter().cloned().collect();
-    let outdated = compat::outdated(&advertised);
     match &probe.error {
         None => {
             log::info!(
@@ -598,7 +603,7 @@ pub fn refresh(client: &reqwest::blocking::Client) {
         state: state_after_probe(probe.state(), &advertised),
         latency_ms: probe.latency_ms,
         version: probe.version.clone(),
-        features: compat::usable(&advertised).into_iter().collect(),
+        features: usable.into_iter().collect(),
         outdated: outdated.iter().map(|f| f.to_string()).collect(),
         error: probe.error.clone(),
         checked_at: Some(chrono::Utc::now().timestamp_millis()),
