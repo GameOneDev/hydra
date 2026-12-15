@@ -531,10 +531,7 @@ mod tests {
         );
         // whatever the server state: official Hydra's public call
         let outcome = crate::self_hosted::with_test_state(
-            test_server::server_state(
-                "http://127.0.0.1:9",
-                &["download-sources", "download-sources-deletes"],
-            ),
+            test_server::server_state("http://127.0.0.1:9", &["download-sources", "launcher-5"]),
             || register_on_official(&db, &api, false),
         );
         assert_eq!(outcome.rekeyed, 1);
@@ -578,10 +575,7 @@ mod tests {
             json!({ "id": "srv-c", "url": "https://c.example/s.json" }),
         ];
         let kept = with_test_state(
-            test_server::server_state(
-                &base,
-                &[compat::DOWNLOAD_SOURCES, compat::DOWNLOAD_SOURCES_DELETES],
-            ),
+            test_server::server_state(&base, &[compat::DOWNLOAD_SOURCES, compat::LAUNCHER_5]),
             || apply_held_back_deletes(db, &api, server),
         );
         let ids: Vec<&str> = kept.iter().filter_map(|s| s["id"].as_str()).collect();
@@ -602,10 +596,7 @@ mod tests {
         );
         // a server with the fix deletes for real: nothing is remembered
         with_test_state(
-            test_server::server_state(
-                &base,
-                &[compat::DOWNLOAD_SOURCES, compat::DOWNLOAD_SOURCES_DELETES],
-            ),
+            test_server::server_state(&base, &[compat::DOWNLOAD_SOURCES, compat::LAUNCHER_5]),
             || AccountDelete::new(db, Some("EfGh5678")).send(db, &api),
         );
         assert!(

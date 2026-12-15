@@ -263,18 +263,15 @@ mod tests {
     fn everything() -> State {
         server(&[
             "cloud-saves-v2",
-            "cloud-saves-v2-stable-ids",
+            "launcher-5",
             "cloud-saves-legacy",
             "emulation-saves",
-            "emulation-saves-file-names",
             "custom-artwork",
             "achievements",
             "playtime",
             "download-sources",
-            "download-sources-deletes",
             "banners",
             "souvenirs",
-            "souvenirs-launcher-5",
             "hidden-games",
             "achievements-combined",
             "screenshots-hd",
@@ -370,7 +367,7 @@ mod tests {
 
     #[test]
     fn a_feature_the_server_lacks_fails_closed() {
-        let state = server(&["cloud-saves-v2", "cloud-saves-v2-stable-ids"]);
+        let state = server(&["cloud-saves-v2", "launcher-5"]);
         assert_eq!(
             go(&state, "get", "/profile/cloud-saves/snapshots"),
             to_server()

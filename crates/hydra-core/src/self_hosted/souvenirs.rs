@@ -747,7 +747,7 @@ mod tests {
     use crate::self_hosted::{test_server, with_test_state};
 
     /// A server that takes souvenirs (a 5.x one: see `compat`).
-    const TAKES_THEM: &[&str] = &[FEATURE, crate::self_hosted::compat::SOUVENIRS_LAUNCHER_5];
+    const TAKES_THEM: &[&str] = &[FEATURE, crate::self_hosted::compat::LAUNCHER_5];
 
     fn server(features: &[&str]) -> State {
         test_server::server_state("https://cloud.example.com", features)

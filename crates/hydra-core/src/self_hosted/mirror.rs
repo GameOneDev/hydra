@@ -1062,7 +1062,7 @@ mod tests {
         let context = api.auth_context().unwrap();
         let game = keys::game("steam", "10");
         let old = [FEATURE, souvenirs::FEATURE];
-        let new = [FEATURE, souvenirs::FEATURE, compat::SOUVENIRS_LAUNCHER_5];
+        let new = [FEATURE, souvenirs::FEATURE, compat::LAUNCHER_5];
         // 4.4: the reset goes, its souvenir deletion is saved
         with_test_state(test_server::server_state(&base, &old), || {
             super::reset(&api, &game, "R1", true);

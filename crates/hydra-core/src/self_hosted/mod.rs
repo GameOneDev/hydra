@@ -802,7 +802,7 @@ mod tests {
                 features: features.iter().map(|f| f.to_string()).collect(),
             }),
         };
-        with_test_state(with(&["souvenirs", compat::SOUVENIRS_LAUNCHER_5]), || {
+        with_test_state(with(&["souvenirs", compat::LAUNCHER_5]), || {
             assert!(offers("souvenirs"));
             assert!(!offers("banners"));
         });

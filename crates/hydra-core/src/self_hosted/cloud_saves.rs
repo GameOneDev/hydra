@@ -49,7 +49,7 @@ pub fn supports_v2_after_probe(shop: &str, is_recompilation: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::self_hosted::compat::V2_STABLE_IDS;
+    use crate::self_hosted::compat::LAUNCHER_5;
     use crate::self_hosted::test_server::server_state;
 
     const URL: &str = "https://cloud.example.com";
@@ -83,16 +83,16 @@ mod tests {
         for (shop, recompilation) in [("steam", false), ("epic", false), ("launchbox", true)] {
             assert!(state_supports_v2(&official, shop, recompilation));
         }
-        let basic = server_state(URL, &[V2, V2_STABLE_IDS]);
+        let basic = server_state(URL, &[V2, LAUNCHER_5]);
         assert!(state_supports_v2(&basic, "steam", false));
         assert!(!state_supports_v2(&basic, "epic", false));
         assert!(!state_supports_v2(&basic, "steam", true));
-        let all = server_state(URL, &[V2, V2_EPIC, V2_RECOMPILATION, V2_STABLE_IDS]);
+        let all = server_state(URL, &[V2, V2_EPIC, V2_RECOMPILATION, LAUNCHER_5]);
         assert!(state_supports_v2(&all, "epic", false));
         assert!(state_supports_v2(&all, "steam", true));
         // a recompilation needs v2 too
         assert!(!state_supports_v2(
-            &server_state(URL, &[V2_RECOMPILATION, V2_STABLE_IDS]),
+            &server_state(URL, &[V2_RECOMPILATION, LAUNCHER_5]),
             "steam",
             true
         ));
@@ -105,7 +105,7 @@ mod tests {
             capabilities: None,
         };
         assert!(!state_supports_v2(&unknown, "steam", false));
-        let mut stale = server_state("https://other.example.com", &[V2, V2_STABLE_IDS]);
+        let mut stale = server_state("https://other.example.com", &[V2, LAUNCHER_5]);
         stale.url = Some(URL.into());
         assert!(!state_supports_v2(&stale, "steam", false));
     }

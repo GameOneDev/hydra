@@ -3,8 +3,8 @@
 //! needs (cloud save uploads after the first fail with "snapshot is
 //! inconsistent", download source deletes do nothing, unfinished emulation
 //! saves vanish, souvenirs lack the shop and catalogue data and ignore
-//! `removeSouvenirs`). From 5.0.2 the server also advertises one name per
-//! fix ([`REQUIREMENTS`]).
+//! `removeSouvenirs`). From 5.0.2 the server advertises them all under one
+//! name, [`LAUNCHER_5`]: no release has only some of them.
 //!
 //! A base feature whose fix the server doesn't advertise is held back:
 //! [`super::State::supports`] says no, so the router, every gate and the
@@ -24,21 +24,17 @@ pub const MINIMUM_VERSION: &str = "5.0.2";
 pub const EMULATION_SAVES: &str = "emulation-saves";
 pub const DOWNLOAD_SOURCES: &str = "download-sources";
 
-/// Stable snapshot ids and the server's conflict check.
-pub const V2_STABLE_IDS: &str = "cloud-saves-v2-stable-ids";
-/// Unfinished emulation saves keep their files.
-pub const EMULATION_FILE_NAMES: &str = "emulation-saves-file-names";
-/// `DELETE /profile/download-sources` deletes.
-pub const DOWNLOAD_SOURCES_DELETES: &str = "download-sources-deletes";
-/// The shop and catalogue data, and `removeSouvenirs` on a reset.
-pub const SOUVENIRS_LAUNCHER_5: &str = "souvenirs-launcher-5";
+/// Every fix 5.x needs: stable snapshot ids and the conflict check,
+/// emulation save file names, download source deletes, and the souvenirs'
+/// shop and catalogue data with `removeSouvenirs` on a reset.
+pub const LAUNCHER_5: &str = "launcher-5";
 
 /// Each base feature and the fix name it needs.
 pub const REQUIREMENTS: &[(&str, &str)] = &[
-    (cloud_saves::V2, V2_STABLE_IDS),
-    (EMULATION_SAVES, EMULATION_FILE_NAMES),
-    (DOWNLOAD_SOURCES, DOWNLOAD_SOURCES_DELETES),
-    (souvenirs::FEATURE, SOUVENIRS_LAUNCHER_5),
+    (cloud_saves::V2, LAUNCHER_5),
+    (EMULATION_SAVES, LAUNCHER_5),
+    (DOWNLOAD_SOURCES, LAUNCHER_5),
+    (souvenirs::FEATURE, LAUNCHER_5),
 ];
 
 /// Features that ride on a base feature: held back with it.
@@ -95,7 +91,12 @@ pub fn missing(advertised: &BTreeSet<String>) -> Vec<&'static str> {
         .iter()
         .filter(|(base, fix)| advertised.contains(*base) && !advertised.contains(*fix))
         .map(|(_, fix)| *fix)
-        .collect()
+        .fold(Vec::new(), |mut names, fix| {
+            if !names.contains(&fix) {
+                names.push(fix);
+            }
+            names
+        })
 }
 
 #[cfg(test)]
@@ -126,7 +127,7 @@ mod tests {
 
     fn server_5_0_2() -> Vec<&'static str> {
         let mut features = SERVER_4_4.to_vec();
-        features.extend(REQUIREMENTS.iter().map(|(_, fix)| *fix));
+        features.push(LAUNCHER_5);
         features
     }
 
@@ -156,15 +157,7 @@ mod tests {
                 "souvenirs"
             ]
         );
-        assert_eq!(
-            missing(&set(SERVER_4_4)),
-            vec![
-                V2_STABLE_IDS,
-                EMULATION_FILE_NAMES,
-                DOWNLOAD_SOURCES_DELETES,
-                SOUVENIRS_LAUNCHER_5
-            ]
-        );
+        assert_eq!(missing(&set(SERVER_4_4)), vec![LAUNCHER_5]);
         assert_eq!(
             state.usable_features(),
             set(&["cloud-saves-legacy", "achievements", "hidden-games"])
@@ -186,19 +179,18 @@ mod tests {
     }
 
     #[test]
-    fn only_the_missing_fix_holds_its_feature_back() {
+    fn the_fix_name_offers_only_what_the_server_advertised() {
+        // a server that turned cloud saves off still offers the rest
         let mut features = server_5_0_2();
-        features.retain(|f| *f != V2_STABLE_IDS);
+        features.retain(|f| !f.starts_with("cloud-saves-v2"));
         let state = server_state(URL, &features);
         assert!(!state.supports("cloud-saves-v2"));
-        // the per-shop features ride on it
         assert!(!state.supports("cloud-saves-v2-epic"));
-        assert!(!state.supports("cloud-saves-v2-recompilation"));
         assert!(state.supports("souvenirs"));
         assert!(state.supports("download-sources"));
-        assert_eq!(state.outdated_features(), vec!["cloud-saves-v2"]);
-        // a fix name alone offers nothing
-        let fixes_only = server_state(URL, &[SOUVENIRS_LAUNCHER_5]);
+        assert!(state.outdated_features().is_empty());
+        // the fix name alone offers nothing
+        let fixes_only = server_state(URL, &[LAUNCHER_5]);
         assert!(!fixes_only.supports("souvenirs"));
         assert!(fixes_only.outdated_features().is_empty());
         assert!(fixes_only.usable_features().is_empty());

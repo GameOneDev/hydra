@@ -901,8 +901,8 @@ mod self_hosted_tests {
 
     /// 5.x servers' features (with the fixes they advertise, see
     /// `self_hosted::compat`).
-    const EMULATION_SAVES: &[&str] = &["emulation-saves", "emulation-saves-file-names"];
-    const DOWNLOAD_SOURCES: &[&str] = &["download-sources", "download-sources-deletes"];
+    const EMULATION_SAVES: &[&str] = &["emulation-saves", "launcher-5"];
+    const DOWNLOAD_SOURCES: &[&str] = &["download-sources", "launcher-5"];
 
     #[test]
     fn a_scope_taken_while_the_token_was_swapped_is_stale_after() {

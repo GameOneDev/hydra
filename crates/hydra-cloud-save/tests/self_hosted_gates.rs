@@ -26,9 +26,7 @@ fn serve() -> String {
             }
             let body = match request.split_whitespace().nth(1) {
                 Some("/health") => r#"{"name":"hydra-server","status":"ok","version":"5.0.2"}"#,
-                Some("/capabilities") => {
-                    r#"{"features":["cloud-saves-v2","cloud-saves-v2-stable-ids"]}"#
-                }
+                Some("/capabilities") => r#"{"features":["cloud-saves-v2","launcher-5"]}"#,
                 _ => "{}",
             };
             let _ = write!(

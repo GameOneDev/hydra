@@ -197,12 +197,7 @@ mod tests {
             )
         );
         // with the fixes: a plain success
-        let new = answered(&[
-            "cloud-saves-v2",
-            compat::V2_STABLE_IDS,
-            "download-sources",
-            compat::DOWNLOAD_SOURCES_DELETES,
-        ]);
+        let new = answered(&["cloud-saves-v2", "download-sources", compat::LAUNCHER_5]);
         assert_eq!(
             test_outcome(&new),
             (
