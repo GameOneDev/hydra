@@ -260,7 +260,9 @@ impl ProfilePage {
                 .children(cells.iter().enumerate().map(|(i, c)| {
                     let level = heat_level(c.seconds, max_seconds);
                     let day = div()
-                        .id(("self-hosted-heat-day", i))
+                        .id(gpui::ElementId::Name(
+                            format!("self-hosted-heat-{}", c.date_ms).into(),
+                        ))
                         .absolute()
                         .left(px((i / 7) as f32 * step))
                         .top(px((i % 7) as f32 * step))
@@ -276,7 +278,7 @@ impl ProfilePage {
                         .hover(|s| s.border_1().border_color(white(0.6)));
                     tooltip::attach(
                         day,
-                        format!("self-hosted-heat-day-{i}"),
+                        format!("self-hosted-heat-{}", c.date_ms),
                         cell_summary(c, &language),
                         Place::Top,
                     )

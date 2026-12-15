@@ -1,41 +1,56 @@
 //! Fork: v4's version tag next to the Hydra mark (`.title-bar__version`):
 //! the running version in a small bordered box. Upstream's v5 dropped it.
 
-use gpui::{Div, InteractiveElement, ParentElement, Styled, div, px};
+use gpui::{Div, ParentElement, Styled, div, prelude::*, px};
 
 use crate::theme::{self, hex, white};
 
-/// The room the tag takes in the brand area: its text, its padding, its
-/// border and the gap before it (an estimate: the update indicator gets the
-/// rest).
-pub fn width() -> f32 {
-    let text = label().chars().count() as f32 * 6.5;
-    text + 2.0 * 8.0 + 2.0 + GAP
-}
-
-/// The space between the mark and the tag.
+/// v4's `gap: $spacing-unit` between the title and the tag.
 const GAP: f32 = 8.0;
+/// The update indicator's smallest size (its glyph or ring): the tag only
+/// shows when it leaves at least this much.
+const INDICATOR_MIN: f32 = 26.0;
+
+pub struct VersionTag {
+    /// The room it takes in the brand row (an estimate of its text, plus
+    /// padding, border and the gap).
+    pub width: f32,
+    after_mark: bool,
+}
 
 fn label() -> String {
     format!("v{}", hydra_core::config::app_version())
 }
 
-/// The tag, `v5.0.2`.
-pub fn chip() -> Div {
-    div().flex_none().ml(px(GAP)).child(
+/// The tag, if the brand row has `room` for it and still the update
+/// indicator's smallest size; `after_mark`: the mark comes before it (the
+/// gap only sits between the two, as in v4's flex gap).
+pub fn fits(room: f32, after_mark: bool) -> Option<VersionTag> {
+    let text = label().chars().count() as f32 * 6.5;
+    let width = text + 2.0 * 8.0 + 2.0 + if after_mark { GAP } else { 0.0 };
+    (room - width >= INDICATOR_MIN).then_some(VersionTag { width, after_mark })
+}
+
+impl VersionTag {
+    /// `v5.0.2`, styled like v4's tag (not a button here: v5 has no
+    /// changelog panel to open, so no hover either).
+    pub fn element(&self) -> Div {
         div()
-            .id("title-bar-version")
-            .px(px(8.))
-            .py(px(2.))
-            .rounded(px(4.))
-            .border_1()
-            .border_color(theme::border())
-            .bg(white(0.04))
-            .text_size(px(theme::TINY_SIZE))
-            .line_height(px(14.))
-            .text_color(hex(theme::BODY))
-            .whitespace_nowrap()
-            .hover(|s| s.text_color(hex(theme::MUTED)))
-            .child(label()),
-    )
+            .flex_none()
+            .when(self.after_mark, |d| d.ml(px(GAP)))
+            .child(
+                div()
+                    .px(px(8.))
+                    .py(px(2.))
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(theme::border())
+                    .bg(white(0.04))
+                    .text_size(px(theme::TINY_SIZE))
+                    .line_height(px(14.))
+                    .text_color(hex(theme::BODY))
+                    .whitespace_nowrap()
+                    .child(label()),
+            )
+    }
 }

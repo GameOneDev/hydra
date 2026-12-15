@@ -657,16 +657,17 @@ impl Render for TitleBar {
             0.0
         };
         let arrows_w = NAV_ARROW_SIZE * 2.0 + NAV_ARROW_GAP;
-        self.update_room.set(
-            sidebar_width
-                - left
-                - BRAND_RIGHT_INSET
-                - mark_w
-                - crate::version_chip::width() // fork
-                - update_indicator::MARGIN
-                - UPDATE_ARROWS_CLEARANCE
-                - arrows_w,
-        );
+        let room = sidebar_width
+            - left
+            - BRAND_RIGHT_INSET
+            - mark_w
+            - update_indicator::MARGIN
+            - UPDATE_ARROWS_CLEARANCE
+            - arrows_w;
+        // fork: v4's version tag, when it leaves the indicator its room
+        let version_tag = crate::version_chip::fits(room, mark_w > 0.0);
+        self.update_room
+            .set(room - version_tag.as_ref().map_or(0.0, |tag| tag.width));
         let brand = div()
             .w(px(sidebar_width))
             .h_full()
@@ -743,7 +744,7 @@ impl Render for TitleBar {
                                 .children(after),
                         )
                     })
-                    .child(crate::version_chip::chip()) // fork: v4's version tag
+                    .children(version_tag.map(|tag| tag.element())) // fork
                     .child(self.update.clone()),
             )
             .child(nav);
