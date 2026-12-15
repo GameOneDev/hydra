@@ -746,6 +746,9 @@ mod tests {
     use super::*;
     use crate::self_hosted::{test_server, with_test_state};
 
+    /// A server that takes souvenirs (a 5.x one: see `compat`).
+    const TAKES_THEM: &[&str] = &[FEATURE, crate::self_hosted::compat::SOUVENIRS_LAUNCHER_5];
+
     fn server(features: &[&str]) -> State {
         test_server::server_state("https://cloud.example.com", features)
     }
@@ -762,7 +765,7 @@ mod tests {
         let synthetic = json!({ "subscription": super::super::subscription::synthetic() });
         let real =
             json!({ "subscription": { "id": "plan", "expiresAt": "2999-01-01T00:00:00.000Z" } });
-        with_test_state(server(&[FEATURE]), || {
+        with_test_state(server(TAKES_THEM), || {
             assert!(allows(&synthetic));
             assert!(allows(&real));
             assert!(allows_session(false, true));
@@ -785,7 +788,7 @@ mod tests {
     fn a_synthetic_pause_is_stamped_only_while_the_server_takes_souvenirs() {
         let synthetic = super::super::subscription::synthetic();
         let real = json!({ "id": "plan", "expiresAt": "2999-01-01T00:00:00.000Z" });
-        with_test_state(server(&[FEATURE]), || {
+        with_test_state(server(TAKES_THEM), || {
             assert!(stamps_pause(&synthetic));
             assert!(stamps_pause(&real));
         });
@@ -811,7 +814,7 @@ mod tests {
         );
         assert_eq!(upload_host_of(&unknown(), true), UploadHost::Hold);
         assert_eq!(
-            upload_host_of(&server(&[FEATURE]), true),
+            upload_host_of(&server(TAKES_THEM), true),
             UploadHost::Server
         );
         assert_eq!(
@@ -820,6 +823,15 @@ mod tests {
         );
         assert_eq!(
             upload_host_of(&server(&["cloud-saves"]), false),
+            UploadHost::NoSubscription
+        );
+        // a server too old for launcher 5.x's souvenirs doesn't take them
+        assert_eq!(
+            upload_host_of(&server(&[FEATURE]), true),
+            UploadHost::Official
+        );
+        assert_eq!(
+            upload_host_of(&server(&[FEATURE]), false),
             UploadHost::NoSubscription
         );
     }
@@ -843,7 +855,7 @@ mod tests {
 
     #[test]
     fn writes_follow_the_remembered_host() {
-        let state = server(&[FEATURE]);
+        let state = server(TAKES_THEM);
         assert_eq!(
             write_route(&State::default(), "/profile/souvenirs/w1"),
             WriteRoute::Table
@@ -900,7 +912,7 @@ mod tests {
         );
         let like = "/users/owner-r/souvenirs/r-server/like";
         assert_eq!(
-            write_route(&server(&[FEATURE]), like),
+            write_route(&server(TAKES_THEM), like),
             WriteRoute::To(Target::SelfHosted)
         );
         // the server removed, or switched to one without souvenirs (its
@@ -931,7 +943,7 @@ mod tests {
             &json!({ "items": [] }),
             Host::Official,
         );
-        let state = test_server::server_state(url, &[FEATURE]);
+        let state = test_server::server_state(url, TAKES_THEM);
         assert_eq!(
             write_route(&state, "/users/owner-p/souvenirs/p-later/like"),
             WriteRoute::To(Target::Official)
@@ -960,7 +972,7 @@ mod tests {
             &json!({ "items": [] }),
             Host::Official,
         );
-        with_test_state(test_server::server_state(url, &[FEATURE]), || {
+        with_test_state(test_server::server_state(url, TAKES_THEM), || {
             assert_eq!(tab_count("owner-c", 5, 2), 2);
             assert_eq!(tab_count("owner-o", 5, 2), 5);
             assert_eq!(tab_count("owner-new", 1, 3), 3);
@@ -1091,7 +1103,7 @@ mod tests {
             let (server, server_log) =
                 serve_requests(|_| (200, r#"{"items":[],"hiddenReason":null}"#.into()));
             let api = HydraApi::for_tests(&official, "viewer-e");
-            with_test_state(test_server::server_state(&server, &[FEATURE]), || {
+            with_test_state(test_server::server_state(&server, TAKES_THEM), || {
                 let page = list(
                     &api,
                     "owner-e",
@@ -1130,7 +1142,7 @@ mod tests {
                 _ => (200, "{}".into()),
             });
             let api = HydraApi::for_tests(&official, "viewer-s");
-            with_test_state(test_server::server_state(&server, &[FEATURE]), || {
+            with_test_state(test_server::server_state(&server, TAKES_THEM), || {
                 let page = list(
                     &api,
                     "owner-s",
@@ -1172,7 +1184,7 @@ mod tests {
             let (empty, _) =
                 serve_requests(|_| (200, r#"{"items":[],"hiddenReason":null}"#.into()));
             let api = HydraApi::for_tests(&empty, "viewer-h");
-            let page = with_test_state(test_server::server_state(&server, &[FEATURE]), || {
+            let page = with_test_state(test_server::server_state(&server, TAKES_THEM), || {
                 list(
                     &api,
                     "owner-h",
@@ -1187,7 +1199,7 @@ mod tests {
             let (full, _) =
                 serve_requests(|_| (200, r#"{"items":[{"id":"o"}],"hiddenReason":null}"#.into()));
             let api = HydraApi::for_tests(&full, "viewer-h2");
-            let page = with_test_state(test_server::server_state(&server, &[FEATURE]), || {
+            let page = with_test_state(test_server::server_state(&server, TAKES_THEM), || {
                 list(
                     &api,
                     "owner-h2",
@@ -1207,7 +1219,7 @@ mod tests {
                 serve_requests(|_| (200, r#"{"items":[],"hiddenReason":null}"#.into()));
             let (server, server_log) = serve_requests(|_| (200, "{}".into()));
             let api = HydraApi::for_tests(&official, "viewer-o");
-            with_test_state(test_server::server_state(&server, &[FEATURE]), || {
+            with_test_state(test_server::server_state(&server, TAKES_THEM), || {
                 list(&api, "owner-o", LIST, &query(), Options::public(), 0).expect("public");
             });
             with_test_state(test_server::server_state(&server, &["cloud-saves"]), || {
@@ -1244,7 +1256,7 @@ mod tests {
                 (200, r#"{"shop":"steam","objectId":"9","achievements":[{"name":"S"}],"souvenirs":[{"clientId":"c1","id":"s-1"}]}"#.into())
             });
             let api = HydraApi::for_tests(&official, "uploader-1");
-            let answer = with_test_state(test_server::server_state(&server, &[FEATURE]), || {
+            let answer = with_test_state(test_server::server_state(&server, TAKES_THEM), || {
                 synchronize(&api, api.db(), "steam:9", &body(), sync_options())
             })
             .expect("sync");
@@ -1273,7 +1285,7 @@ mod tests {
                 (200, r#"{"shop":"steam","objectId":"9","achievements":[{"name":"S"}],"souvenirs":[{"clientId":"c1","id":"s-2"}]}"#.into())
             });
             let api = HydraApi::for_tests(&official, "uploader-2");
-            let answer = with_test_state(test_server::server_state(&server, &[FEATURE]), || {
+            let answer = with_test_state(test_server::server_state(&server, TAKES_THEM), || {
                 synchronize(&api, api.db(), "steam:9", &body(), sync_options())
             })
             .expect("sync");
@@ -1317,7 +1329,7 @@ mod tests {
             let (official, official_log) = serve_requests(|_| (200, "{}".into()));
             let (server, server_log) = serve_requests(|_| (200, "{}".into()));
             let api = HydraApi::for_tests(&official, "uploader-4");
-            with_test_state(test_server::server_state(&server, &[FEATURE]), || {
+            with_test_state(test_server::server_state(&server, TAKES_THEM), || {
                 authorize(&api, api.db(), &json!({ "clientId": "c" })).expect("presign");
                 synchronize(
                     &api,
@@ -1352,7 +1364,7 @@ mod tests {
             let api = HydraApi::for_tests(&official, "vis-1");
             let public = json!({ "id": "vis-1", "souvenirsVisibility": "PUBLIC" });
             let private = json!({ "id": "vis-1", "souvenirsVisibility": "PRIVATE" });
-            with_test_state(test_server::server_state(&server, &[FEATURE]), || {
+            with_test_state(test_server::server_state(&server, TAKES_THEM), || {
                 assert!(mirror_now(&api, &public));
                 assert!(!mirror_now(&api, &public));
                 failing.store(true, Ordering::SeqCst);
@@ -1377,7 +1389,7 @@ mod tests {
                 serve_requests(|_| (200, r#"{"imageKey":"srv/k","presignedUrl":"x"}"#.into()));
             let api = HydraApi::for_tests(&official, "uploader-5");
             let reserve = json!({ "clientId": "c-moved" });
-            with_test_state(test_server::server_state(&server, &[FEATURE]), || {
+            with_test_state(test_server::server_state(&server, TAKES_THEM), || {
                 authorize(&api, api.db(), &reserve).expect("presign");
             });
             let mut synced = body();
@@ -1386,7 +1398,7 @@ mod tests {
             let (other, other_log) = serve_requests(|_| (200, "{}".into()));
             for state in [
                 State::default(),
-                test_server::server_state(&other, &[FEATURE]),
+                test_server::server_state(&other, TAKES_THEM),
             ] {
                 let moved = with_test_state(state, || {
                     synchronize(&api, api.db(), "steam:9", &synced, sync_options())
@@ -1422,7 +1434,7 @@ mod tests {
                 }
             });
             let api = HydraApi::for_tests(&official, "viewer-k");
-            with_test_state(test_server::server_state(&server, &[FEATURE]), || {
+            with_test_state(test_server::server_state(&server, TAKES_THEM), || {
                 list(
                     &api,
                     "owner-k",
@@ -1452,7 +1464,7 @@ mod tests {
             let (server, _) =
                 serve_requests(|_| (200, r#"{"items":[],"hiddenReason":null}"#.into()));
             let api = HydraApi::for_tests(&official, "viewer-f");
-            let page = with_test_state(test_server::server_state(&server, &[FEATURE]), || {
+            let page = with_test_state(test_server::server_state(&server, TAKES_THEM), || {
                 list(
                     &api,
                     "owner-f",
@@ -1484,7 +1496,7 @@ mod tests {
             });
             // the server now takes souvenirs: the one official listed stays
             // official's
-            with_test_state(test_server::server_state(&server, &[FEATURE]), || {
+            with_test_state(test_server::server_state(&server, TAKES_THEM), || {
                 api.delete("/profile/souvenirs/off-early", Options::default())
                     .expect("delete");
             });

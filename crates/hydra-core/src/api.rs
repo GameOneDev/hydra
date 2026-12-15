@@ -899,6 +899,11 @@ mod self_hosted_tests {
         test_server::server_state(url, features)
     }
 
+    /// 5.x servers' features (with the fixes they advertise, see
+    /// `self_hosted::compat`).
+    const EMULATION_SAVES: &[&str] = &["emulation-saves", "emulation-saves-file-names"];
+    const DOWNLOAD_SOURCES: &[&str] = &["download-sources", "download-sources-deletes"];
+
     #[test]
     fn a_scope_taken_while_the_token_was_swapped_is_stale_after() {
         // sign-in and sign-out bump the generation once before the token
@@ -953,7 +958,7 @@ mod self_hosted_tests {
         let official = test_server::serve(|_| (200, "{}".into()));
         let server = test_server::serve(|_| (401, r#"{"message":"no"}"#.into()));
         let api = api(&official);
-        self_hosted::with_test_state(server_state(&server, &["emulation-saves"]), || {
+        self_hosted::with_test_state(server_state(&server, EMULATION_SAVES), || {
             let answer = api.get("/profile/emulation-saves", &[], Options::default());
             assert!(matches!(answer, Err(ApiError::Status { status: 401, .. })));
             assert!(api.is_logged_in());
@@ -965,7 +970,7 @@ mod self_hosted_tests {
         let official = test_server::serve(|_| (401, "{}".into()));
         let server = test_server::serve(|_| (200, "{}".into()));
         let api = api(&official);
-        self_hosted::with_test_state(server_state(&server, &["emulation-saves"]), || {
+        self_hosted::with_test_state(server_state(&server, EMULATION_SAVES), || {
             let _ = api.get("/profile/friends", &[], Options::default());
             assert!(!api.is_logged_in());
         });
@@ -978,7 +983,7 @@ mod self_hosted_tests {
         let server =
             test_server::serve(|path| (200, format!(r#"{{"host":"server","path":"{path}"}}"#)));
         let api = api(&official);
-        self_hosted::with_test_state(server_state(&server, &["download-sources"]), || {
+        self_hosted::with_test_state(server_state(&server, DOWNLOAD_SOURCES), || {
             let answer = api
                 .get(
                     "/profile/download-sources",

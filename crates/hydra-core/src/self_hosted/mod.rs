@@ -21,6 +21,8 @@
 //! - [`banner`]: the profile banner on the server without a real
 //!   subscription.
 //! - [`cloud_saves`]: which v2 cloud saves the server stores, by shop.
+//! - [`compat`]: the features held back on a server too old for launcher
+//!   5.x (one without the fixes 5.x needs).
 //! - [`download_sources`]: sources synced from the server get official
 //!   Hydra's ids.
 //! - [`hidden_games`]: the server's list of hidden games follows the
@@ -42,6 +44,7 @@ pub mod achievements;
 pub mod artwork;
 pub mod banner;
 pub mod cloud_saves;
+pub mod compat;
 pub mod download_sources;
 pub mod hd_screenshots;
 pub mod hidden_games;
@@ -102,16 +105,34 @@ impl State {
     }
 
     /// Without a server, official Hydra offers everything. With one, only
-    /// what it advertised (fails closed until it answers).
+    /// what it advertised (fails closed until it answers), and not a feature
+    /// it is too old for ([`compat`]).
     pub fn supports(&self, feature: &str) -> bool {
         if self.url.is_none() {
             return true;
         }
         self.has_capabilities()
-            && self
-                .capabilities
-                .as_ref()
-                .is_some_and(|caps| caps.features.contains(feature))
+            && self.capabilities.as_ref().is_some_and(|caps| {
+                caps.features.contains(feature) && !compat::is_held_back(&caps.features, feature)
+            })
+    }
+
+    /// The features the server offers for real ([`compat::usable`]):
+    /// nothing before its answer, or without a server.
+    pub fn usable_features(&self) -> BTreeSet<String> {
+        match &self.capabilities {
+            Some(caps) if self.has_capabilities() => compat::usable(&caps.features),
+            _ => BTreeSet::new(),
+        }
+    }
+
+    /// The features the server advertised but is too old for
+    /// ([`compat::outdated`]): none before its answer, or without a server.
+    pub fn outdated_features(&self) -> Vec<&'static str> {
+        match &self.capabilities {
+            Some(caps) if self.has_capabilities() => compat::outdated(&caps.features),
+            _ => Vec::new(),
+        }
     }
 }
 
@@ -123,6 +144,10 @@ pub enum ServerState {
     /// A probe is out and nothing is known yet.
     Checking,
     Online,
+    /// It answered as a working server, but is too old for some of the
+    /// features it advertised ([`Status::outdated`]): those stay off, the
+    /// rest work.
+    Outdated,
     /// It answered, but not as a working server (old, unhealthy, or not a
     /// Hydra server): before its first good answer the features gated on it
     /// stay off; after one, they keep what it said last.
@@ -138,7 +163,10 @@ pub struct Status {
     pub state: ServerState,
     pub latency_ms: Option<u64>,
     pub version: Option<String>,
+    /// The features it offers for real ([`compat::usable`]).
     pub features: Vec<String>,
+    /// The features it advertised but is too old for ([`compat::outdated`]).
+    pub outdated: Vec<String>,
     pub error: Option<String>,
     /// Unix ms of the last finished probe.
     pub checked_at: Option<i64>,
@@ -152,6 +180,7 @@ impl Status {
             latency_ms: None,
             version: None,
             features: Vec::new(),
+            outdated: Vec::new(),
             error: None,
             checked_at: None,
         }
@@ -307,6 +336,11 @@ pub fn offers_answering(feature: &str) -> bool {
         return false;
     }
     true
+}
+
+/// See [`State::outdated_features`].
+pub fn outdated() -> Vec<&'static str> {
+    state().outdated_features()
 }
 
 /// See [`State::has_capabilities`].
@@ -532,14 +566,27 @@ pub fn refresh(client: &reqwest::blocking::Client) {
     if let Ok(mut state) = global().state.write() {
         state.capabilities = next_capabilities(state.capabilities.take(), &url, &probe);
     }
+    let advertised: BTreeSet<String> = probe.features.iter().cloned().collect();
+    let outdated = compat::outdated(&advertised);
     match &probe.error {
-        None => log::info!(
-            "self-hosted: server {} {} ({} ms): {}",
-            probe.name.as_deref().unwrap_or("unknown"),
-            probe.version.as_deref().unwrap_or("unknown version"),
-            probe.latency_ms.unwrap_or_default(),
-            probe.features.join(", ")
-        ),
+        None => {
+            log::info!(
+                "self-hosted: server {} {} ({} ms): {}",
+                probe.name.as_deref().unwrap_or("unknown"),
+                probe.version.as_deref().unwrap_or("unknown version"),
+                probe.latency_ms.unwrap_or_default(),
+                probe.features.join(", ")
+            );
+            if !outdated.is_empty() {
+                log::warn!(
+                    "self-hosted: server {} is too old for {} (it doesn't advertise {}; hydra-server {} or later does): they stay off",
+                    probe.version.as_deref().unwrap_or("of unknown version"),
+                    outdated.join(", "),
+                    compat::missing(&advertised).join(", "),
+                    compat::MINIMUM_VERSION
+                );
+            }
+        }
         Some(error) => {
             log::error!(
                 "self-hosted: server probe failed (its last known features stay as they were): {error}"
@@ -548,14 +595,25 @@ pub fn refresh(client: &reqwest::blocking::Client) {
     }
     set_status(Status {
         url: Some(url.clone()),
-        state: probe.state(),
+        state: state_after_probe(probe.state(), &advertised),
         latency_ms: probe.latency_ms,
         version: probe.version.clone(),
-        features: probe.features.clone(),
+        features: compat::usable(&advertised).into_iter().collect(),
+        outdated: outdated.iter().map(|f| f.to_string()).collect(),
         error: probe.error.clone(),
         checked_at: Some(chrono::Utc::now().timestamp_millis()),
     });
     settle(Some(url));
+}
+
+/// The status a probe's `state` makes with what the server `advertised`: a
+/// working server too old for some of it is [`ServerState::Outdated`].
+pub(crate) fn state_after_probe(state: ServerState, advertised: &BTreeSet<String>) -> ServerState {
+    if state == ServerState::Online && !compat::outdated(advertised).is_empty() {
+        ServerState::Outdated
+    } else {
+        state
+    }
 }
 
 /// What a probe of `url` leaves the router with. A failed probe keeps what
@@ -739,9 +797,14 @@ mod tests {
                 features: features.iter().map(|f| f.to_string()).collect(),
             }),
         };
-        with_test_state(with(&["souvenirs"]), || {
+        with_test_state(with(&["souvenirs", compat::SOUVENIRS_LAUNCHER_5]), || {
             assert!(offers("souvenirs"));
             assert!(!offers("banners"));
+        });
+        // a server too old for souvenirs doesn't offer them
+        with_test_state(with(&["souvenirs"]), || {
+            assert!(!offers("souvenirs"));
+            assert_eq!(outdated(), vec!["souvenirs"]);
         });
     }
 }

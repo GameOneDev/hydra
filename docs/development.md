@@ -96,7 +96,9 @@ Homebrew, so this is a dev build, not a package to hand out.
 
 `HYDRA_USER_DATA` keeps the test data apart: a fork 5.x build uses official
 v5's data folder and imports the 4.x data on its first start. The
-self-hosted features need hydra-server 5.0.1 or later.
+self-hosted features need hydra-server 5.0.2 or later (an older one
+keeps cloud saves, emulation saves, download sources and souvenirs off:
+see `self_hosted::compat`).
 
 ### Sidecars
 

@@ -75,18 +75,12 @@ struct StatusGlobal {
 impl Global for StatusGlobal {}
 
 /// The router's view now: the URL, whether the server's answer is known
-/// (always, without a server), and the features it trusts.
+/// (always, without a server), and the features it trusts (not those it is
+/// too old for: they appear once the server is updated).
 fn snapshot() -> (Option<String>, bool, BTreeSet<String>) {
     let state = self_hosted::state();
     let ready = !state.is_enabled() || state.has_capabilities();
-    let offered = if state.has_capabilities() {
-        state
-            .capabilities
-            .map(|caps| caps.features)
-            .unwrap_or_default()
-    } else {
-        BTreeSet::new()
-    };
+    let offered = state.usable_features();
     (state.url, ready, offered)
 }
 

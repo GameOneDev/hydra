@@ -20,7 +20,7 @@ use crate::big_picture::components::button::{Button, Variant};
 use crate::big_picture::components::input::{Input, InputExtras, InputField, InputState};
 use crate::big_picture::nav::{self, Handler, elements::Group};
 use crate::big_picture::theme;
-use crate::self_hosted_text::{Severity, details, status_line, test_line};
+use crate::self_hosted_text::{Severity, details, outdated_line, status_line, test_line};
 
 pub const URL_INPUT: &str = "self-hosted-url-input";
 /// The section above (Integrations' last provider).
@@ -343,6 +343,14 @@ pub fn render(state: &SelfHostedState, window: &mut Window, cx: &App) -> AnyElem
             .w_full()
             .child(nav::elements::region_probe("self-hosted-region"))
             .child(status_row)
+            // the features a server too old for launcher 5.x keeps off
+            .children(outdated_line(&status).map(|line| {
+                div()
+                    .text_size(px(14.))
+                    .line_height(gpui::relative(1.4))
+                    .text_color(color(Severity::Warning))
+                    .child(line)
+            }))
             // the URL row: the field takes the rest, the buttons 200px each
             .child(
                 div()

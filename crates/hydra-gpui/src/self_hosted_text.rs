@@ -3,7 +3,7 @@
 //! picks its own colors for the severity).
 
 use gpui::SharedString;
-use hydra_core::self_hosted::{ServerState, Status, probe::Probe};
+use hydra_core::self_hosted::{ServerState, Status, compat, probe::Probe};
 
 use crate::app::{tr, tr_count, tr_with};
 
@@ -22,6 +22,7 @@ pub fn status_key(state: ServerState) -> (&'static str, Severity) {
         ServerState::Disabled => ("settings.self_hosted_status_disabled", Severity::Muted),
         ServerState::Checking => ("settings.self_hosted_status_checking", Severity::Muted),
         ServerState::Online => ("settings.self_hosted_status_online", Severity::Success),
+        ServerState::Outdated => ("settings.self_hosted_status_outdated", Severity::Warning),
         ServerState::Degraded => ("settings.self_hosted_status_degraded", Severity::Warning),
         ServerState::Offline => ("settings.self_hosted_status_offline", Severity::Danger),
     }
@@ -60,9 +61,45 @@ pub fn test_line(probe: &Probe) -> (SharedString, Severity) {
     )
 }
 
-/// The online server's version, latency and feature count.
+/// The translation key of a feature's name, for the features a server can
+/// be too old for ([`compat::REQUIREMENTS`]).
+pub fn feature_key(feature: &str) -> Option<&'static str> {
+    Some(match feature {
+        hydra_core::self_hosted::cloud_saves::V2 => "settings.self_hosted_feature_cloud_saves",
+        compat::EMULATION_SAVES => "settings.self_hosted_feature_emulation_saves",
+        compat::DOWNLOAD_SOURCES => "settings.self_hosted_feature_download_sources",
+        hydra_core::self_hosted::souvenirs::FEATURE => "settings.self_hosted_feature_souvenirs",
+        _ => return None,
+    })
+}
+
+/// What an outdated server is too old for, and the release to update to;
+/// none when it isn't.
+pub fn outdated_line(status: &Status) -> Option<SharedString> {
+    if status.outdated.is_empty() {
+        return None;
+    }
+    let names: Vec<String> = status
+        .outdated
+        .iter()
+        .map(|feature| match feature_key(feature) {
+            Some(key) => tr(key).to_string(),
+            None => feature.clone(),
+        })
+        .collect();
+    Some(tr_with(
+        "settings.self_hosted_outdated",
+        &[
+            ("features", names.join(", ").as_str().into()),
+            ("version", compat::MINIMUM_VERSION.into()),
+        ],
+    ))
+}
+
+/// The online server's version, latency and feature count (the features it
+/// is too old for not counted).
 pub fn details(status: &Status) -> Vec<SharedString> {
-    if status.state != ServerState::Online {
+    if !matches!(status.state, ServerState::Online | ServerState::Outdated) {
         return Vec::new();
     }
     vec![
@@ -103,9 +140,23 @@ mod tests {
         );
         assert_eq!(status_key(ServerState::Online).1, Severity::Success);
         assert_eq!(status_key(ServerState::Degraded).1, Severity::Warning);
+        assert_eq!(
+            status_key(ServerState::Outdated),
+            ("settings.self_hosted_status_outdated", Severity::Warning)
+        );
         assert_eq!(status_key(ServerState::Offline).1, Severity::Danger);
         assert_eq!(status_key(ServerState::Disabled).1, Severity::Muted);
         assert_eq!(test_key(ServerState::Checking).1, Severity::Danger);
         assert_eq!(test_key(ServerState::Online).1, Severity::Success);
+    }
+
+    #[test]
+    fn every_feature_a_server_can_be_too_old_for_has_a_name() {
+        for (feature, _) in compat::REQUIREMENTS {
+            assert!(feature_key(feature).is_some(), "{feature}");
+        }
+        assert_eq!(feature_key("hidden-games"), None);
+        // nothing outdated: no line
+        assert_eq!(outdated_line(&Status::disabled()), None);
     }
 }

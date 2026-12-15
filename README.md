@@ -27,7 +27,7 @@ Upstream rewrote the launcher in Rust for 5.0 ("Hydra Neo"), replacing the Elect
 
 - **Until a fork 5.x release is published, use the latest fork 4.4.x release** from [Releases](https://github.com/GameOneDev/hydra/releases). 4.4.x keeps every self-hosted feature, and its auto-updater stays on 4.4.x.
 - A fork 5.x build replaces official Hydra 5 on the same machine (same data folder, `hydralauncher://` links and login item). Do not install both. On first start it imports your 4.x data, including the self-hosted server address.
-- Deploy **hydra-server 5.0.1 or later before** moving to a fork 5.x build: it fixes Cloud Save uploads after a game's first version, which 5.x depends on.
+- Deploy **hydra-server 5.0.2 or later before** moving to a fork 5.x build: it has the fixes 5.x depends on (Cloud Save uploads after a game's first version, download source deletes, emulation saves, souvenirs) and advertises them. Against an older server, a 5.x build keeps those features off and says in Settings that the server is too old for them.
 
 ### Connecting to your self-hosted server
 

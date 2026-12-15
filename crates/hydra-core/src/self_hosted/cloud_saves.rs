@@ -5,7 +5,8 @@
 //! sees the path (the shop travels in the body), so the cloud save engine
 //! asks here before it syncs (`eligibility::is_v2_supported`).
 //!
-//! Without a server official Hydra has them all.
+//! Without a server official Hydra has them all. A server too old for
+//! launcher 5.x has none of them ([`super::compat`]: they ride on `V2`).
 
 use super::State;
 
@@ -48,6 +49,7 @@ pub fn supports_v2_after_probe(shop: &str, is_recompilation: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::self_hosted::compat::V2_STABLE_IDS;
     use crate::self_hosted::test_server::server_state;
 
     const URL: &str = "https://cloud.example.com";
@@ -81,16 +83,16 @@ mod tests {
         for (shop, recompilation) in [("steam", false), ("epic", false), ("launchbox", true)] {
             assert!(state_supports_v2(&official, shop, recompilation));
         }
-        let basic = server_state(URL, &[V2]);
+        let basic = server_state(URL, &[V2, V2_STABLE_IDS]);
         assert!(state_supports_v2(&basic, "steam", false));
         assert!(!state_supports_v2(&basic, "epic", false));
         assert!(!state_supports_v2(&basic, "steam", true));
-        let all = server_state(URL, &[V2, V2_EPIC, V2_RECOMPILATION]);
+        let all = server_state(URL, &[V2, V2_EPIC, V2_RECOMPILATION, V2_STABLE_IDS]);
         assert!(state_supports_v2(&all, "epic", false));
         assert!(state_supports_v2(&all, "steam", true));
         // a recompilation needs v2 too
         assert!(!state_supports_v2(
-            &server_state(URL, &[V2_RECOMPILATION]),
+            &server_state(URL, &[V2_RECOMPILATION, V2_STABLE_IDS]),
             "steam",
             true
         ));
@@ -103,7 +105,7 @@ mod tests {
             capabilities: None,
         };
         assert!(!state_supports_v2(&unknown, "steam", false));
-        let mut stale = server_state("https://other.example.com", &[V2]);
+        let mut stale = server_state("https://other.example.com", &[V2, V2_STABLE_IDS]);
         stale.url = Some(URL.into());
         assert!(!state_supports_v2(&stale, "steam", false));
     }

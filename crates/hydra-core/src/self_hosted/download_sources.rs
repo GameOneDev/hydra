@@ -375,7 +375,10 @@ mod tests {
         );
         // whatever the server state: official Hydra's public call
         let outcome = crate::self_hosted::with_test_state(
-            test_server::server_state("http://127.0.0.1:9", &["download-sources"]),
+            test_server::server_state(
+                "http://127.0.0.1:9",
+                &["download-sources", "download-sources-deletes"],
+            ),
             || register_on_official(&db, &api, false),
         );
         assert_eq!(outcome.rekeyed, 1);

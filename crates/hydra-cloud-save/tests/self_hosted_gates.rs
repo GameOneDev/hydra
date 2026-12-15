@@ -7,7 +7,8 @@ use std::net::TcpListener;
 use hydra_cloud_save::eligibility::{is_v2_supported, is_v2_supported_after_probe};
 use hydra_core::self_hosted;
 
-/// A server that only stores Steam's v2 saves.
+/// A server that only stores Steam's v2 saves (a 5.x one: it advertises
+/// the fix launcher 5.x needs, see `self_hosted::compat`).
 fn serve() -> String {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
     let base = format!("http://{}", listener.local_addr().expect("addr"));
@@ -24,8 +25,10 @@ fn serve() -> String {
                 }
             }
             let body = match request.split_whitespace().nth(1) {
-                Some("/health") => r#"{"name":"hydra-server","status":"ok","version":"5.0.1"}"#,
-                Some("/capabilities") => r#"{"features":["cloud-saves-v2"]}"#,
+                Some("/health") => r#"{"name":"hydra-server","status":"ok","version":"5.0.2"}"#,
+                Some("/capabilities") => {
+                    r#"{"features":["cloud-saves-v2","cloud-saves-v2-stable-ids"]}"#
+                }
                 _ => "{}",
             };
             let _ = write!(

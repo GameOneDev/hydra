@@ -333,6 +333,7 @@ fn self_hosted_pill(cx: &gpui::App) -> Option<impl IntoElement> {
             ),
             theme::SUCCESS,
         ),
+        ServerState::Outdated => (tr("bottom_panel.self_hosted_outdated"), theme::WARNING),
         ServerState::Degraded => (tr("bottom_panel.self_hosted_degraded"), theme::WARNING),
         ServerState::Offline => (tr("bottom_panel.self_hosted_offline"), theme::DANGER),
     };
@@ -347,6 +348,10 @@ fn self_hosted_pill(cx: &gpui::App) -> Option<impl IntoElement> {
             "bottom_panel.self_hosted_tooltip_error",
             &[("error", error.as_str().into())],
         ));
+    }
+    if let Some(outdated) = crate::self_hosted_text::outdated_line(&status) {
+        tip.push('\n');
+        tip.push_str(&outdated);
     }
     let el = div()
         .id("title-bar-self-hosted")
