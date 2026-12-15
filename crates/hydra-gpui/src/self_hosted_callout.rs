@@ -17,10 +17,13 @@
 //! Its motion starts at the first frame it draws, so a main window that is
 //! hidden (in the tray) shows it, animated, once it comes up.
 //!
-//! Big Picture gets a warning toast instead, once per run for each (server
-//! URL, server version), when the server turns outdated while Big Picture
-//! is open or Big Picture opens while it is. That toast counts as the alert:
-//! the desktop callout does not open for the same server afterwards.
+//! In Big Picture the same alert is a yellow warning card in the window's
+//! bottom-right corner, above any toast (`big_picture_alert`), drawn from
+//! the same state: one alert per (server URL, server version) and run,
+//! wherever the person is. It stays until Later (the controller's Menu
+//! button, F2, or a click); leaving Big Picture without it brings the
+//! callout back on the main window, and a callout nobody closed shows as
+//! the card when Big Picture opens.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -38,6 +41,9 @@ use crate::components::button::{ButtonTheme, button};
 use crate::components::menu_surface::{self, Align, Motion};
 use crate::theme::{self, hex};
 
+mod big_picture_alert;
+pub use big_picture_alert::{big_picture_alert, big_picture_key};
+
 const MIN_WIDTH: f32 = 260.0;
 const MAX_WIDTH: f32 = 340.0;
 /// Inside the menu box's own 4px inset.
@@ -52,8 +58,6 @@ const BODY_COLOR: u32 = 0xa4a7b1;
 const TITLE_GAP: f32 = 4.0;
 const ACTIONS_GAP: f32 = 12.0;
 const BUTTON_GAP: f32 = 8.0;
-/// The Big Picture toast stays this long (ms).
-const TOAST_MS: u64 = 8000;
 const SETTINGS_ROUTE: &str = "/settings?tab=self_hosted";
 
 /// The server the alert is about: its URL and the version it reported.
@@ -131,11 +135,9 @@ struct Open {
 
 pub struct SelfHostedCallout {
     open: Option<Open>,
-    /// The servers alerted about this run (by the callout, or by the Big
-    /// Picture toast).
+    /// The servers alerted about this run (by the callout, or by Big
+    /// Picture's card: they are the same alert).
     offered: Vec<Key>,
-    /// The servers Big Picture showed the toast for this run.
-    toasted: Vec<Key>,
     focus: FocusHandle,
     _observe: Subscription,
 }
@@ -150,21 +152,10 @@ pub fn install(cx: &mut App) {
     let callout = cx.new(|cx| SelfHostedCallout {
         open: None,
         offered: Vec::new(),
-        toasted: Vec::new(),
         focus: cx.focus_handle(),
         _observe: cx.observe(&status, |c: &mut SelfHostedCallout, _, cx| c.sync(cx)),
     });
     cx.set_global(CalloutGlobal(callout));
-    // Big Picture opening while the server is outdated (its window is set
-    // up by the time a deferred call runs)
-    cx.observe_new::<crate::big_picture::app::BigPicture>(|_, _, cx| {
-        cx.defer(|cx| {
-            if let Some(e) = entity(cx) {
-                e.update(cx, |c, cx| c.sync(cx));
-            }
-        });
-    })
-    .detach();
 }
 
 /// The callout is open (and not closing): the pill drops its tooltip and
@@ -184,8 +175,9 @@ pub fn entity(cx: &App) -> Option<Entity<SelfHostedCallout>> {
 }
 
 impl SelfHostedCallout {
-    /// Follows the server's status: closes what no longer applies, opens
-    /// for a newly outdated server, or toasts while Big Picture is open.
+    /// Follows the server's status: closes what no longer applies, or opens
+    /// for a newly outdated server (the callout on the main window, the card
+    /// in Big Picture: both draw this one alert).
     fn sync(&mut self, cx: &mut Context<Self>) {
         let status = crate::services::self_hosted::status(cx)
             .read(cx)
@@ -205,35 +197,9 @@ impl SelfHostedCallout {
                 Follow::CloseForGood => self.open = None,
             }
         }
-        if crate::big_picture::is_open() {
-            // the toast is the alert: the hidden main window gets no callout
-            // for this server afterwards
-            if let Some(key) = due(&status, &self.toasted) {
-                if !self.offered.contains(&key) {
-                    self.offered.push(key.clone());
-                }
-                self.toasted.push(key);
-                crate::big_picture::components::toast::show_warning(
-                    crate::app::tr("settings.self_hosted_outdated_title").to_string(),
-                    hydra_bp_data::toast::ToastOptions {
-                        // short: the toast clamps its message to two lines
-                        message: Some(
-                            crate::app::tr_with(
-                                "settings.self_hosted_outdated_toast",
-                                &[(
-                                    "version",
-                                    hydra_core::self_hosted::compat::MINIMUM_VERSION.into(),
-                                )],
-                            )
-                            .to_string(),
-                        ),
-                        duration: Some(TOAST_MS),
-                        ..Default::default()
-                    },
-                    cx,
-                );
-            }
-        } else if let Some(key) = due(&status, &self.offered) {
+        if self.open.is_none()
+            && let Some(key) = due(&status, &self.offered)
+        {
             self.offered.push(key.clone());
             self.open = Some(Open {
                 key,
@@ -242,6 +208,7 @@ impl SelfHostedCallout {
             });
         }
         cx.notify();
+        redraw_big_picture(cx);
     }
 
     fn close(&mut self, cx: &mut Context<Self>) {
@@ -254,6 +221,23 @@ impl SelfHostedCallout {
             _ => self.open = None,
         }
         cx.notify();
+        redraw_big_picture(cx);
+    }
+
+    /// Big Picture's Later: gone at once (the main window is hidden, so no
+    /// motion plays).
+    fn dismiss(&mut self, cx: &mut Context<Self>) {
+        if self.open.take().is_some() {
+            cx.notify();
+            redraw_big_picture(cx);
+        }
+    }
+}
+
+/// Big Picture draws the card from this state: its root redraws.
+fn redraw_big_picture(cx: &mut App) {
+    if let Some(root) = crate::big_picture::root() {
+        cx.defer(move |cx| root.update(cx, |_, cx| cx.notify()));
     }
 }
 

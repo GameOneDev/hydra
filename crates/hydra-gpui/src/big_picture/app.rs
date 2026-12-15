@@ -285,6 +285,7 @@ impl Render for BigPicture {
         self.portals.clear();
         let mut keyboard_dock = None;
 
+        let toast_shown = self.toast.store.visible; // fork: the self-hosted card
         let app = Layer::new(ids::BIG_PICTURE_APP_LAYER_ID)
             .root_region(ids::BIG_PICTURE_SHELL_REGION_ID)
             .initial_focus_region(ids::BIG_PICTURE_CONTENT_REGION_ID)
@@ -341,6 +342,13 @@ impl Render for BigPicture {
                                             .pt(px(theme::HEADER_HEIGHT))
                                             .children(page),
                                     )
+                                    // fork: the outdated self-hosted server's
+                                    // card, under the page modals
+                                    .children(crate::self_hosted_callout::big_picture_alert(
+                                        toast_shown,
+                                        window,
+                                        cx,
+                                    ))
                                     .children(layer)
                                     // the dock's place in the avoiding mode
                                     .children(keyboard_spacer)

@@ -370,6 +370,10 @@ pub fn key_down(event: &KeyDownEvent, window: &mut Window, cx: &mut App) -> bool
     if keystroke.modifiers.control {
         return false;
     }
+    // fork: the outdated self-hosted server card's keys
+    if crate::self_hosted_callout::big_picture_key(&key, event.is_held, cx) {
+        return true;
+    }
     if let Some(direction) = key_direction(&key) {
         let held = with(|nav| nav.input.held_direction);
         if event.is_held || held == Some(direction) {
