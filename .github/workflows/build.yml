@@ -726,12 +726,20 @@ jobs:
 
       # Intel runners get no Homebrew bottles (Tier 3), so FFmpeg and what it
       # needs (cmake, Python, x265, ...) build from source: 80-105 minutes.
-      # The kegs that install adds are cached per runner image, as the Windows
-      # job caches vcpkg's FFmpeg (fork). Bump v1 to throw the cache away.
+      # The kegs that install adds (FFmpeg and everything it loads) are cached,
+      # as the Windows job caches vcpkg's FFmpeg (fork). GitHub runs several
+      # image versions side by side, so a run takes the newest cache from any
+      # of them (it holds every library FFmpeg loads, so it doesn't depend on
+      # the image; the install step checks that) and saves it again under its
+      # own image. A new month starts over, so FFmpeg's and OpenSSL's updates
+      # reach the app. Bump v1 to throw the cache away.
       - name: Homebrew cache key (macOS Intel)
         id: brew-key
         if: runner.os == 'macOS' && runner.arch == 'X64'
-        run: echo "key=neo-brew-ffmpeg-v1-$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+        run: |
+          prefix="neo-brew-ffmpeg-v1-$ImageOS-$(date -u +%Y%m)-"
+          echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
+          echo "key=$prefix$ImageVersion" >> "$GITHUB_OUTPUT"
 
       - name: Restore the Homebrew kegs (macOS Intel)
         id: brew-cache
@@ -740,12 +748,12 @@ jobs:
         with:
           path: ${{ runner.temp }}/brew-kegs
           key: ${{ steps.brew-key.outputs.key }}
+          restore-keys: ${{ steps.brew-key.outputs.prefix }}
 
       - name: Install FFmpeg and dav1d (Homebrew)
         if: runner.os == 'macOS'
         env:
           KEGS: ${{ runner.temp }}/brew-kegs
-          CACHED: ${{ steps.brew-cache.outputs.cache-hit }}
           INTEL: ${{ runner.arch == 'X64' }}
         run: |
           prefix=$(brew --prefix)
@@ -765,9 +773,10 @@ jobs:
             [ -z "$missing" ] || { echo "missing: $missing"; return 1; }
           }
 
-          # a cache hit: put the kegs back where the install left them, with
-          # their opt links (the dylibs name each other by those paths)
-          if [ "$CACHED" = true ]; then
+          # a cache (this image's, or another's): put the kegs back where the
+          # install left them, with their opt links (the dylibs name each
+          # other by those paths)
+          if [ -f "$KEGS/kegs.tar" ]; then
             tar -xf "$KEGS/kegs.tar" -C "$prefix/Cellar"
             while read -r name version; do
               ln -sfn "../Cellar/$name/$version" "$prefix/opt/$name"
