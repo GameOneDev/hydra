@@ -11,10 +11,10 @@ name: Build (Hydra)
 #
 # Fork (GameOneDev/hydra): GitHub-hosted runners; no R2 upload and no Discord
 # post (upstream's publish job is gone); no analytics settings in any build.
-# The other-platforms job packages macOS (arm64, x64) and Windows ARM64, which
-# upstream doesn't build. On pull requests and main it reports, but CI done
-# doesn't wait on it; in a release (release.yml) its packages ship, so a
-# failure there fails the release.
+# The macos job packages macOS (arm64, x64) and the windows-arm64 job Windows
+# ARM64, which upstream doesn't build. On pull requests and main they report,
+# but CI done doesn't wait on them; in a release (release.yml) their packages
+# ship, so a failure there fails the release.
 #
 # Package names (tools/package): Hydra-<version>-<commit>-<platform>-<arch>,
 # without the commit in a release. Hydra's updater picks its file from a
@@ -608,7 +608,7 @@ jobs:
   # going keeps its artifacts. Releases skip this: a failed one needs its packages until it is retried.
   prune:
     name: Keep only the newest packages
-    needs: [changes, windows, linux, other-platforms]
+    needs: [changes, windows, linux, macos, windows-arm64]
     if: ${{ !cancelled() && needs.changes.outputs.code == 'true' && github.workflow != 'Release (Hydra)' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -678,18 +678,17 @@ jobs:
       - name: Type check and build
         run: yarn build
 
-  # Fork: the targets upstream doesn't build (macOS arm64 and x64, Windows
-  # ARM64). Windows ARM64 is packaged like the x64 zip
-  # (package-windows.ps1 -Arch arm64). macOS is an ad-hoc signed Hydra.app
-  # (tools/bundle.sh) with FFmpeg and dav1d from Homebrew bundled in, zipped:
-  # not notarized, so Gatekeeper asks on first start, and not at the other
-  # packages' level yet (Homebrew's FFmpeg is a GPL build, and the app has no
-  # LICENSE, NOTICE or license texts in it). Each needs its torrent
-  # bridge in crates/hydra-torrent/bridge/prebuilt (torrent-bridge-prebuilt.yml
-  # builds them). In a release (release.yml) these packages ship: the job must
-  # pass. Otherwise it reports failures but CI done doesn't wait on it.
-  other-platforms:
-    name: Build (${{ matrix.name }})
+  # Fork: macOS, which upstream doesn't build: an ad-hoc signed Hydra.app
+  # (tools/bundle.sh) with FFmpeg and dav1d from Homebrew bundled in, zipped
+  # (Hydra-<version>[-<commit>]-macos-<arch>.zip). Not notarized, so
+  # Gatekeeper asks on first start, and not at the other packages' level yet
+  # (Homebrew's FFmpeg is a GPL build, and the app has no LICENSE, NOTICE or
+  # license texts in it). Each arch needs its torrent bridge in
+  # crates/hydra-torrent/bridge/prebuilt (torrent-bridge-prebuilt.yml builds
+  # them). In a release (release.yml) these packages ship: the job must pass.
+  # Otherwise it reports failures but CI done doesn't wait on it.
+  macos:
+    name: macOS ${{ matrix.arch }}
     needs: changes
     if: needs.changes.outputs.code == 'true'
     continue-on-error: ${{ github.workflow != 'Release (Hydra)' }}
@@ -697,15 +696,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: macOS arm64
+          - arch: arm64
             os: macos-15
             artifact: macos-arm64
-          - name: macOS x64
+          - arch: x64
             os: macos-15-intel
             artifact: macos-x64
-          - name: Windows ARM64
-            os: windows-11-arm
-            artifact: windows-arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 180
     permissions:
@@ -735,7 +731,7 @@ jobs:
       # reach the app. Bump v1 to throw the cache away.
       - name: Homebrew cache key (macOS Intel)
         id: brew-key
-        if: runner.os == 'macOS' && runner.arch == 'X64'
+        if: runner.arch == 'X64'
         run: |
           prefix="neo-brew-ffmpeg-v1-$ImageOS-$(date -u +%Y%m)-"
           echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
@@ -751,7 +747,6 @@ jobs:
           restore-keys: ${{ steps.brew-key.outputs.prefix }}
 
       - name: Install FFmpeg and dav1d (Homebrew)
-        if: runner.os == 'macOS'
         env:
           KEGS: ${{ runner.temp }}/brew-kegs
           INTEL: ${{ runner.arch == 'X64' }}
@@ -828,26 +823,6 @@ jobs:
           path: ${{ runner.temp }}/brew-kegs
           key: ${{ steps.brew-key.outputs.key }}
 
-      # libclang for FFmpeg's bindgen, native ARM64 (an x64 LLVM can't load
-      # into an ARM64 build script)
-      - name: Install LLVM (Windows ARM64)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        env:
-          LLVM_VERSION: "20.1.8"
-        run: |
-          if (Test-Path "C:\Program Files\LLVM\bin\libclang.dll") { exit 0 }
-          $installer = Join-Path $env:RUNNER_TEMP "llvm.exe"
-          Invoke-WebRequest -Uri "https://github.com/llvm/llvm-project/releases/download/llvmorg-$env:LLVM_VERSION/LLVM-$env:LLVM_VERSION-woa64.exe" -OutFile $installer
-          Start-Process -Wait -FilePath $installer -ArgumentList "/S"
-          if (-not (Test-Path "C:\Program Files\LLVM\bin\libclang.dll")) { throw "LLVM didn't install" }
-
-      - name: Install FFmpeg and the build environment
-        if: runner.os == 'Windows'
-        uses: ./.github/actions/windows-deps
-        with:
-          arch: arm64
-
       - name: Cargo settings
         if: ${{ !inputs.full-release }}
         shell: bash
@@ -863,7 +838,6 @@ jobs:
           cache-on-failure: true
 
       - name: Build
-        if: runner.os == 'macOS'
         shell: bash
         # an empty .env (the workflow's env holds the build settings, and wins
         # over it): with none, the build scripts that read one count it as
@@ -873,36 +847,7 @@ jobs:
           touch .env
           cargo build --locked --release -p hydra-gpui
 
-      # writes licenses/THIRD-PARTY-RUST.html into the package (as the x64
-      # job); the x64 build runs emulated on Windows on Arm
-      - name: Install cargo-about
-        if: runner.os == 'Windows'
-        shell: pwsh
-        env:
-          CARGO_ABOUT_SHA256: 9e2942533ef1c592c4a70bdb384cae1550a3f5fc9ae40379b6662e3d2f16fe02
-        run: |
-          $name = "cargo-about-$env:ABOUT_VERSION-x86_64-pc-windows-msvc"
-          $archive = Join-Path $env:RUNNER_TEMP "$name.tar.gz"
-          Invoke-WebRequest -Uri "https://github.com/EmbarkStudios/cargo-about/releases/download/$env:ABOUT_VERSION/$name.tar.gz" -OutFile $archive
-          if ((Get-FileHash -Algorithm SHA256 $archive).Hash -ne $env:CARGO_ABOUT_SHA256) { throw "cargo-about: hash mismatch" }
-          & "$env:SystemRoot\System32\tar.exe" -xzf $archive -C $env:RUNNER_TEMP
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Join-Path $env:RUNNER_TEMP $name >> $env:GITHUB_PATH
-
-      - name: Build and package (Windows ARM64)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        env:
-          # as the x64 job: releases only
-          HYDRA_ELECTRON_CLEANUP: ${{ github.workflow == 'Release (Hydra)' && inputs.electron-cleanup && '1' || '0' }}
-        run: |
-          $packageArgs = @{ Arch = "arm64"; OutDir = "$env:GITHUB_WORKSPACE\dist" }
-          # a release's names carry no commit
-          if ($env:SHIPPING -eq "true") { $packageArgs.ReleaseName = $true }
-          tools/package/package-windows.ps1 @packageArgs
-
       - name: Bundle Hydra.app
-        if: runner.os == 'macOS'
         run: |
           zsh tools/bundle.sh
           # the bridge for this runner's arch (hydra-torrent's build.rs puts it there)
@@ -939,7 +884,6 @@ jobs:
       # the runners' GPUs are virtual, so a Metal failure here may not happen
       # on a real Mac.
       - name: Start Hydra.app once
-        if: runner.os == 'macOS'
         continue-on-error: true
         run: |
           export HYDRA_USER_DATA="$RUNNER_TEMP/hydra-smoke"
@@ -977,6 +921,102 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ env.ARTIFACT_PREFIX }}-${{ matrix.artifact }}
+          overwrite: true
+          retention-days: ${{ env.ARTIFACT_RETENTION_DAYS }}
+          compression-level: 0
+          path: dist/*.zip
+
+  # Fork: Windows ARM64, which upstream doesn't build, packaged like the x64
+  # zip (package-windows.ps1 -Arch arm64). Its torrent bridge is
+  # crates/hydra-torrent/bridge/prebuilt/arm64-windows-static. In a release
+  # (release.yml) the zip ships (signed and with a setup, as the x64 one):
+  # the job must pass. Otherwise it reports failures but CI done doesn't wait
+  # on it.
+  windows-arm64:
+    name: Windows ARM64 zip
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    continue-on-error: ${{ github.workflow != 'Release (Hydra)' }}
+    runs-on: windows-11-arm
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    env:
+      MAIN_VITE_API_URL: ${{ vars.MAIN_VITE_API_URL }}
+      MAIN_VITE_AUTH_URL: ${{ vars.MAIN_VITE_AUTH_URL }}
+      MAIN_VITE_CHECKOUT_URL: ${{ vars.MAIN_VITE_CHECKOUT_URL }}
+      HYDRA_POSTHOG_TOKEN: ""
+      HYDRA_ANALYTICS_CONFIG_URL: ""
+      SHIPPING: ${{ github.workflow == 'Release (Hydra)' }}
+    steps:
+      - name: Check out Git repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      # libclang for FFmpeg's bindgen, native ARM64 (an x64 LLVM can't load
+      # into an ARM64 build script)
+      - name: Install LLVM (Windows ARM64)
+        shell: pwsh
+        env:
+          LLVM_VERSION: "20.1.8"
+        run: |
+          if (Test-Path "C:\Program Files\LLVM\bin\libclang.dll") { exit 0 }
+          $installer = Join-Path $env:RUNNER_TEMP "llvm.exe"
+          Invoke-WebRequest -Uri "https://github.com/llvm/llvm-project/releases/download/llvmorg-$env:LLVM_VERSION/LLVM-$env:LLVM_VERSION-woa64.exe" -OutFile $installer
+          Start-Process -Wait -FilePath $installer -ArgumentList "/S"
+          if (-not (Test-Path "C:\Program Files\LLVM\bin\libclang.dll")) { throw "LLVM didn't install" }
+
+      - name: Install FFmpeg and the build environment
+        uses: ./.github/actions/windows-deps
+        with:
+          arch: arm64
+
+      - name: Cargo settings
+        if: ${{ !inputs.full-release }}
+        shell: bash
+        run: printf '\n' >> .cargo/config.toml && cat .github/cargo/per-commit.toml >> .cargo/config.toml
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: fork-windows-arm64-release
+          key: profile-${{ hashFiles('Cargo.toml') }}
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: true
+
+      # writes licenses/THIRD-PARTY-RUST.html into the package (as the x64
+      # job); the x64 build runs emulated on Windows on Arm
+      - name: Install cargo-about
+        shell: pwsh
+        env:
+          CARGO_ABOUT_SHA256: 9e2942533ef1c592c4a70bdb384cae1550a3f5fc9ae40379b6662e3d2f16fe02
+        run: |
+          $name = "cargo-about-$env:ABOUT_VERSION-x86_64-pc-windows-msvc"
+          $archive = Join-Path $env:RUNNER_TEMP "$name.tar.gz"
+          Invoke-WebRequest -Uri "https://github.com/EmbarkStudios/cargo-about/releases/download/$env:ABOUT_VERSION/$name.tar.gz" -OutFile $archive
+          if ((Get-FileHash -Algorithm SHA256 $archive).Hash -ne $env:CARGO_ABOUT_SHA256) { throw "cargo-about: hash mismatch" }
+          & "$env:SystemRoot\System32\tar.exe" -xzf $archive -C $env:RUNNER_TEMP
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Join-Path $env:RUNNER_TEMP $name >> $env:GITHUB_PATH
+
+      - name: Build and package (Windows ARM64)
+        shell: pwsh
+        env:
+          # as the x64 job: releases only
+          HYDRA_ELECTRON_CLEANUP: ${{ github.workflow == 'Release (Hydra)' && inputs.electron-cleanup && '1' || '0' }}
+        run: |
+          $packageArgs = @{ Arch = "arm64"; OutDir = "$env:GITHUB_WORKSPACE\dist" }
+          # a release's names carry no commit
+          if ($env:SHIPPING -eq "true") { $packageArgs.ReleaseName = $true }
+          tools/package/package-windows.ps1 @packageArgs
+
+      - name: Keep the package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ env.ARTIFACT_PREFIX }}-windows-arm64
           overwrite: true
           retention-days: ${{ env.ARTIFACT_RETENTION_DAYS }}
           compression-level: 0

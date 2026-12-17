@@ -19,7 +19,7 @@ Decisions made by the owner:
 | Commit | What |
 | --- | --- |
 | `46f98d668` | Merge commit: upstream main `c2e09483` (v5.0.1+53). Two parents; the tree is upstream's plus `.claude/` and README. |
-| `d4cf42c51` | Fork CI: GitHub-hosted runners, no R2/Discord/AUR/web deploy, fork test step, `other-platforms` job (macOS arm64/x64, Windows ARM64, `continue-on-error`), release.yml stops in the fork, `electron_cleanup` off unless `HYDRA_ELECTRON_CLEANUP=1` (release.yml's builds, beta and stable, set it; per-commit builds don't). |
+| `d4cf42c51` | Fork CI: GitHub-hosted runners, no R2/Discord/AUR/web deploy, fork test step, `other-platforms` job (macOS arm64/x64, Windows ARM64, `continue-on-error`; since split into the `macos` and `windows-arm64` jobs), release.yml stops in the fork, `electron_cleanup` off unless `HYDRA_ELECTRON_CLEANUP=1` (release.yml's builds, beta and stable, set it; per-commit builds don't). |
 | `4a2a6b676` | torrent-bridge-prebuilt.yml rebuilds only missing or stale triplets (5 legs). |
 | `f515945f8` | Updater: `HYDRA_UPDATE_RELEASES_FEED` / `HYDRA_UPDATE_HEALTH_URL` build keys; the feed is never derived from the API URL; no health reports without the key. |
 | `9a1640a9f` | Self-hosted core in `crates/hydra-core/src/self_hosted/` (url, probe, router, synthetic subscription, gate registry) and the `api.rs` hooks (route per request, a server 401 never signs out, `/profile/me` injection). |

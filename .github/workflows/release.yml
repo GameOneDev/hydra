@@ -5,7 +5,7 @@ name: Release (Hydra)
 # github.rs):
 #
 #   build          the shipping packages of every platform (build.yml with
-#                  full-release; its other-platforms job must pass here)
+#                  full-release; its macos and windows-arm64 jobs must pass here)
 #   sign-windows   code-signs the two Windows zips (skipped in a dry run, and
 #                  with a warning when the eSigner secrets aren't set)
 #   assemble       builds the Windows setups from the (signed) zips
