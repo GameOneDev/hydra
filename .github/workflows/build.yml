@@ -10,8 +10,14 @@ name: Build (Hydra)
 #
 # Fork (GameOneDev/hydra): GitHub-hosted runners; no R2 upload and no Discord
 # post (upstream's publish job is gone); no analytics settings in any build.
-# The other-platforms job compiles macOS (arm64, x64) and Windows ARM64, which
-# upstream doesn't build: it reports, but CI done doesn't wait on it yet.
+# The other-platforms job packages macOS (arm64, x64) and Windows ARM64, which
+# upstream doesn't build. On pull requests and main it reports, but CI done
+# doesn't wait on it; in a release (release.yml) its packages ship, so a
+# failure there fails the release.
+#
+# Package names (tools/package): Hydra-<version>-<commit>-<platform>-<arch>,
+# without the commit in a release. Hydra's updater picks its file from a
+# release's latest.yml by the platform and architecture words in the name.
 #
 # The web job checks the browser app in web/ (Prettier, the type check and
 # the production build) when web/ or the translations it shares change.
@@ -47,13 +53,16 @@ concurrency:
 permissions:
   contents: read
 
-# The API, auth and checkout URLs (hydra-core's build.rs) and the release
-# feed's public key (hydra-update's build.rs) are repository variables. Empty
-# URLs build the official production API. Fork builds never get the analytics
-# token or settings URL (hydra-gpui's build.rs), so they send nothing.
+# The API, auth and checkout URLs (hydra-core's build.rs) are repository
+# variables. Empty URLs build the official production API. Fork builds never
+# get the analytics token or settings URL (hydra-gpui's build.rs), so they
+# send nothing. The updater's feed (hydra-update's build.rs) is this
+# repository's GitHub releases, or the HYDRA_UPDATE_FEED_URL variable; the
+# fork's releases aren't signed, so no build gets HYDRA_UPDATE_PUBLIC_KEY.
 
 env:
   CARGO_TERM_COLOR: always
+  HYDRA_UPDATE_FEED_URL: ${{ vars.HYDRA_UPDATE_FEED_URL || format('https://github.com/{0}/releases/latest/download', github.repository) }}
   CARGO_INCREMENTAL: "0"
   ABOUT_VERSION: "0.9.3"
   # a failed release keeps its packages for a retry, so not for long
@@ -320,18 +329,13 @@ jobs:
           MAIN_VITE_API_URL: ${{ vars.MAIN_VITE_API_URL }}
           MAIN_VITE_AUTH_URL: ${{ vars.MAIN_VITE_AUTH_URL }}
           MAIN_VITE_CHECKOUT_URL: ${{ vars.MAIN_VITE_CHECKOUT_URL }}
-          HYDRA_UPDATE_PUBLIC_KEY: ${{ vars.HYDRA_UPDATE_PUBLIC_KEY }}
           HYDRA_POSTHOG_TOKEN: ""
           HYDRA_ANALYTICS_CONFIG_URL: ""
           SHIPPING: ${{ github.workflow == 'Release (Hydra)' }}
         run: |
-          # releases reach users: without the key, their updater would accept
-          # an unsigned manifest (fork: per-commit builds may lack it)
-          if ($env:SHIPPING -eq "true" -and -not $env:HYDRA_UPDATE_PUBLIC_KEY) {
-            Write-Output "::error::the HYDRA_UPDATE_PUBLIC_KEY variable isn't set"
-            exit 1
-          }
           $packageArgs = @{ OutDir = "$env:GITHUB_WORKSPACE\dist" }
+          # a release's names carry no commit (fork)
+          if ($env:SHIPPING -eq "true") { $packageArgs.ReleaseName = $true }
           if ("${{ steps.achievement-hook-32-cache.outputs.cache-hit }}" -eq "true") {
             $packageArgs.SkipAchievementHook32 = $true
           }
@@ -551,7 +555,6 @@ jobs:
           MAIN_VITE_API_URL: ${{ vars.MAIN_VITE_API_URL }}
           MAIN_VITE_AUTH_URL: ${{ vars.MAIN_VITE_AUTH_URL }}
           MAIN_VITE_CHECKOUT_URL: ${{ vars.MAIN_VITE_CHECKOUT_URL }}
-          HYDRA_UPDATE_PUBLIC_KEY: ${{ vars.HYDRA_UPDATE_PUBLIC_KEY }}
           HYDRA_POSTHOG_TOKEN: ""
           HYDRA_ANALYTICS_CONFIG_URL: ""
           SHIPPING: ${{ github.workflow == 'Release (Hydra)' }}
@@ -561,13 +564,11 @@ jobs:
           # shipping releases keep package-linux.sh's default -z9.
           PER_COMMIT_DEB_LEVEL: "1"
         run: |
-          # releases reach users: without the key, their updater would accept
-          # an unsigned manifest (fork: per-commit builds may lack it)
-          if [ "$SHIPPING" = true ] && [ -z "$HYDRA_UPDATE_PUBLIC_KEY" ]; then
-            echo "::error::the HYDRA_UPDATE_PUBLIC_KEY variable isn't set"
-            exit 1
-          fi
           set -- --out "$GITHUB_WORKSPACE/dist"
+          # a release's names carry no commit (fork)
+          if [ "$SHIPPING" = true ]; then
+            set -- "$@" --release-name
+          fi
           if [ "${{ steps.vulkan-layer-cache.outputs.cache-hit }}" = true ]; then
             set -- "$@" --skip-vulkan-layer
           fi
@@ -593,7 +594,7 @@ jobs:
   # going keeps its artifacts. Releases skip this: a failed one needs its packages until it is retried.
   prune:
     name: Keep only the newest packages
-    needs: [changes, windows, linux]
+    needs: [changes, windows, linux, other-platforms]
     if: ${{ !cancelled() && needs.changes.outputs.code == 'true' && github.workflow != 'Release (Hydra)' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -605,7 +606,7 @@ jobs:
       - name: Delete older package artifacts
         run: |
           mine=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '.artifacts[].name')
-          for name in hydra-windows-x64 hydra-linux-x86_64; do
+          for name in hydra-windows-x64 hydra-linux-x86_64 hydra-windows-arm64 hydra-macos-arm64 hydra-macos-x64; do
             if ! grep -qx "$name" <<< "$mine"; then
               echo "$name: not uploaded by this run, older ones kept"
               continue
@@ -664,16 +665,20 @@ jobs:
         run: yarn build
 
   # Fork: the targets upstream doesn't build (macOS arm64 and x64, Windows
-  # ARM64). A release build of the app, plus an ad-hoc signed Hydra.app on
-  # macOS (tools/bundle.sh, FFmpeg from Homebrew: not a shippable package
-  # yet). Each needs its torrent bridge in crates/hydra-torrent/bridge/prebuilt
-  # (torrent-bridge-prebuilt.yml builds them). It reports failures but CI done
-  # doesn't wait on it until these targets ship.
+  # ARM64). Windows ARM64 is packaged like the x64 zip
+  # (package-windows.ps1 -Arch arm64). macOS is an ad-hoc signed Hydra.app
+  # (tools/bundle.sh) with FFmpeg and dav1d from Homebrew bundled in, zipped:
+  # not notarized, so Gatekeeper asks on first start, and not at the other
+  # packages' level yet (Homebrew's FFmpeg is a GPL build, and the app has no
+  # LICENSE, NOTICE or license texts in it). Each needs its torrent
+  # bridge in crates/hydra-torrent/bridge/prebuilt (torrent-bridge-prebuilt.yml
+  # builds them). In a release (release.yml) these packages ship: the job must
+  # pass. Otherwise it reports failures but CI done doesn't wait on it.
   other-platforms:
     name: Build (${{ matrix.name }})
     needs: changes
-    if: needs.changes.outputs.code == 'true' && github.workflow != 'Release (Hydra)'
-    continue-on-error: true
+    if: needs.changes.outputs.code == 'true'
+    continue-on-error: ${{ github.workflow != 'Release (Hydra)' }}
     strategy:
       fail-fast: false
       matrix:
@@ -695,9 +700,9 @@ jobs:
       MAIN_VITE_API_URL: ${{ vars.MAIN_VITE_API_URL }}
       MAIN_VITE_AUTH_URL: ${{ vars.MAIN_VITE_AUTH_URL }}
       MAIN_VITE_CHECKOUT_URL: ${{ vars.MAIN_VITE_CHECKOUT_URL }}
-      HYDRA_UPDATE_PUBLIC_KEY: ${{ vars.HYDRA_UPDATE_PUBLIC_KEY }}
       HYDRA_POSTHOG_TOKEN: ""
       HYDRA_ANALYTICS_CONFIG_URL: ""
+      SHIPPING: ${{ github.workflow == 'Release (Hydra)' }}
     steps:
       - name: Check out Git repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -739,6 +744,7 @@ jobs:
           arch: arm64
 
       - name: Cargo settings
+        if: ${{ !inputs.full-release }}
         shell: bash
         run: printf '\n' >> .cargo/config.toml && cat .github/cargo/per-commit.toml >> .cargo/config.toml
 
@@ -752,8 +758,34 @@ jobs:
           cache-on-failure: true
 
       - name: Build
+        if: runner.os == 'macOS'
         shell: bash
         run: cargo build --locked --release -p hydra-gpui
+
+      # writes licenses/THIRD-PARTY-RUST.html into the package (as the x64
+      # job); the x64 build runs emulated on Windows on Arm
+      - name: Install cargo-about
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          CARGO_ABOUT_SHA256: 9e2942533ef1c592c4a70bdb384cae1550a3f5fc9ae40379b6662e3d2f16fe02
+        run: |
+          $name = "cargo-about-$env:ABOUT_VERSION-x86_64-pc-windows-msvc"
+          $archive = Join-Path $env:RUNNER_TEMP "$name.tar.gz"
+          Invoke-WebRequest -Uri "https://github.com/EmbarkStudios/cargo-about/releases/download/$env:ABOUT_VERSION/$name.tar.gz" -OutFile $archive
+          if ((Get-FileHash -Algorithm SHA256 $archive).Hash -ne $env:CARGO_ABOUT_SHA256) { throw "cargo-about: hash mismatch" }
+          & "$env:SystemRoot\System32\tar.exe" -xzf $archive -C $env:RUNNER_TEMP
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Join-Path $env:RUNNER_TEMP $name >> $env:GITHUB_PATH
+
+      - name: Build and package (Windows ARM64)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $packageArgs = @{ Arch = "arm64"; OutDir = "$env:GITHUB_WORKSPACE\dist" }
+          # a release's names carry no commit
+          if ($env:SHIPPING -eq "true") { $packageArgs.ReleaseName = $true }
+          tools/package/package-windows.ps1 @packageArgs
 
       - name: Bundle Hydra.app
         if: runner.os == 'macOS'
@@ -773,9 +805,21 @@ jobs:
             echo "::error::Hydra.app still links libraries from Homebrew"
             exit 1
           fi
+          # the version Finder shows: Apple allows only numbers (up to three)
+          # in both keys, so a pre-release's suffix is dropped
+          # (5.0.3-beta.1 -> 5.0.3); the zip's name carries the full version
+          version=$(tr -d '[:space:]' < VERSION)
+          plutil -replace CFBundleShortVersionString -string "${version%%[-+]*}" target/Hydra.app/Contents/Info.plist
+          plutil -replace CFBundleVersion -string "${version%%[-+]*}" target/Hydra.app/Contents/Info.plist
           codesign --force --deep --sign - target/Hydra.app
           mkdir -p dist
-          ditto -c -k --keepParent target/Hydra.app "dist/Hydra-${{ matrix.artifact }}.zip"
+          # Hydra-<version>[-<commit>]-macos-<arch>.zip (the commit in
+          # per-commit builds only)
+          name="Hydra-$version"
+          if [ "$SHIPPING" != true ]; then
+            name="$name-$(git rev-parse --short HEAD)"
+          fi
+          ditto -c -k --keepParent target/Hydra.app "dist/$name-${{ matrix.artifact }}.zip"
 
       # Starts the bundled app for 20 s and keeps its log (fork). Informational:
       # the runners' GPUs are virtual, so a Metal failure here may not happen
@@ -815,22 +859,12 @@ jobs:
           tail -n 80 dist/smoke.log
           exit "$status"
 
-      - name: Collect the Windows build
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force dist/app | Out-Null
-          Copy-Item target/release/hydra.exe, target/release/*.dll dist/app
-          # FFmpeg and dav1d are DLLs in the arm64 vcpkg triplet (windows-deps sets FFMPEG_DIR)
-          Copy-Item (Join-Path $env:FFMPEG_DIR 'bin\*.dll') dist/app
-          Compress-Archive -Path dist/app/* -DestinationPath "dist/Hydra-${{ matrix.artifact }}.zip"
-
-      - name: Keep the build
+      - name: Keep the package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: hydra-${{ matrix.artifact }}
+          name: ${{ env.ARTIFACT_PREFIX }}-${{ matrix.artifact }}
           overwrite: true
-          retention-days: 3
+          retention-days: ${{ env.ARTIFACT_RETENTION_DAYS }}
           compression-level: 0
           path: dist/*.zip
 

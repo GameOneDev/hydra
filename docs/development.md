@@ -174,53 +174,74 @@ Optional environment:
 | `HYDRA_CLOUD_SAVE_MOCK=<state>` | Sample cloud save data, no network (see `src/cloud_save/ui.rs`). |
 | `HYDRA_DEV_*` | Screens and states opened for checks (each is read where it applies; search `crates/` for the name). |
 | `HYDRA_ANALYTICS_DEBUG=1` | Prints every analytics event instead of sending it, in any build. Nothing is stored. |
-| `HYDRA_UPDATE_RELEASES_FEED` | The release feed the updater reads (default: the API's `/neo/releases`); `off` turns it off. With `HYDRA_UPDATE_PUBLIC_KEY` and `HYDRA_UPDATE_INSTALL_DIR` (a fixture folder) it drives the whole update against a local feed. |
+| `HYDRA_UPDATE_FEED_URL` | The folder holding the releases' `latest.yml` (default: `https://github.com/GameOneDev/hydra/releases/latest/download`; empty turns the updater off). With "Get updates early" the updater also reads the repository's pre-releases from the GitHub API. |
+| `HYDRA_UPDATE_RELEASES_FEED` | A signed release feed the updater reads first (default: none); `off` turns it off. With `HYDRA_UPDATE_PUBLIC_KEY` and `HYDRA_UPDATE_INSTALL_DIR` (a fixture folder) it drives the whole update against a local feed. |
 
 ## Releasing
 
-The **Release** workflow (`.github/workflows/release.yml`, run by hand)
-ships the version in `VERSION`: bump it in
-a pull request first. It builds the shipping packages, uploads them to the
-builds bucket under `neo/releases/<version>/`, signs the manifest
-(`tools/release/manifest.py`) and creates the GitHub release `v<version>`
-with the manifest and a copy of the packages.
-Inputs: the channel (`stable`, or `beta` for a prerelease version, which
-only "Get updates early" receives), the rollout schedule (percentages, one
-step per interval; the default `100` ships to everyone at once), whether early access gets it at once, and an optional
-minimum version.
+The **Release (Hydra)** workflow (`.github/workflows/release.yml`, run by
+hand from GitHub Actions) ships the version in `VERSION` as a GitHub release
+`v<version>` of this repository, which is where Hydra's updater looks. Bump
+`VERSION` in a pull request first; the tag must not exist yet. It builds every
+platform's package, signs the Windows zips, builds the Windows setups from
+them (`tools/package/build-installer.sh`, NSIS) and writes `latest.yml`
+(`tools/release/update_info.py`), then creates the release.
 
-**Code signing:** the Release workflow's `sign-windows` job code-signs the
-Windows zip, stable and beta, with the HYDRA SOFTWARE LTDA certificate
-(SSL.com eSigner). Smart App Control blocks unsigned programs and DLLs that
-Windows doesn't already know, so `tools/package/sign-windows.ps1` signs
-every one in the package except files signed by their maker (Microsoft,
-the Python Software Foundation) and the unchanged public files in
-`tools/package/public-binaries.json` (7-Zip, and Legendary's folder). Each
-signing counts against the plan (240 a year), so signed copies are kept in
-the builds bucket under `neo/signing-cache/`, named by the hash of the
-unsigned file: a file that didn't change since an earlier release reuses
-its copy, and most releases sign `Hydra Neo.exe` only. The job stops before
-signing more than 20 files. The eSigner secrets (`ES_*`) live in the
-`release` environment; without them the zip ships unsigned, with a
-warning. Where that environment has required reviewers, a release waits
-twice for approval, before signing and before publishing: open the run in
-GitHub Actions and choose **Review deployments** each time. Per-commit
-packages stay unsigned.
+- **Beta:** set `VERSION` to a prerelease (`5.0.3-beta.1`), run the
+  workflow from `main` with channel `beta`. It becomes a GitHub pre-release,
+  never "Latest": only installs with "Get updates early" take it.
+- **Stable:** set `VERSION` to a plain version (`5.0.3`), channel `stable`.
+  It becomes the "Latest" release, which every install reads, Electron Hydra
+  (v4) included.
+- **Electron Hydra checkboxes** (stable only, all checked by default): v4 on
+  Windows x64 updates through `latest.yml` (it runs the x64 setup). Each box
+  adds the file v4 reads elsewhere: `latest-arm64.yml` (Windows ARM64, runs
+  the ARM64 setup), `latest-linux.yml` (the AppImage or the deb) and
+  `latest-mac.yml` (v4 only offers the macOS zip). Uncheck one to keep those
+  v4 installs where they are. No rpm is shipped: a v4 rpm install with
+  auto-install on picks the AppImage from `latest-linux.yml` (an
+  electron-updater bug) and its `dnf`/`zypper` install fails, on each stable
+  release; the box covers every v4 Linux install, so it can't skip only those.
+- **Dry run:** builds and assembles everything, from any branch, without
+  signing or releasing. The release's files (packages, setups, `.yml` files)
+  stay as the run's `hydra-release-*` artifacts for two days, and the
+  `.yml` files are in the run's summary. Use it before the first beta and
+  after changing the packaging.
+- **Notes:** the optional summary input becomes the release notes; edit them
+  on GitHub afterwards for more.
 
-**AUR:** after a stable release, the Release workflow moves the AUR package
-`hydra-launcher-bin` to it (`.github/workflows/aur.yml`, from
-`packaging/aur/PKGBUILD`), in the `release` environment too. To retry, or
-to ship a PKGBUILD change for the same version, run **AUR package** by hand
-with the version: `pkgrel` goes up when only the PKGBUILD changed.
+Release files are named `Hydra-<version>-<platform>-<arch>.<ext>`
+(`windows-x64.zip`, `windows-x64-setup.exe`, `windows-arm64.zip`,
+`windows-arm64-setup.exe`, `linux-x86_64.AppImage`, `linux-amd64.deb`,
+`macos-arm64.zip`, `macos-x64.zip`). The updater picks its file from
+`latest.yml` by the platform and architecture words in the name (and the
+kind: Windows installs take the zip, not the setup), so a rename must keep
+them. Releases aren't signed; the updater checks each file's sha512 in
+`latest.yml`.
 
-**Release control** (`release-control.yml`) halts, resumes or reschedules
-a release's rollout, and pulls or unpulls a version, without a new build.
-The apps see a change within about five minutes.
+The Windows setup installs per user, without administrator rights, to
+`%LOCALAPPDATA%\Programs\Hydra Neo`, with Start menu and desktop shortcuts
+and an "Installed apps" entry; Hydra updates that folder from the zip
+afterwards. It takes Electron Hydra's update arguments (`/S`, `--updated`,
+`--force-run`; `/D=` and `--package-file=` are ignored). Electron Hydra's
+install on quit (`--updated /S`) then starts Hydra once, hidden in the tray,
+so `electron_cleanup.rs` removes the Electron app with its taskbar pins and
+login item (only in builds made with `HYDRA_ELECTRON_CLEANUP=1`; without it
+the Electron app stays and keeps starting from them); a later `--updated /S`
+run of the same version does nothing. The uninstaller removes only the
+shortcuts that start this install.
 
-An install keeps its old files until the new build ran for a minute or quit
-cleanly; a build that fails to start three times is rolled back. Outcomes go
-to the API's `hydra_api.neo_update_outcomes` metric unless the user turned
-update reports off.
+**Code signing:** the `sign-windows` job code-signs both Windows zips with
+the eSigner secrets (`ES_*`) of the `release` environment, before the setups
+are built from them; without the secrets they ship unsigned, with a warning.
+`tools/package/sign-windows.ps1` signs every program and library except
+files signed by their maker and the public files in
+`tools/package/public-binaries.json`, reusing signed copies of unchanged
+files from a signing cache kept in GitHub's Actions cache, and stops before
+signing more than 20 files. The setup programs themselves aren't signed.
+Where the `release` environment has required reviewers, a release waits
+for approval before signing and before publishing (**Review deployments**
+in the run). Per-commit packages stay unsigned.
 
 ## Validating work
 

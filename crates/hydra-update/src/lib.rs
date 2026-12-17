@@ -8,18 +8,17 @@
 //!   `GET /neo/releases`, would install official Hydra over the fork.
 //! - **Rollback** ([`health`]): the old files stay until the new build ran a
 //!   minute or quit cleanly; one that keeps dying is undone.
-//! - **Feed** (fallback, when the release feed fails): a folder (any static
-//!   HTTP host, or a GitHub release through
-//!   `https://github.com/<owner>/<repo>/releases/latest/download`) holding
-//!   electron-builder's update info files: `latest.yml` (Windows),
-//!   `latest-linux.yml` / `latest-linux-arm64.yml`, `latest-mac.yml`, next to
-//!   the release files they name. `HYDRA_UPDATE_FEED_URL` at build time (or
-//!   in `.env`), overridden at run time by the same variable; empty = off.
-//! - **Check**: the platform's file, its version against ours (semver, no
-//!   downgrades), the release file for this platform.
-//! - **Verify**: the download's sha512 against the info file, plus, when the
-//!   build has `HYDRA_UPDATE_PUBLIC_KEY`, the info file's Ed25519 signature
-//!   (`<file>.sig`).
+//! - **Feed** (fork: the one the fork uses; the fallback when a release feed
+//!   is configured and fails): the fork's GitHub releases ([`github`]), one
+//!   electron-builder `latest.yml` per release listing every platform's
+//!   package, next to the files it names. `HYDRA_UPDATE_FEED_URL` at build
+//!   time (or in `.env`; unset = `https://github.com/GameOneDev/hydra/releases/latest/download`),
+//!   overridden at run time by the same variable; empty = off.
+//! - **Check**: `latest.yml`'s version against ours (semver, no downgrades;
+//!   early access also GitHub's pre-releases), then this platform's file,
+//!   picked by its name (platform, architecture, kind).
+//! - **Verify**: the download's sha512 against `latest.yml` (the fork signs
+//!   nothing; `HYDRA_UPDATE_PUBLIC_KEY` only applies to a release feed).
 //! - **Download** into `updater/pending` in Hydra's data folder
 //!   (`update-info.json`: a finished download is reused), then **stage**:
 //!   the Windows zip is unpacked into `updater/staged/<version>`; a Linux
@@ -32,6 +31,8 @@
 
 pub mod apply;
 pub mod download;
+// fork: the feed is the fork's GitHub releases, one latest.yml for all
+pub mod github;
 pub mod health;
 pub mod manifest;
 pub mod releases;
@@ -114,18 +115,10 @@ impl Config {
     }
 }
 
-/// This platform's update info file: `latest` plus the platform suffix
-/// electron-builder publishes.
+/// The update info file: fork, one `latest.yml` per release lists every
+/// platform's package ([`github`]).
 pub fn channel_file() -> &'static str {
-    if cfg!(windows) {
-        "latest.yml"
-    } else if cfg!(target_os = "macos") {
-        "latest-mac.yml"
-    } else if cfg!(target_arch = "aarch64") {
-        "latest-linux-arm64.yml"
-    } else {
-        "latest-linux.yml"
-    }
+    github::INFO_FILE
 }
 
 /// How this copy of the app can be updated.
@@ -147,22 +140,10 @@ impl Target {
         !matches!(self, Target::Manual { .. })
     }
 
-    /// The release files this target installs, in order of preference.
+    /// The release files this target installs, in order of preference
+    /// (lowercase extensions). Fork: [`github::kinds`] is the one list.
     pub fn extensions(&self) -> &'static [&'static str] {
-        match self {
-            // a folder update, else an NSIS-style installer
-            Target::Folder { .. } => &["zip", "exe"],
-            Target::AppImage { .. } => &["AppImage"],
-            Target::Manual { .. } => {
-                if cfg!(windows) {
-                    &["zip", "exe"]
-                } else if cfg!(target_os = "macos") {
-                    &["dmg", "zip"]
-                } else {
-                    &["AppImage", "deb", "rpm"]
-                }
-            }
-        }
+        github::kinds(self, github::Platform::current())
     }
 }
 
@@ -244,49 +225,16 @@ pub fn client() -> reqwest::blocking::Client {
         .unwrap_or_else(|_| reqwest::blocking::Client::new())
 }
 
-/// The feed's newer release for this target, if any.
+/// The feed's newer release for this target, if any (stable only; the
+/// app's check, with early access, is [`github::check`]).
 pub fn check(
     client: &reqwest::blocking::Client,
     config: &Config,
     target: &Target,
     current_version: &str,
 ) -> Result<Option<Release>, String> {
-    let feed = config
-        .feed_url
-        .as_deref()
-        .ok_or_else(|| "no update feed configured".to_string())?;
-    let info_url = manifest::resolve(feed, channel_file());
-    let bytes = download::fetch(client, &info_url)?;
-    if let Some(key) = &config.public_key {
-        let signature = download::fetch(client, &format!("{info_url}.sig"))?;
-        verify::check_signature(&bytes, &String::from_utf8_lossy(&signature), key)?;
-    }
-    let text = String::from_utf8(bytes).map_err(|_| "update info is not UTF-8".to_string())?;
-    let info = manifest::parse(&text)?;
-    if !manifest::is_newer(&info.version, current_version) {
-        log::info!(
-            "Update for version {current_version} is not available (latest version: {})",
-            info.version
-        );
-        return Ok(None);
-    }
-    let files = info.file_list();
-    let file = manifest::pick(&files, target.extensions(), cfg!(target_arch = "aarch64"))
-        .cloned()
-        .ok_or_else(|| format!("no release file for this platform in {}", info.version))?;
-    let ext = file
-        .url
-        .rsplit('.')
-        .next()
-        .filter(|e| e.len() <= 8)
-        .unwrap_or("bin");
-    let file_name = manifest::safe_file_name(&file.url, ext);
-    Ok(Some(Release {
-        url: manifest::resolve(feed, &file.url),
-        file,
-        file_name,
-        info,
-    }))
+    // fork: the file is picked by name from the one latest.yml
+    Ok(github::check(client, config, target, current_version, false, &[])?.map(|(r, _)| r))
 }
 
 #[cfg(test)]

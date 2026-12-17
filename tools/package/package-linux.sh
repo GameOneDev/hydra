@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Release build of Hydra for Linux:
-#   Hydra-Neo-<version>-<commit>-x86_64.AppImage   (linuxdeploy)
-#   Hydra-Neo-<version>-<commit>-amd64.deb         (dpkg-deb, dpkg-shlibdeps)
+#   Hydra-<version>-<commit>-linux-x86_64.AppImage   (linuxdeploy)
+#   Hydra-<version>-<commit>-linux-amd64.deb         (dpkg-deb, dpkg-shlibdeps)
+# (fork: --release-name drops the commit; the updater and the release's
+# latest.yml go by the version, platform and architecture in the name,
+# hydra-update's github.rs)
 #
 # Both carry the sidecars beside the executable, where Hydra looks for them
 # (current_exe's folder: usr/bin in the AppImage, /opt/hydra-neo in the deb);
@@ -42,7 +45,7 @@
 #
 # Usage: tools/package/package-linux.sh [--out <dir>] [--target <dir>]
 #          [--skip-build] [--skip-vulkan-layer] [--skip-legendary] [--debug] [--formats appimage,deb]
-#          [--deb-level <0-9>] [--licenses-html <path>]
+#          [--deb-level <0-9>] [--licenses-html <path>] [--release-name]
 #   --debug packages target/debug/hydra (build or not): for checking the
 #   packaging itself, never for sharing.
 set -euo pipefail
@@ -58,6 +61,7 @@ PROFILE=release
 FORMATS=appimage,deb
 DEB_LEVEL=9
 LICENSES_HTML=""
+RELEASE_NAME=0
 LAYER_TARGET=x86_64-unknown-linux-gnu
 LAYER_GLIBC=2.31
 while [ $# -gt 0 ]; do
@@ -69,6 +73,7 @@ while [ $# -gt 0 ]; do
     --skip-legendary) SKIP_LEGENDARY=1; shift ;;
     --debug) PROFILE=debug; shift ;;
     --formats) FORMATS=$2; shift 2 ;;
+    --release-name) RELEASE_NAME=1; shift ;;
     --deb-level)
       [ $# -ge 2 ] || { echo "--deb-level requires a value (0-9)" >&2; exit 2; }
       DEB_LEVEL=$2
@@ -166,7 +171,11 @@ bash "$HERE/check-glibc.sh" "$LAYER" "$LAYER_GLIBC"
 VERSION=$(tr -d '[:space:]' < "$REPO/VERSION")
 [ -n "$VERSION" ] || { echo "no version in $REPO/VERSION" >&2; exit 1; }
 COMMIT=$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || echo local)
-NAME="Hydra-Neo-$VERSION-$COMMIT"
+if [ "$RELEASE_NAME" = 1 ]; then
+  NAME="Hydra-$VERSION-linux"
+else
+  NAME="Hydra-$VERSION-$COMMIT-linux"
+fi
 WORK="$OUT/$NAME"
 rm -rf "$WORK"
 mkdir -p "$WORK"
@@ -363,9 +372,12 @@ if want deb; then
     | sed -n 's/^shlibs:Depends=//p')
   [ -n "$depends" ] || { cat "$WORK/shlibdeps.log" >&2; echo "dpkg-shlibdeps found no Depends" >&2; exit 1; }
   installed_size=$(du -sk --exclude=DEBIAN "$DEB_ROOT" | cut -f1)
+  # a prerelease sorts before its release with ~ (5.0.3~beta.1 < 5.0.3); with
+  # -, dpkg would read beta.1 as a Debian revision, after 5.0.3
+  DEB_VERSION=${VERSION//-/\~}
   cat > "$DEB_ROOT/DEBIAN/control" <<CONTROL
 Package: hydra-neo
-Version: $VERSION
+Version: $DEB_VERSION
 Architecture: amd64
 Maintainer: Los Broxas
 Installed-Size: $installed_size

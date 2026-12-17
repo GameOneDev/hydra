@@ -1,5 +1,5 @@
 # Release build of Hydra for Windows and its portable zip:
-#   Hydra-Neo-<version>-<commit>-windows-x64.zip
+#   Hydra-<version>-<commit>-windows-<arch>.zip (-ReleaseName: no commit)
 #     Hydra\Hydra Neo.exe, the overlay hook DLL and Vulkan layer, the torrent bridge, the FFmpeg/dav1d DLLs,
 #     the Visual C++ runtime, 7-Zip and Legendary (when prepared) beside it. check-dlls.py fails the run
 #     when a program in it needs a DLL that neither the package nor Windows has.
@@ -30,11 +30,23 @@
 # tools/package/prepare-legendary.py downloads and verifies first; -SkipLegendary
 # skips that step and keeps the old behavior (a warning when it is missing).
 #
+# fork: -Arch arm64 packages Windows on Arm (run it on an ARM64 machine, with
+# HYDRA_VCPKG_TRIPLET=arm64-windows FFmpeg): Hydra Neo.exe and its libraries
+# are ARM64, the hook DLLs and the Vulkan layer are x64 (built for
+# x86_64-pc-windows-msvc with a static C runtime) and x86 like the x64
+# package's, since they load into games, which run x64 or x86 under
+# emulation (minhook has no ARM64). 7-Zip and Legendary are the x64 ones.
+# The release names drop the commit (-ReleaseName): the updater and the
+# release's latest.yml go by the version, platform and architecture in the
+# name (hydra-update's github.rs).
+#
 # Usage (from anywhere):
-#   powershell -File tools/package/package-windows.ps1 [-OutDir <dir>] [-TargetDir <dir>] [-SkipBuild] [-SkipAchievementHook32] [-DebugBuild] [-SkipLegendary] [-LicensesHtml <path>]
+#   powershell -File tools/package/package-windows.ps1 [-Arch x64|arm64] [-ReleaseName] [-OutDir <dir>] [-TargetDir <dir>] [-SkipBuild] [-SkipAchievementHook32] [-DebugBuild] [-SkipLegendary] [-LicensesHtml <path>]
 #   -DebugBuild packages target\debug\hydra.exe (build or not): for checking
 #   the packaging itself, never for sharing.
 param(
+  [ValidateSet("x64", "arm64")][string]$Arch = "x64",
+  [switch]$ReleaseName,
   [string]$OutDir = "",
   [string]$TargetDir = "",
   [switch]$SkipBuild,
@@ -71,7 +83,12 @@ $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $homeDir 
 $rustupHome = if ($env:RUSTUP_HOME) { $env:RUSTUP_HOME } else { Join-Path $homeDir ".rustup" }
 
 Set-Location $repo
+# fork: the ARM64 FFmpeg (tools/env-windows.ps1 reads it)
+if ($Arch -eq "arm64" -and -not $env:HYDRA_VCPKG_TRIPLET) { $env:HYDRA_VCPKG_TRIPLET = "arm64-windows" }
 . (Join-Path $repo "tools\env-windows.ps1") *> $null
+# fork: where the DLLs that load into games are built
+$hookTarget = if ($Arch -eq "arm64") { "x86_64-pc-windows-msvc" } else { "" }
+$hookDir = if ($hookTarget) { Join-Path $TargetDir "$hookTarget\$profileDir" } else { Join-Path $TargetDir $profileDir }
 
 if (-not $SkipBuild) {
   # The last matching prefix wins, so the general ones come first.
@@ -105,8 +122,25 @@ if (-not $SkipBuild) {
   # argument '-'")
   $profileArgs = @()
   if (-not $DebugBuild) { $profileArgs += "--release" }
-  & cargo build --locked -p hydra-gpui -p hydra-overlay-hook -p hydra-overlay-vulkan -p hydra-achievement-hook @profileArgs
-  if ($LASTEXITCODE -ne 0) { throw "cargo build failed ($LASTEXITCODE)" }
+  if (-not $hookTarget) {
+    & cargo build --locked -p hydra-gpui -p hydra-overlay-hook -p hydra-overlay-vulkan -p hydra-achievement-hook @profileArgs
+    if ($LASTEXITCODE -ne 0) { throw "cargo build failed ($LASTEXITCODE)" }
+  } else {
+    & cargo build --locked -p hydra-gpui @profileArgs
+    if ($LASTEXITCODE -ne 0) { throw "cargo build failed ($LASTEXITCODE)" }
+    $installedTargets = @(& rustup target list --installed)
+    if ($installedTargets -notcontains $hookTarget) {
+      & rustup target add $hookTarget
+      if ($LASTEXITCODE -ne 0) { throw "rustup target add failed ($LASTEXITCODE)" }
+    }
+    # a static C runtime: the x64 DLLs can't use the ARM64 one beside Hydra
+    $appFlags = $env:CARGO_ENCODED_RUSTFLAGS
+    $env:CARGO_ENCODED_RUSTFLAGS = $appFlags + [char]0x1f + "-Ctarget-feature=+crt-static"
+    & cargo build --locked --target $hookTarget -p hydra-overlay-hook -p hydra-overlay-vulkan -p hydra-achievement-hook @profileArgs
+    $status = $LASTEXITCODE
+    $env:CARGO_ENCODED_RUSTFLAGS = $appFlags
+    if ($status -ne 0) { throw "cargo build ($hookTarget hooks) failed ($status)" }
+  }
   if (-not $SkipAchievementHook32) {
     $installedTargets = @(& rustup target list --installed)
     if ($LASTEXITCODE -ne 0) { throw "rustup target list failed ($LASTEXITCODE)" }
@@ -128,26 +162,26 @@ $version = (Get-Content (Join-Path $repo "VERSION") -Raw).Trim()
 if (-not $version) { throw "no version in VERSION" }
 $commit = (& git -C $repo rev-parse --short HEAD 2>$null)
 $commit = if ($LASTEXITCODE -eq 0 -and $commit) { $commit.Trim() } else { "local" }
-$name = "Hydra-Neo-$version-$commit-windows-x64"
+$name = if ($ReleaseName) { "Hydra-$version-windows-$Arch" } else { "Hydra-$version-$commit-windows-$Arch" }
 $stage = Join-Path $OutDir $name
 $app = Join-Path $stage "Hydra"
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 New-Item -ItemType Directory -Force $app | Out-Null
 
 Copy-Item $exe (Join-Path $app "Hydra Neo.exe")
-$overlayHook = Join-Path $TargetDir "$profileDir\hydra_overlay_hook.dll"
+$overlayHook = Join-Path $hookDir "hydra_overlay_hook.dll"
 if (-not (Test-Path $overlayHook)) { throw "no overlay hook at $overlayHook" }
 Copy-Item $overlayHook $app
-$overlayLayer = Join-Path $TargetDir "$profileDir\hydra_overlay_vulkan.dll"
+$overlayLayer = Join-Path $hookDir "hydra_overlay_vulkan.dll"
 if (-not (Test-Path $overlayLayer)) { throw "no overlay Vulkan layer at $overlayLayer" }
 Copy-Item $overlayLayer $app
-$achievementHook = Join-Path $TargetDir "$profileDir\hydra_achievement_hook.dll"
+$achievementHook = Join-Path $hookDir "hydra_achievement_hook.dll"
 if (-not (Test-Path $achievementHook)) { throw "no achievement hook at $achievementHook" }
 Copy-Item $achievementHook $app
 $achievementHook32 = Join-Path $TargetDir "i686-pc-windows-msvc\$profileDir\hydra_achievement_hook.dll"
 if (-not (Test-Path $achievementHook32)) { throw "no 32-bit achievement hook at $achievementHook32" }
 Copy-Item $achievementHook32 (Join-Path $app "hydra_achievement_hook32.dll")
-Copy-Item (Join-Path $repo "crates\hydra-torrent\bridge\prebuilt\x64-windows-static\bin\hydra_torrent_bridge.dll") $app
+Copy-Item (Join-Path $repo "crates\hydra-torrent\bridge\prebuilt\$Arch-windows-static\bin\hydra_torrent_bridge.dll") $app
 # FFmpeg, dav1d and what they link (vcpkg's runtime DLLs) are copied below,
 # with their licenses
 # The Visual C++ runtime, app-local: Windows doesn't have it until something
@@ -155,11 +189,12 @@ Copy-Item (Join-Path $repo "crates\hydra-torrent\bridge\prebuilt\x64-windows-sta
 # wouldn't start: "MSVCP140.dll was not found"). From the newest Visual
 # Studio, not System32: C++ built with a newer toolset than its runtime can crash.
 $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
-$vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-if (-not $vs) { throw "no Visual Studio with the C++ x64 tools (vswhere)" }
+$vcTools = if ($Arch -eq "arm64") { "Microsoft.VisualStudio.Component.VC.Tools.ARM64" } else { "Microsoft.VisualStudio.Component.VC.Tools.x86.x64" }
+$vs = & $vswhere -latest -products * -requires $vcTools -property installationPath
+if (-not $vs) { throw "no Visual Studio with the C++ $Arch tools (vswhere)" }
 $redistVersion = (Get-Content -Raw (Join-Path $vs "VC\Auxiliary\Build\Microsoft.VCRedistVersion.default.txt")).Trim()
-$crt = Get-ChildItem -Directory (Join-Path $vs "VC\Redist\MSVC\$redistVersion\x64") -Filter "Microsoft.VC*.CRT" | Select-Object -First 1
-if (-not $crt) { throw "no Visual C++ runtime in $vs\VC\Redist\MSVC\$redistVersion\x64" }
+$crt = Get-ChildItem -Directory (Join-Path $vs "VC\Redist\MSVC\$redistVersion\$Arch") -Filter "Microsoft.VC*.CRT" | Select-Object -First 1
+if (-not $crt) { throw "no Visual C++ runtime in $vs\VC\Redist\MSVC\$redistVersion\$Arch" }
 foreach ($dll in "msvcp140", "vcruntime140", "vcruntime140_1") { Copy-Item (Join-Path $crt.FullName "$dll.dll") $app }
 "Visual C++ runtime {0} from {1}" -f $redistVersion, $crt.FullName
 Copy-Item (Join-Path $repo "binaries\7z.exe"), (Join-Path $repo "binaries\7z.dll") $app
@@ -175,7 +210,7 @@ Copy-Item (Join-Path $repo "binaries\7-Zip-NOTICE.txt"), (Join-Path $repo "binar
 # UnRAR, compiled into the executable (hydra-archive's rar feature)
 Copy-Item (Join-Path $repo "crates\hydra-archive\LICENSE-UNRAR") $licenses
 # the torrent bridge's libraries
-Copy-Item (Join-Path $repo "crates\hydra-torrent\bridge\prebuilt\x64-windows-static\THIRD_PARTY_NOTICES.txt") (Join-Path $licenses "torrent-bridge-THIRD_PARTY_NOTICES.txt")
+Copy-Item (Join-Path $repo "crates\hydra-torrent\bridge\prebuilt\$Arch-windows-static\THIRD_PARTY_NOTICES.txt") (Join-Path $licenses "torrent-bridge-THIRD_PARTY_NOTICES.txt")
 # the fonts embedded in the executable (SIL Open Font License)
 Copy-Item (Join-Path $repo "crates\hydra-gpui\assets\fonts\OFL.txt") (Join-Path $licenses "OFL-NotoSans.txt")
 Copy-Item (Join-Path $repo "crates\hydra-gpui\assets\fonts\OFL-SpaceGrotesk.txt") $licenses

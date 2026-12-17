@@ -2,8 +2,10 @@
 //! the download when the app can install itself, the "update ready" OS and
 //! local notifications once per run, the restart that installs the update,
 //! and the install on quit. The title bar's update indicator is
-//! `update_indicator.rs`. The feeds, the rollout, the verified download,
-//! staging, the install and the rollback are `hydra-update`; this side adds
+//! `update_indicator.rs`. The feeds (fork: the GitHub releases' latest.yml;
+//! a configured release feed's rollout only applies to that feed), the
+//! verified download, staging, the install and the rollback are
+//! `hydra-update`; this side adds
 //! the preferences ("Get updates early", "Send anonymous update reports"),
 //! the confirmation that the new build runs, and the reports to hydra-api.
 //!
@@ -403,8 +405,9 @@ pub fn check(_cx: &mut App) {
         .ok();
 }
 
-/// "Get updates early": prereleases, and stable releases before the
-/// rollout reaches this install.
+/// "Get updates early": fork, GitHub pre-releases (and any newer release
+/// GitHub doesn't mark "Latest") as well as the stable one; the GitHub feed
+/// has no rollout (a configured release feed's rollout still applies there).
 pub const EARLY_ACCESS_PREF: &str = "updateEarlyAccess";
 /// "Send anonymous update reports" off.
 pub const REPORTS_OFF_PREF: &str = "disableUpdateReports";
@@ -414,8 +417,8 @@ fn reports_enabled() -> bool {
 }
 
 /// The release this install should take, with the page a manual install
-/// opens: hydra-api's release feed first, the latest.yml feed when that
-/// fails.
+/// opens: a configured release feed first (fork: none by default), the
+/// GitHub releases' latest.yml otherwise or when that fails.
 fn find_release(
     client: &reqwest::blocking::Client,
     config: &Config,
@@ -482,22 +485,9 @@ fn find_release(
         Some(Err(e)) => return Err(e),
         None => {}
     }
-    let page = config.releases_page();
+    // fork: the GitHub releases' latest.yml; early access adds pre-releases
     let refused = hydra_update::health::refused(dir);
-    Ok(hydra_update::check(client, config, target, current)?
-        .filter(|r| {
-            let rolled_back = refused.iter().any(|v| {
-                hydra_update::manifest::version(v) == hydra_update::manifest::version(r.version())
-            });
-            if rolled_back {
-                log::info!(
-                    "Version {} is not offered: rolled back on this install",
-                    r.version()
-                );
-            }
-            !rolled_back
-        })
-        .map(|r| (r, page)))
+    hydra_update::github::check(client, config, target, current, early_access, &refused)
 }
 
 fn run(config: Config, early_access: bool, dir: PathBuf, current: String) {

@@ -21,6 +21,23 @@ const KEYS: &[&str] = &[
     "HYDRA_UPDATE_HEALTH_URL",
 ];
 
+/// fork: the feed when neither the environment nor `.env` names one (an
+/// empty value still turns the updater off): the fork's GitHub releases.
+const DEFAULT_FEED: (&str, &str) = (
+    "HYDRA_UPDATE_FEED_URL",
+    "https://github.com/GameOneDev/hydra/releases/latest/download",
+);
+
 fn main() {
-    emit_build_env(Path::new(env!("CARGO_MANIFEST_DIR")), KEYS);
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let (key, default) = DEFAULT_FEED;
+    let dotenv = std::fs::read_to_string(manifest.join("../../.env")).unwrap_or_default();
+    let in_dotenv = dotenv
+        .lines()
+        .any(|line| line.split_once('=').is_some_and(|(k, _)| k.trim() == key));
+    if std::env::var_os(key).is_none() && !in_dotenv {
+        // SAFETY: the build script is single-threaded
+        unsafe { std::env::set_var(key, default) };
+    }
+    emit_build_env(manifest, KEYS);
 }

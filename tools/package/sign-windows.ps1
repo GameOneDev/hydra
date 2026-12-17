@@ -27,9 +27,10 @@
 #     puts it in place, fails if anything in the package is still unsigned,
 #     and writes the zip again where it was.
 #
-# The cache is the builds bucket (BUCKET, S3_ENDPOINT and the AWS_* keys, as
-# in release.yml's publish job); -LocalCache <dir> uses a folder instead, to
-# try the script on a machine.
+# The cache is the builds bucket (BUCKET, S3_ENDPOINT and the AWS_* keys);
+# -LocalCache <dir> uses a folder instead. Fork: release.yml passes
+# -LocalCache with a folder kept in GitHub's Actions cache, and signs the
+# x64 and ARM64 zips.
 param(
   [Parameter(Mandatory, Position = 0)][ValidateSet("prepare", "finish")][string]$Phase,
   [Parameter(Mandatory)][string]$Zip,

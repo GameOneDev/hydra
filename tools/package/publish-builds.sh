@@ -78,9 +78,11 @@ fields, version = [], None
 for line in open(sys.argv[1], encoding="utf-8"):
     name, url = line.rstrip("\n").split("\t")
     label = next((v for k, v in labels.items() if name.endswith(k)), name)
+    if "-macos-" in name:
+        label = "macOS"
     fields.append({"name": f"⬇️ {label}", "value": f"[{name}]({url})"})
-    # Hydra-Neo-<version>-<commit>-...
-    match = re.match(r"Hydra-Neo-([^-]+)-", name)
+    # Hydra-<version>[-<commit>]-<platform>-... (a version may have a -beta.1)
+    match = re.match(r"Hydra-(?:Neo-)?(.+?)-(?:[0-9a-f]{7,}-)?(?:windows|linux|macos)-", name)
     version = version or (match and match.group(1))
 commit = (os.environ.get("COMMIT") or "")[:9]
 print(json.dumps({
