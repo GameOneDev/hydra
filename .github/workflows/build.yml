@@ -754,6 +754,17 @@ jobs:
           export PKG_CONFIG_PATH="$prefix/opt/ffmpeg/lib/pkgconfig:$prefix/opt/dav1d/lib/pkgconfig"
           modules=(libavcodec libavformat libavfilter libavdevice libswscale libswresample libavutil dav1d)
 
+          # FFmpeg is usable: pkg-config finds it, and every library its
+          # dylibs load from Homebrew is there (what dylibbundler copies)
+          usable() {
+            pkg-config --modversion "${modules[@]}" || return 1
+            local missing
+            missing=$(otool -L "$prefix"/opt/ffmpeg/lib/*.dylib "$prefix"/opt/dav1d/lib/*.dylib |
+              awk -v p="$prefix/" '/^\t/ && index($1, p) == 1 { print $1 }' | sort -u |
+              while read -r lib; do [ -e "$lib" ] || echo "$lib"; done)
+            [ -z "$missing" ] || { echo "missing: $missing"; return 1; }
+          }
+
           # a cache hit: put the kegs back where the install left them, with
           # their opt links (the dylibs name each other by those paths)
           if [ "$CACHED" = true ]; then
@@ -761,10 +772,14 @@ jobs:
             while read -r name version; do
               ln -sfn "../Cellar/$name/$version" "$prefix/opt/$name"
             done < "$KEGS/kegs.txt"
-            if pkg-config --modversion "${modules[@]}"; then
+            if usable; then
               exit 0
             fi
-            echo "::warning::the cached Homebrew kegs don't give FFmpeg: installing it"
+            # take them out again, or brew would count them as installed
+            echo "::warning::the cached Homebrew kegs don't give a usable FFmpeg: installing it"
+            while read -r name version; do
+              rm -rf "${prefix:?}/Cellar/$name/$version"
+            done < "$KEGS/kegs.txt"
           fi
 
           printf '%s\n' "$prefix"/Cellar/*/* | sort > "$RUNNER_TEMP/kegs-before.txt"
@@ -776,14 +791,15 @@ jobs:
             done
             brew install ffmpeg dav1d pkgconf
           }
-          pkg-config --modversion "${modules[@]}"
+          usable
 
           # Intel: keep the kegs this install added that FFmpeg and dav1d need
           # at run time (not cmake, Python or meson, which only built them)
           if [ "$INTEL" = true ]; then
             mkdir -p "$KEGS"
             : > "$KEGS/kegs.txt"
-            for name in ffmpeg dav1d $(brew deps --union ffmpeg dav1d); do
+            deps=$(brew deps --union ffmpeg dav1d)
+            for name in ffmpeg dav1d $deps; do
               keg=$(cd "$prefix/opt/$name" 2>/dev/null && pwd -P) || continue
               if ! grep -qxF "$keg" "$RUNNER_TEMP/kegs-before.txt"; then
                 echo "$name $(basename "$keg")" >> "$KEGS/kegs.txt"
