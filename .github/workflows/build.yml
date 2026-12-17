@@ -724,18 +724,84 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
+      # Intel runners get no Homebrew bottles (Tier 3), so FFmpeg and what it
+      # needs (cmake, Python, x265, ...) build from source: 80-105 minutes.
+      # The kegs that install adds are cached per runner image, as the Windows
+      # job caches vcpkg's FFmpeg (fork). Bump v1 to throw the cache away.
+      - name: Homebrew cache key (macOS Intel)
+        id: brew-key
+        if: runner.os == 'macOS' && runner.arch == 'X64'
+        run: echo "key=neo-brew-ffmpeg-v1-$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the Homebrew kegs (macOS Intel)
+        id: brew-cache
+        if: steps.brew-key.outputs.key
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/brew-kegs
+          key: ${{ steps.brew-key.outputs.key }}
+
       - name: Install FFmpeg and dav1d (Homebrew)
         if: runner.os == 'macOS'
-        # Intel runners build these from source (Homebrew Tier 3), and a
-        # dependency's link can collide with a file the image already has
-        # (python@3.15's idle3.15): link over it and try once more (fork)
+        env:
+          KEGS: ${{ runner.temp }}/brew-kegs
+          CACHED: ${{ steps.brew-cache.outputs.cache-hit }}
+          INTEL: ${{ runner.arch == 'X64' }}
         run: |
+          prefix=$(brew --prefix)
+          # the Build step finds FFmpeg through these, on either path below
+          echo "PKG_CONFIG_PATH=$prefix/opt/ffmpeg/lib/pkgconfig:$prefix/opt/dav1d/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" >> "$GITHUB_ENV"
+          export PKG_CONFIG_PATH="$prefix/opt/ffmpeg/lib/pkgconfig:$prefix/opt/dav1d/lib/pkgconfig"
+          modules=(libavcodec libavformat libavfilter libavdevice libswscale libswresample libavutil dav1d)
+
+          # a cache hit: put the kegs back where the install left them, with
+          # their opt links (the dylibs name each other by those paths)
+          if [ "$CACHED" = true ]; then
+            tar -xf "$KEGS/kegs.tar" -C "$prefix/Cellar"
+            while read -r name version; do
+              ln -sfn "../Cellar/$name/$version" "$prefix/opt/$name"
+            done < "$KEGS/kegs.txt"
+            if pkg-config --modversion "${modules[@]}"; then
+              exit 0
+            fi
+            echo "::warning::the cached Homebrew kegs don't give FFmpeg: installing it"
+          fi
+
+          printf '%s\n' "$prefix"/Cellar/*/* | sort > "$RUNNER_TEMP/kegs-before.txt"
+          # a dependency's link can collide with a file the image already has
+          # (python@3.15's idle3.15): link over it and try once more
           brew install ffmpeg dav1d pkgconf || {
             for formula in $(brew list --formula); do
               brew link --overwrite "$formula" >/dev/null 2>&1 || true
             done
             brew install ffmpeg dav1d pkgconf
           }
+          pkg-config --modversion "${modules[@]}"
+
+          # Intel: keep the kegs this install added that FFmpeg and dav1d need
+          # at run time (not cmake, Python or meson, which only built them)
+          if [ "$INTEL" = true ]; then
+            mkdir -p "$KEGS"
+            : > "$KEGS/kegs.txt"
+            for name in ffmpeg dav1d $(brew deps --union ffmpeg dav1d); do
+              keg=$(cd "$prefix/opt/$name" 2>/dev/null && pwd -P) || continue
+              if ! grep -qxF "$keg" "$RUNNER_TEMP/kegs-before.txt"; then
+                echo "$name $(basename "$keg")" >> "$KEGS/kegs.txt"
+              fi
+            done
+            sort -u -o "$KEGS/kegs.txt" "$KEGS/kegs.txt"
+            awk '{ print $1 "/" $2 }' "$KEGS/kegs.txt" | tar -cf "$KEGS/kegs.tar" -C "$prefix/Cellar" -T -
+            echo "Caching $(wc -l < "$KEGS/kegs.txt") kegs ($(du -sh "$KEGS/kegs.tar" | cut -f1)):"
+            cat "$KEGS/kegs.txt"
+          fi
+
+      # saved right after the install, so a later failure doesn't lose it
+      - name: Save the Homebrew kegs (macOS Intel)
+        if: steps.brew-key.outputs.key && steps.brew-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/brew-kegs
+          key: ${{ steps.brew-key.outputs.key }}
 
       # libclang for FFmpeg's bindgen, native ARM64 (an x64 LLVM can't load
       # into an ARM64 build script)
@@ -774,7 +840,13 @@ jobs:
       - name: Build
         if: runner.os == 'macOS'
         shell: bash
-        run: cargo build --locked --release -p hydra-gpui
+        # an empty .env (the workflow's env holds the build settings, and wins
+        # over it): with none, the build scripts that read one count it as
+        # changed on every run, so tools/bundle.sh's cargo build below would
+        # compile Hydra again (13-19 minutes) (fork)
+        run: |
+          touch .env
+          cargo build --locked --release -p hydra-gpui
 
       # writes licenses/THIRD-PARTY-RUST.html into the package (as the x64
       # job); the x64 build runs emulated on Windows on Arm
