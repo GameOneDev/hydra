@@ -8,6 +8,15 @@ of it a self-hosted server has to answer.
 
 Read-only: it only reads git objects, so it can run before anything is merged.
 
+Hydra 5 (Rust) note: this still parses the 4.x Electron sources
+(`HydraApi.get(..)` in TypeScript, `resolveInstance`). From v5 on, the calls
+are Rust (`api.get/post/put/patch/delete("..")` in `crates/*`), the routing
+table is `crates/hydra-core/src/self_hosted/router.rs` (`rule`), and the
+subscription readers to check are listed in
+`crates/hydra-core/src/self_hosted/subscription_gates.rs`. Until the parser
+is rewritten (Step 6 in reference/v5-port-status.md), run it only on 4.x
+ranges; for a v5 release, grep those three places by hand.
+
 The launcher decides per request whether official Hydra or the self-hosted
 server answers it (`HydraApi.resolveInstance`). This reads that decision out of
 the fork's own routing tables at --routing-rev and applies it to every endpoint

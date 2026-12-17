@@ -1,264 +1,468 @@
-name: Release
+name: Release (Hydra)
 
-env:
-  RELEASE_ARTIFACT_RETENTION_DAYS: 7
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+# Fork (GameOneDev/hydra): ships the version in VERSION as a GitHub release
+# of this repository, which is what Hydra's updater reads (hydra-update's
+# github.rs):
+#
+#   build          the shipping packages of every platform (build.yml with
+#                  full-release; its macos and windows-arm64 jobs must pass here)
+#   sign-windows   code-signs the two Windows zips (skipped in a dry run, and
+#                  with a warning when the eSigner secrets aren't set)
+#   assemble       builds the Windows setups from the (signed) zips
+#                  (tools/package/build-installer.sh, NSIS) and writes the
+#                  update info files (tools/release/update_info.py)
+#   publish        creates the release v<version> with all of it (not in a
+#                  dry run)
+#
+# Release files, for <version> (5.0.3, or 5.0.3-beta.1 on the beta channel):
+#   Hydra-<version>-windows-x64-portable.zip, -windows-x64-setup.exe,
+#   Hydra-<version>-windows-arm64-portable.zip, -windows-arm64-setup.exe,
+#   Hydra-<version>-linux-x86_64.AppImage, -linux-amd64.deb, -linux-x86_64.rpm,
+#   Hydra-<version>-macos-arm64.zip, -macos-x64.zip,
+#   latest.yml        every file above (electron-builder's format, sha512).
+#                     Hydra picks its own file by name; Electron Hydra (v4)
+#                     on Windows x64 runs the first .exe in it, the x64 setup
+#   latest-arm64.yml, latest-linux.yml, latest-mac.yml
+#                     what Electron Hydra reads on Windows ARM64, Linux and
+#                     macOS: stable releases only, each behind its checkbox
+#
+# With the v4-cleanup checkbox (default on, beta and stable alike) Windows
+# Hydra is built with HYDRA_ELECTRON_CLEANUP=1 (build.yml), so it removes
+# the Electron app it replaces (electron_cleanup.rs); per-commit builds
+# never do.
+#
+# Channels: stable is the release GitHub marks "Latest" (the one Electron
+# Hydra and every Hydra install read); beta is a GitHub pre-release, never
+# "Latest", which only "Get updates early" installs take. Releases aren't
+# signed: the updater checks the sha512 in latest.yml.
+#
+# Dry run: everything but the release itself, from any branch. The release's
+# files stay as this run's artifacts (hydra-release-*, kept two days).
+#
+# Releases ship from main only. The sign-windows and publish jobs run in the
+# "release" environment: its protection rules (required reviewers, main only)
+# are set in the repository's settings, and secrets stored there reach only
+# those two jobs. Each secret is set on the steps that use it, not on the
+# whole job.
 
 on:
   workflow_dispatch:
     inputs:
-      tag:
-        description: "Release tag, must match package.json version (e.g. v4.0.5). Leave empty to only build, without creating a release."
+      channel:
+        description: "stable, or beta (a prerelease version like 5.0.3-beta.1, for Get updates early)"
+        type: choice
+        options: [stable, beta]
+        default: stable
+      summary:
+        description: "Release notes (optional)"
         required: false
-        type: string
+      v4-windows-arm64:
+        description: "Stable: write latest-arm64.yml (Electron Hydra on Windows ARM64 updates to this)"
+        type: boolean
+        default: true
+      v4-linux:
+        description: "Stable: write latest-linux.yml (Electron Hydra on Linux updates to this: AppImage, deb or rpm)"
+        type: boolean
+        default: true
+      v4-mac:
+        description: "Stable: write latest-mac.yml (Electron Hydra on macOS offers this)"
+        type: boolean
+        default: true
+      v4-cleanup:
+        description: "Windows Hydra removes the Electron app (v4) it replaces, a minute after it starts (its data stays)"
+        type: boolean
+        default: true
+      dry-run:
+        description: "Dry run: build everything, keep the files as artifacts, release nothing (any branch)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: hydra-release
+  cancel-in-progress: false
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  # Same gate as the Build workflow: the Linux packages ship this supervisor,
-  # so a release waits for its checks and its run under Wine.
-  epic-prerequisite-supervisor:
-    strategy:
-      matrix:
-        os: [windows-2022, ubuntu-latest]
-      fail-fast: false
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22.21.0
-      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
-      - name: Install Linux supervisor toolchain
-        if: runner.os == 'Linux'
-        run: |
-          rustup target add x86_64-pc-windows-gnu
-          sudo apt-get update
-          sudo apt-get install -y gcc-mingw-w64-x86-64 wine64 msitools wixl xvfb
-      - name: Check and test supervisor source
-        run: |
-          cargo fmt --manifest-path native/epic-prerequisite-runner/Cargo.toml -- --check
-          cargo test --locked --manifest-path native/epic-prerequisite-runner/Cargo.toml
-          node --test scripts/epic-prerequisite-runner.test.mjs
-      - name: Test PE supervisor through Wine
-        if: runner.os == 'Linux'
-        run: xvfb-run -a node scripts/test-epic-prerequisite-wine.cjs
-
-  build:
-    needs: epic-prerequisite-supervisor
-    strategy:
-      matrix:
-        include:
-          - os: windows-2022
-            build-script: build:win
-            artifact-suffix: windows
-          - os: windows-11-arm
-            build-script: build:win-arm64
-            artifact-suffix: windows-arm64
-          - os: ubuntu-latest
-            build-script: build:linux
-            artifact-suffix: linux
-          # macOS arm64 (Apple Silicon)
-          - os: macos-latest
-            build-script: build:mac
-            artifact-suffix: macos
-          # macOS x64 (Intel)
-          - os: macos-15-intel
-            build-script: build:mac
-            artifact-suffix: macos-intel
-      fail-fast: false
-
-    runs-on: ${{ matrix.os }}
+  check:
+    name: Check the version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     env:
-      NODE_OPTIONS: --max-old-space-size=4096
-
+      GH_TOKEN: ${{ github.token }}
+      CHANNEL: ${{ inputs.channel }}
+      DRY_RUN: ${{ inputs.dry-run }}
     steps:
       - name: Check out Git repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Verify tag matches package.json version
-        if: inputs.tag != ''
-        run: node -e "const v = 'v' + require('./package.json').version; const tag = '${{ inputs.tag }}'; if (tag !== v) { console.error('Tag ' + tag + ' does not match package.json version ' + v + '.'); process.exit(1); }"
-
-      - name: Install Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22.21.0
-          cache: "yarn"
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Prepare native caches
-        id: native-cache
-        shell: pwsh
+      - name: Read and check the version
+        id: version
         run: |
-          $cacheDir = Join-Path $env:RUNNER_TEMP "hydra-vcpkg-archives"
-          New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
-          "VCPKG_DEFAULT_BINARY_CACHE=$cacheDir" >> $env:GITHUB_ENV
-          $arch = $env:RUNNER_ARCH.ToLowerInvariant()
-          $platform = if ($env:RUNNER_OS -eq "Windows") { "windows-static" } else { "linux" }
-          $image = "$env:ImageOS-$env:ImageVersion"
-          "image=$image" >> $env:GITHUB_OUTPUT
-          "prefix=v1-vcpkg-$env:RUNNER_OS-$image-$arch-$arch-$platform" >> $env:GITHUB_OUTPUT
-
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          workspaces: native/hydra-native -> target
-          shared-key: native-${{ runner.os }}-${{ runner.arch }}-${{ steps.native-cache.outputs.image }}
-          cache-bin: false
-
-      # A current committed bridge needs no vcpkg packages at all.
-      - name: Check prebuilt torrent bridge
-        id: torrent-bridge
-        run: node scripts/torrent-bridge-prebuilt.cjs check
-
-      # vcpkg checks each package ABI, including the compiler and build flags.
-      # Keep fallback restores within the same runner image and target triplet.
-      - name: Restore vcpkg binary packages
-        if: steps.torrent-bridge.outputs.current != 'true'
-        id: vcpkg-cache
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
-          key: ${{ steps.native-cache.outputs.prefix }}-${{ hashFiles('native/torrent-bridge/**/vcpkg*.json', 'native/torrent-bridge/**/triplets/**') }}
-          restore-keys: |
-            ${{ steps.native-cache.outputs.prefix }}-
-
-      # Linux packages bundle a Windows Epic prerequisite supervisor that is
-      # cross-compiled during beforePack.
-      - name: Install Linux native build prerequisites
-        if: runner.os == 'Linux'
-        run: |
-          rustup target add x86_64-pc-windows-gnu
-          sudo apt-get update && sudo apt-get install -y build-essential cmake ninja-build pkg-config curl zip unzip tar autoconf automake libtool gcc-mingw-w64-x86-64
-
-      # The windows-11-arm image now ships only Visual Studio 2026, which the
-      # node-gyp used by yarn (11.x) and by @electron/rebuild (10.x) cannot
-      # detect. Install the VS 2022 C++ tools and pin every native build to them.
-      - name: Install Visual Studio 2022 C++ build tools
-        if: matrix.os == 'windows-11-arm'
-        shell: pwsh
-        run: |
-          $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
-          $components = @(
-            "Microsoft.VisualStudio.Component.VC.Tools.ARM64",
-            "Microsoft.VisualStudio.Component.VC.Tools.x86.x64"
-          )
-          function Find-BuildTools {
-            & $vswhere -products "*" -version "[17.0,18.0)" -requires $components -latest -property installationPath
+          # stops the run, or only warns in a dry run
+          refuse() {
+            if [ "$DRY_RUN" = true ]; then
+              echo "::warning::$1 (a dry run goes on)"
+            else
+              echo "::error::$1"
+              exit 1
+            fi
           }
-          $installPath = Find-BuildTools
-          if (-not $installPath) {
-            $bootstrapper = Join-Path $env:RUNNER_TEMP "vs_buildtools.exe"
-            Invoke-WebRequest -Uri "https://aka.ms/vs/17/release/vs_buildtools.exe" -OutFile $bootstrapper
-            $arguments = @(
-              "--quiet", "--wait", "--norestart", "--nocache",
-              "--add", "Microsoft.VisualStudio.Workload.VCTools",
-              "--add", "Microsoft.VisualStudio.Component.Windows11SDK.26100"
-            ) + ($components | ForEach-Object { "--add", $_ })
-            $setup = Start-Process -FilePath $bootstrapper -ArgumentList $arguments -Wait -PassThru
-            if ($setup.ExitCode -notin 0, 3010) {
-              throw "Visual Studio 2022 Build Tools setup exited with code $($setup.ExitCode)"
-            }
-            $installPath = Find-BuildTools
-          }
-          if (-not $installPath) {
-            throw "Visual Studio 2022 C++ build tools were not found after setup"
-          }
-          "npm_config_msvs_version=2022" >> $env:GITHUB_ENV
-          "CMAKE_GENERATOR=Visual Studio 17 2022" >> $env:GITHUB_ENV
-          "VCPKG_VISUAL_STUDIO_PATH=$installPath" >> $env:GITHUB_ENV
-
-      - name: Install dependencies
-        run: yarn --frozen-lockfile
-
-      # Save before packaging so later failures do not discard compiled dependencies.
-      - name: Save vcpkg binary packages
-        if: steps.torrent-bridge.outputs.current != 'true' && steps.vcpkg-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
-          key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
-
-      - name: Build
-        run: yarn ${{ matrix.build-script }}
-        env:
-          MAIN_VITE_API_URL: ${{ vars.MAIN_VITE_API_URL }}
-          MAIN_VITE_AUTH_URL: ${{ vars.MAIN_VITE_AUTH_URL }}
-          MAIN_VITE_CHECKOUT_URL: ${{ vars.MAIN_VITE_CHECKOUT_URL }}
-          MAIN_VITE_NIMBUS_API_URL: ${{ vars.MAIN_VITE_NIMBUS_API_URL }}
-          RENDERER_VITE_EXTERNAL_RESOURCES_URL: ${{ vars.EXTERNAL_RESOURCES_URL }}
-          MAIN_VITE_EXTERNAL_RESOURCES_URL: ${{ vars.EXTERNAL_RESOURCES_URL }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
-          RENDERER_VITE_SENTRY_DSN: ${{ vars.SENTRY_DSN }}
-          RENDERER_VITE_REAL_DEBRID_REFERRAL_ID: ${{ vars.RENDERER_VITE_REAL_DEBRID_REFERRAL_ID }}
-          RENDERER_VITE_TORBOX_REFERRAL_CODE: ${{ vars.RENDERER_VITE_TORBOX_REFERRAL_CODE }}
-          MAIN_VITE_LAUNCHER_SUBDOMAIN: ${{ vars.MAIN_VITE_LAUNCHER_SUBDOMAIN }}
-          # No Apple Developer certificate: skip codesign discovery
-          # (electron-builder ad-hoc signs the app instead)
-          CSC_IDENTITY_AUTO_DISCOVERY: "false"
-
-      - name: Rename builder debug file per platform
-        shell: bash
-        run: |
-          if [[ -f dist/builder-debug.yml ]]; then
-            cp dist/builder-debug.yml dist/builder-debug-${{ matrix.artifact-suffix }}.yml
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            refuse "releases ship from main, not $GITHUB_REF"
+          fi
+          version=$(tr -d '[:space:]' < VERSION)
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::no semver version in VERSION ($version)"
+            exit 1
+          fi
+          if [ "$CHANNEL" = beta ] && [[ "$version" != *-* ]]; then
+            echo "::error::a beta release needs a prerelease version (like $version-beta.1)"
+            exit 1
+          fi
+          if [ "$CHANNEL" = stable ] && [[ "$version" == *-* ]]; then
+            echo "::error::$version is a prerelease version: release it on the beta channel"
+            exit 1
+          fi
+          # only a 404 says the tag is free
+          if out=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$version" 2>&1); then
+            refuse "v$version is already released: bump the version in VERSION"
+          elif ! grep -q "HTTP 404" <<< "$out"; then
+            echo "::error::couldn't check whether v$version is released: $out"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ "$DRY_RUN" = true ]; then
+            echo "Dry run of $version on $CHANNEL"
+          else
+            echo "Releasing $version on $CHANNEL"
           fi
 
-      - name: Create artifact
-        uses: actions/upload-artifact@v4
+  build:
+    name: Build
+    needs: check
+    uses: ./.github/workflows/build.yml
+    with:
+      full-release: true
+      electron-cleanup: ${{ inputs.v4-cleanup }}
+    secrets: inherit
+    # build.yml's jobs ask for these (its changes job: pull-requests)
+    permissions:
+      contents: read
+      actions: write
+      pull-requests: read
+
+  # Code-signs every program and library in each Windows zip that isn't
+  # signed already or a public file (tools/package/sign-windows.ps1), and
+  # replaces the zip's artifact with the signed one. The setups are built
+  # from these zips afterwards (assemble), so they install signed files; the
+  # setup programs themselves aren't signed.
+  #
+  # Signed copies of files signed for an earlier release come from the
+  # signing cache, a folder kept in GitHub's Actions cache per architecture
+  # (each run saves a new entry; GitHub drops entries unused for a week, and
+  # then the files are signed again). A rerun finds the files signed and
+  # signs nothing.
+  #
+  # The eSigner secrets (ES_USERNAME, ES_PASSWORD, ES_CREDENTIAL_ID,
+  # ES_TOTP_SECRET) live in the release environment, which only main can
+  # deploy to. Without any of them the job signs nothing and the zips ship
+  # unsigned, with a warning; with only some of them it fails. Where the
+  # environment has required reviewers, the run waits for an approval here
+  # and again at publish. A dry run skips signing (it would spend signings).
+  sign-windows:
+    name: Sign the Windows ${{ matrix.arch }} zip
+    needs: [check, build]
+    if: ${{ !inputs.dry-run }}
+    runs-on: windows-2025
+    timeout-minutes: 30
+    environment: release
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: true
+      # one eSigner session at a time (one TOTP secret)
+      max-parallel: 1
+      matrix:
+        arch: [x64, arm64]
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      SIGNING_CACHE: ${{ github.workspace }}\signing-cache
+    steps:
+      - name: Check the signing settings
+        id: settings
+        env:
+          ES_USERNAME: ${{ secrets.ES_USERNAME }}
+          ES_PASSWORD: ${{ secrets.ES_PASSWORD }}
+          ES_CREDENTIAL_ID: ${{ secrets.ES_CREDENTIAL_ID }}
+          ES_TOTP_SECRET: ${{ secrets.ES_TOTP_SECRET }}
+        run: |
+          $names = "ES_USERNAME", "ES_PASSWORD", "ES_CREDENTIAL_ID", "ES_TOTP_SECRET"
+          $missing = @($names | Where-Object { -not [Environment]::GetEnvironmentVariable($_) })
+          if ($missing.Count -eq $names.Count) {
+            "::warning::the release environment has no eSigner secrets: the Windows ${{ matrix.arch }} zip and setup ship unsigned"
+            Add-Content -Encoding utf8 $env:GITHUB_OUTPUT "sign=false"
+          } elseif ($missing) {
+            throw "missing from the release environment: $($missing -join ', ')"
+          } else {
+            Add-Content -Encoding utf8 $env:GITHUB_OUTPUT "sign=true"
+          }
+
+      - name: Check out Git repository
+        if: steps.settings.outputs.sign == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          name: Build-${{ matrix.os }}
-          retention-days: ${{ env.RELEASE_ARTIFACT_RETENTION_DAYS }}
-          path: |
-            dist/*-portable*.exe
-            dist/*-setup*.exe
-            dist/*.zip
-            dist/*.dmg
-            dist/*.AppImage
-            dist/*.snap
-            dist/*.deb
-            dist/*.rpm
-            dist/*.tar.gz
-            dist/*.yml
-            dist/*.blockmap
-            !dist/builder-debug.yml
+          persist-credentials: false
 
-  release:
-    if: inputs.tag != ''
-    needs: build
-    runs-on: ubuntu-latest
+      - name: Restore the signing cache
+        if: steps.settings.outputs.sign == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.SIGNING_CACHE }}
+          key: windows-signing-${{ matrix.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            windows-signing-${{ matrix.arch }}-
 
+      - name: Download the Windows zip
+        if: steps.settings.outputs.sign == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: hydra-release-windows-${{ matrix.arch }}
+          path: ${{ runner.temp }}/windows
+
+      - name: Test the signed-copy check
+        if: steps.settings.outputs.sign == 'true'
+        run: python -I tools/package/test_signed_copy.py
+
+      - name: Pick the files to sign
+        id: prepare
+        if: steps.settings.outputs.sign == 'true'
+        run: |
+          $zip = @(Get-ChildItem "$env:RUNNER_TEMP/windows/*.zip")
+          if ($zip.Count -ne 1) { throw "expected one Windows zip, found $($zip.Count)" }
+          New-Item -ItemType Directory -Force $env:SIGNING_CACHE | Out-Null
+          tools/package/sign-windows.ps1 prepare -Zip $zip[0].FullName -Work "$env:RUNNER_TEMP/signing" -LocalCache $env:SIGNING_CACHE
+
+      # eSigner refuses a batch_sign of files it hasn't scanned ("hash needs to
+      # be scanned first before submitting for signing"). malware_block makes
+      # the action run scan_code on each file in dir_path before the batch.
+      - name: Sign
+        if: steps.settings.outputs.sign == 'true' && steps.prepare.outputs.count != '0'
+        uses: sslcom/esigner-codesign@cf5f6c1d38ad10f47e3ed9aca873f429b1a8d85b # v1.3.2
+        with:
+          command: batch_sign
+          username: ${{ secrets.ES_USERNAME }}
+          password: ${{ secrets.ES_PASSWORD }}
+          credential_id: ${{ secrets.ES_CREDENTIAL_ID }}
+          totp_secret: ${{ secrets.ES_TOTP_SECRET }}
+          dir_path: ${{ runner.temp }}\signing\to-sign
+          output_path: ${{ runner.temp }}\signing\signed
+          malware_block: true
+          environment_name: PROD
+          clean_logs: true
+
+      - name: Check the signatures and store them
+        if: steps.settings.outputs.sign == 'true'
+        run: |
+          $zip = (Get-ChildItem "$env:RUNNER_TEMP/windows/*.zip").FullName
+          tools/package/sign-windows.ps1 finish -Zip $zip -Work "$env:RUNNER_TEMP/signing" -LocalCache $env:SIGNING_CACHE
+
+      - name: Save the signing cache
+        if: steps.settings.outputs.sign == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.SIGNING_CACHE }}
+          key: windows-signing-${{ matrix.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Keep the signed zip
+        if: steps.settings.outputs.sign == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hydra-release-windows-${{ matrix.arch }}
+          overwrite: true
+          retention-days: 2
+          compression-level: 0
+          path: ${{ runner.temp }}/windows/*.zip
+
+  # The Windows setups and the update info files, with no secrets and no
+  # environment, so a dry run gets here from any branch. Their artifact
+  # (hydra-release-setup) joins the packages' artifacts.
+  assemble:
+    name: Build the setups and latest.yml
+    needs: [check, build, sign-windows]
+    if: ${{ !cancelled() && needs.check.result == 'success' && needs.build.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.sign-windows.result) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      CHANNEL: ${{ inputs.channel }}
+      V4_WINDOWS_ARM64: ${{ inputs.v4-windows-arm64 }}
+      V4_LINUX: ${{ inputs.v4-linux }}
+      V4_MAC: ${{ inputs.v4-mac }}
     steps:
       - name: Check out Git repository
-        uses: actions/checkout@v4
-
-      - name: Download build artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          path: artifacts
+          persist-credentials: false
 
-      - name: Install js-yaml
-        run: npm install --no-save --ignore-scripts --engine-strict=false js-yaml
-
-      - name: Collect release assets
-        run: node scripts/collect-release-assets.cjs artifacts release-assets
-
-      # Creates a draft release; the git tag is created automatically
-      # when the draft is published, pointing at the commit built here
-      - name: Release
-        uses: softprops/action-gh-release@v2
-        with:
-          draft: true
-          tag_name: ${{ inputs.tag }}
-          target_commitish: ${{ github.sha }}
-          files: release-assets/*
+      - name: Install NSIS
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends nsis unzip
+          makensis -VERSION
+
+      - name: Download the packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: hydra-release-*
+          path: ${{ runner.temp }}/packages
+          merge-multiple: true
+
+      - name: Build the Windows setups
+        run: |
+          # a rerun also downloads the last attempt's setups and .yml files
+          rm -f "$RUNNER_TEMP"/packages/*-setup.exe "$RUNNER_TEMP"/packages/*.yml
+          for arch in x64 arm64; do
+            bash tools/package/build-installer.sh \
+              "$RUNNER_TEMP/packages/Hydra-$VERSION-windows-$arch-portable.zip" "$RUNNER_TEMP/setup"
+          done
+
+      - name: Check the release files
+        run: |
+          shopt -s nullglob
+          expected=(windows-x64-portable.zip windows-x64-setup.exe windows-arm64-portable.zip windows-arm64-setup.exe
+            linux-x86_64.AppImage linux-amd64.deb linux-x86_64.rpm macos-arm64.zip macos-x64.zip)
+          cp "$RUNNER_TEMP"/setup/*.exe "$RUNNER_TEMP/packages/"
+          failed=0
+          for suffix in "${expected[@]}"; do
+            if [ ! -s "$RUNNER_TEMP/packages/Hydra-$VERSION-$suffix" ]; then
+              echo "::error::no Hydra-$VERSION-$suffix"
+              failed=1
+            fi
+          done
+          count=$(find "$RUNNER_TEMP/packages" -maxdepth 1 -type f | wc -l)
+          if [ "$count" != "${#expected[@]}" ]; then
+            echo "::error::expected ${#expected[@]} release files, found $count"
+            failed=1
+          fi
+          ls -la "$RUNNER_TEMP/packages"
+          exit "$failed"
+
+      - name: Write latest.yml
+        run: |
+          python3 -I tools/release/test_update_info.py
+          v4=()
+          if [ "$CHANNEL" = stable ]; then
+            [ "$V4_WINDOWS_ARM64" = true ] && v4+=(windows-arm64)
+            [ "$V4_LINUX" = true ] && v4+=(linux)
+            [ "$V4_MAC" = true ] && v4+=(mac)
+          fi
+          python3 -I tools/release/update_info.py --version "$VERSION" \
+            --packages "$RUNNER_TEMP/packages" --out "$RUNNER_TEMP/setup" \
+            --v4 "$(IFS=,; echo "${v4[*]}")"
+          {
+            echo "### Hydra $VERSION ($CHANNEL)"
+            echo
+            for file in "$RUNNER_TEMP"/setup/*.yml; do
+              echo "<details><summary>$(basename "$file")</summary>"
+              echo
+              echo '```yaml'
+              cat "$file"
+              echo '```'
+              echo "</details>"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the setups and latest.yml
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hydra-release-setup
+          overwrite: true
+          retention-days: 2
+          compression-level: 0
+          path: |
+            ${{ runner.temp }}/setup/*.exe
+            ${{ runner.temp }}/setup/*.yml
+
+  publish:
+    name: Release
+    needs: [check, assemble]
+    if: ${{ !cancelled() && !inputs.dry-run && needs.assemble.result == 'success' }}
+    runs-on: ubuntu-24.04
+    # ~1 GB of packages go up to the release
+    timeout-minutes: 30
+    environment: release
+    permissions:
+      contents: write
+      actions: write
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      CHANNEL: ${{ inputs.channel }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      # a rerun of this job alone skips the version check above: it must not
+      # touch a release that is out. Only a 404 says the tag is missing.
+      - name: Stop if the version is already released
+        run: |
+          if out=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$VERSION" 2>&1); then
+            echo "::error::v$VERSION is already released"
+            exit 1
+          elif ! grep -q "HTTP 404" <<< "$out"; then
+            echo "::error::couldn't check whether v$VERSION is released: $out"
+            exit 1
+          fi
+
+      - name: Download the release files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: hydra-release-*
+          path: ${{ runner.temp }}/release
+          merge-multiple: true
+
+      - name: Create the GitHub release
+        env:
+          SUMMARY: ${{ inputs.summary }}
+        run: |
+          # a run that failed here can leave a draft behind (gh uploads the
+          # files to a draft and publishes it once they're all there, so
+          # updaters never see a release without its latest.yml)
+          if [ "$(gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null)" = true ]; then
+            gh release delete "v$VERSION" --repo "$GITHUB_REPOSITORY" --yes
+          fi
+          if [ "$CHANNEL" = beta ]; then
+            flags=(--prerelease --latest=false)
+          else
+            flags=(--latest)
+          fi
+          ls -la "$RUNNER_TEMP/release"
+          gh release create "v$VERSION" "$RUNNER_TEMP"/release/* \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Hydra $VERSION" \
+            --notes "${SUMMARY:-Hydra $VERSION}" "${flags[@]}"
+
+      # they're in the release now; until here, a rerun needs them
+      - name: Delete the release artifacts
+        continue-on-error: true
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" \
+            --jq '.artifacts[] | select(.name | startswith("hydra-release-")) | .id' |
+            while read -r id; do
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
+            done
+
+  schemas:
+    name: Attach the save stats schemas
+    needs: [check, publish]
+    permissions:
+      contents: write
+    uses: ./.github/workflows/save-stats-schemas.yml
+    with:
+      tag: v${{ needs.check.outputs.version }}
