@@ -2,7 +2,8 @@ name: Build (Hydra)
 
 # Every pull request and every push to main lints Hydra (rustfmt, clippy),
 # runs the tests of the crates the self-hosted fork changes, and builds its
-# Windows zip and Linux AppImage and deb with tools/package/ (release builds).
+# Windows zip and Linux AppImage and deb with tools/package/ (release
+# builds; full-release builds add the rpm).
 # They're kept as this run's artifacts; only the newest set is kept (the Free
 # plan's 500 MB of artifact storage holds about one), so the prune job deletes
 # older artifacts of each name, except those of runs still going. Releases
@@ -41,6 +42,11 @@ on:
   workflow_call:
     inputs:
       full-release:
+        type: boolean
+        default: false
+      # release.yml's "Remove the Electron app" checkbox: Windows builds that
+      # remove the Electron app they replace (electron_cleanup.rs)
+      electron-cleanup:
         type: boolean
         default: false
 
@@ -332,6 +338,10 @@ jobs:
           HYDRA_POSTHOG_TOKEN: ""
           HYDRA_ANALYTICS_CONFIG_URL: ""
           SHIPPING: ${{ github.workflow == 'Release (Hydra)' }}
+          # a release (beta or stable) removes the Electron app it replaces
+          # (electron_cleanup.rs, read at compile time); never per-commit or
+          # manual builds, which a v4 install may sit beside for testing
+          HYDRA_ELECTRON_CLEANUP: ${{ github.workflow == 'Release (Hydra)' && inputs.electron-cleanup && '1' || '0' }}
         run: |
           $packageArgs = @{ OutDir = "$env:GITHUB_WORKSPACE\dist" }
           # a release's names carry no commit (fork)
@@ -385,12 +395,13 @@ jobs:
       - name: Install system packages
         uses: ./.github/actions/linux-deps
 
-      # what packaging needs on top (dpkg-dev comes with build-essential; mingw
-      # and python3-venv/zigbuild are installed below only on sidecar cache miss)
+      # what packaging needs on top (dpkg-dev comes with build-essential; rpm
+      # brings rpmbuild for the rpm; mingw and python3-venv/zigbuild are
+      # installed below only on sidecar cache miss)
       - name: Install packaging tools
         env:
           DEBIAN_FRONTEND: noninteractive
-        run: apt-get install -y --no-install-recommends python3 file
+        run: apt-get install -y --no-install-recommends python3 file rpm
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
@@ -573,12 +584,14 @@ jobs:
             set -- "$@" --skip-vulkan-layer
           fi
           if [ "${{ inputs.full-release }}" != true ]; then
-            set -- "$@" --deb-level "$PER_COMMIT_DEB_LEVEL" \
+            # no rpm per commit (only full-release and Release builds ship
+            # one): it is the deb's size again against the artifact storage
+            set -- "$@" --formats appimage,deb --deb-level "$PER_COMMIT_DEB_LEVEL" \
               --licenses-html "$GITHUB_WORKSPACE/.cache/third-party-rust/THIRD-PARTY-RUST.html"
           fi
           bash tools/package/package-linux.sh "$@"
 
-      - name: Keep the AppImage and the deb
+      - name: Keep the AppImage and the deb (and the full-release rpm)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ env.ARTIFACT_PREFIX }}-linux-x86_64
@@ -588,6 +601,7 @@ jobs:
           path: |
             dist/*.AppImage
             dist/*.deb
+            dist/*.rpm
 
   # Deletes the older artifacts of each name this run uploaded, so only the
   # newest packages count against the artifact storage. A run that is still
@@ -781,6 +795,9 @@ jobs:
       - name: Build and package (Windows ARM64)
         if: runner.os == 'Windows'
         shell: pwsh
+        env:
+          # as the x64 job: releases only
+          HYDRA_ELECTRON_CLEANUP: ${{ github.workflow == 'Release (Hydra)' && inputs.electron-cleanup && '1' || '0' }}
         run: |
           $packageArgs = @{ Arch = "arm64"; OutDir = "$env:GITHUB_WORKSPACE\dist" }
           # a release's names carry no commit

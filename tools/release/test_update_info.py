@@ -18,6 +18,7 @@ _spec.loader.exec_module(update_info)
 VERSION = "5.0.3-beta.1"
 NAMES = [
     f"Hydra-{VERSION}-linux-amd64.deb",
+    f"Hydra-{VERSION}-linux-x86_64.rpm",
     f"Hydra-{VERSION}-linux-x86_64.AppImage",
     f"Hydra-{VERSION}-macos-arm64.zip",
     f"Hydra-{VERSION}-macos-x64.zip",
@@ -104,8 +105,15 @@ class UpdateInfoTest(unittest.TestCase):
         self.assertEqual(arm[0], f"Hydra-{VERSION}-windows-arm64-setup.exe")
         self.assertTrue(all("arm64" in u for u in arm))
         linux = [f["url"] for f in self.read("latest-linux.yml")["files"]]
+        # the AppImage first (the legacy top-level path), then the deb and
+        # the rpm v4's DebUpdater and RpmUpdater look for
         self.assertEqual(
-            linux, [f"Hydra-{VERSION}-linux-x86_64.AppImage", f"Hydra-{VERSION}-linux-amd64.deb"]
+            linux,
+            [
+                f"Hydra-{VERSION}-linux-x86_64.AppImage",
+                f"Hydra-{VERSION}-linux-amd64.deb",
+                f"Hydra-{VERSION}-linux-x86_64.rpm",
+            ],
         )
         mac = [f["url"] for f in self.read("latest-mac.yml")["files"]]
         self.assertEqual(mac, [f"Hydra-{VERSION}-macos-x64.zip", f"Hydra-{VERSION}-macos-arm64.zip"])
@@ -122,11 +130,11 @@ class UpdateInfoTest(unittest.TestCase):
             self.write(["windows-arm64"])
 
     def test_spaces_and_other_versions_fail(self):
-        self.add("Hydra Neo-5.0.3-beta.1-linux-x86_64.rpm")
+        self.add("Hydra Neo-5.0.3-beta.1-linux-x86_64.zip")
         with self.assertRaises(update_info.Failure):
             self.write()
-        os.remove(os.path.join(self.packages, "Hydra Neo-5.0.3-beta.1-linux-x86_64.rpm"))
-        self.add("Hydra-5.0.2-linux-x86_64.rpm")
+        os.remove(os.path.join(self.packages, "Hydra Neo-5.0.3-beta.1-linux-x86_64.zip"))
+        self.add("Hydra-5.0.2-linux-x86_64.zip")
         with self.assertRaises(update_info.Failure):
             self.write()
 

@@ -13,8 +13,7 @@ runs the first .exe in it.
 --v4 also writes the files only Electron Hydra reads (stable releases):
   windows-arm64  latest-arm64.yml  the Windows ARM64 setup .exe first
   linux          latest-linux.yml  the x86_64 AppImage first, then the deb
-                                   (no rpm: v4's rpm installs, auto-install
-                                   on, fail to install it, see plan())
+                                   and the rpm (see plan())
   mac            latest-mac.yml    the macOS zips (v4 never installs them)
 
 Each file is {url, sha512 (base64, like electron-builder), size}. Fails when
@@ -157,14 +156,17 @@ def plan(names, v4):
         out[V4_FILES["windows-arm64"]] = [setup] + ([zip_] if zip_ else [])
     if "linux" in v4:
         appimage = need(names, "linux", "x64", ".appimage", "latest-linux.yml")
-        # The AppImage must stay first: electron-updater 6.6.2's findFile
-        # looks for ".AppImage" in a lowercased name, which never matches, so
-        # v4's AppImageUpdater takes the first file. The same bug makes its
-        # RpmUpdater (no .rpm here) take the AppImage too and hand it to
-        # dnf/zypper, which fails: v4 rpm installs with auto-install on get a
-        # failed install on each stable release until an rpm is shipped.
+        # The AppImage goes first because the first file is the legacy
+        # top-level path/sha512, and to be safe. v4 finds it anyway:
+        # electron-updater 6.6.2's findFile looks for ".AppImage" in a
+        # lowercased name, which never matches, so its AppImageUpdater falls
+        # back to the first file that isn't a .rpm, .deb or .pacman. Its
+        # DebUpdater and RpmUpdater take the first .deb and .rpm. Without the
+        # rpm, RpmUpdater's fallback (its "AppImage" exclusion has the same
+        # casing bug) would hand the AppImage to dnf/zypper.
         deb = pick(names, "linux", "x64", ".deb")
-        out[V4_FILES["linux"]] = [appimage] + ([deb] if deb else [])
+        rpm = pick(names, "linux", "x64", ".rpm")
+        out[V4_FILES["linux"]] = [appimage] + [n for n in (deb, rpm) if n]
     if "mac" in v4:
         zips = [n for n in names if platform_of(n) == "mac" and n.lower().endswith(".zip")]
         if not zips:

@@ -19,7 +19,7 @@ Decisions made by the owner:
 | Commit | What |
 | --- | --- |
 | `46f98d668` | Merge commit: upstream main `c2e09483` (v5.0.1+53). Two parents; the tree is upstream's plus `.claude/` and README. |
-| `d4cf42c51` | Fork CI: GitHub-hosted runners, no R2/Discord/AUR/web deploy, fork test step, `other-platforms` job (macOS arm64/x64, Windows ARM64, `continue-on-error`), release.yml stops in the fork, `electron_cleanup` off unless `HYDRA_ELECTRON_CLEANUP=1`. |
+| `d4cf42c51` | Fork CI: GitHub-hosted runners, no R2/Discord/AUR/web deploy, fork test step, `other-platforms` job (macOS arm64/x64, Windows ARM64, `continue-on-error`), release.yml stops in the fork, `electron_cleanup` off unless `HYDRA_ELECTRON_CLEANUP=1` (release.yml's builds, beta and stable, set it; per-commit builds don't). |
 | `4a2a6b676` | torrent-bridge-prebuilt.yml rebuilds only missing or stale triplets (5 legs). |
 | `f515945f8` | Updater: `HYDRA_UPDATE_RELEASES_FEED` / `HYDRA_UPDATE_HEALTH_URL` build keys; the feed is never derived from the API URL; no health reports without the key. |
 | `9a1640a9f` | Self-hosted core in `crates/hydra-core/src/self_hosted/` (url, probe, router, synthetic subscription, gate registry) and the `api.rs` hooks (route per request, a server 401 never signs out, `/profile/me` injection). |
@@ -201,7 +201,9 @@ Hooks that change upstream behaviour (not only add a fork call):
   releases created `--latest=false`, so v4 Electron users stay on v4.4.x.
 - release.yml: manual dispatch with a tag input, packages for all five
   targets, `tools/release/manifest.py`. Re-enable `electron_cleanup` only in
-  the parity release.
+  the parity release. (Done differently: release.yml publishes GitHub
+  releases with latest.yml, and every release build, beta and stable, sets
+  `HYDRA_ELECTRON_CLEANUP=1`.)
 - macOS: package FFmpeg/dav1d into the app (today it links Homebrew's, so
   only a test build).
 

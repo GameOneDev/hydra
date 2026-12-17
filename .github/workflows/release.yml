@@ -17,7 +17,7 @@ name: Release (Hydra)
 # Release files, for <version> (5.0.3, or 5.0.3-beta.1 on the beta channel):
 #   Hydra-<version>-windows-x64.zip, -windows-x64-setup.exe,
 #   Hydra-<version>-windows-arm64.zip, -windows-arm64-setup.exe,
-#   Hydra-<version>-linux-x86_64.AppImage, -linux-amd64.deb,
+#   Hydra-<version>-linux-x86_64.AppImage, -linux-amd64.deb, -linux-x86_64.rpm,
 #   Hydra-<version>-macos-arm64.zip, -macos-x64.zip,
 #   latest.yml        every file above (electron-builder's format, sha512).
 #                     Hydra picks its own file by name; Electron Hydra (v4)
@@ -25,6 +25,11 @@ name: Release (Hydra)
 #   latest-arm64.yml, latest-linux.yml, latest-mac.yml
 #                     what Electron Hydra reads on Windows ARM64, Linux and
 #                     macOS: stable releases only, each behind its checkbox
+#
+# With the v4-cleanup checkbox (default on, beta and stable alike) Windows
+# Hydra is built with HYDRA_ELECTRON_CLEANUP=1 (build.yml), so it removes
+# the Electron app it replaces (electron_cleanup.rs); per-commit builds
+# never do.
 #
 # Channels: stable is the release GitHub marks "Latest" (the one Electron
 # Hydra and every Hydra install read); beta is a GitHub pre-release, never
@@ -56,11 +61,15 @@ on:
         type: boolean
         default: true
       v4-linux:
-        description: "Stable: write latest-linux.yml (Electron Hydra on Linux updates to this; its rpm installs can't, no rpm is shipped)"
+        description: "Stable: write latest-linux.yml (Electron Hydra on Linux updates to this: AppImage, deb or rpm)"
         type: boolean
         default: true
       v4-mac:
         description: "Stable: write latest-mac.yml (Electron Hydra on macOS offers this)"
+        type: boolean
+        default: true
+      v4-cleanup:
+        description: "Windows Hydra removes the Electron app (v4) it replaces, a minute after it starts (its data stays)"
         type: boolean
         default: true
       dry-run:
@@ -138,6 +147,7 @@ jobs:
     uses: ./.github/workflows/build.yml
     with:
       full-release: true
+      electron-cleanup: ${{ inputs.v4-cleanup }}
     secrets: inherit
     # build.yml's jobs ask for these (its changes job: pull-requests)
     permissions:
@@ -330,7 +340,7 @@ jobs:
         run: |
           shopt -s nullglob
           expected=(windows-x64.zip windows-x64-setup.exe windows-arm64.zip windows-arm64-setup.exe
-            linux-x86_64.AppImage linux-amd64.deb macos-arm64.zip macos-x64.zip)
+            linux-x86_64.AppImage linux-amd64.deb linux-x86_64.rpm macos-arm64.zip macos-x64.zip)
           cp "$RUNNER_TEMP"/setup/*.exe "$RUNNER_TEMP/packages/"
           failed=0
           for suffix in "${expected[@]}"; do

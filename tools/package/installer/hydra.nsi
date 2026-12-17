@@ -24,7 +24,8 @@
 ; app's taskbar pins and login item still start the Electron app. So an
 ; --updated /S run without --force-run starts Hydra once, hidden in the tray
 ; (--hidden), and Hydra's electron_cleanup.rs removes the Electron app (in
-; builds made with HYDRA_ELECTRON_CLEANUP=1). An --updated /S run of the
+; builds made with HYDRA_ELECTRON_CLEANUP=1: every release, beta and stable,
+; not per-commit builds). An --updated /S run of the
 ; version already installed does nothing: each quit of a remaining Electron
 ; app would otherwise reinstall it and close a running Hydra.
 ; Hydra registers the hydralauncher:// handler itself when it starts.

@@ -424,6 +424,9 @@ files:
   - url: Hydra-5.0.3-linux-amd64.deb
     sha512: ZGViLXg2NA==
     size: 106
+  - url: Hydra-5.0.3-linux-x86_64.rpm
+    sha512: cnBtLXg2NA==
+    size: 111
   - url: Hydra-5.0.3-linux-aarch64.AppImage
     sha512: YXBwaW1hZ2UtYXJt
     size: 107
@@ -513,6 +516,19 @@ releaseDate: '2026-12-16T00:00:00.000Z'
         // an AppImage install never takes a .deb
         let kinds = super::kinds(&appimage(), Platform::Linux);
         assert!(select(&files, Platform::Linux, Arch::X64, kinds).is_none());
+    }
+
+    #[test]
+    fn the_rpm_when_there_is_no_appimage_or_deb() {
+        let files: Vec<FileInfo> = files()
+            .into_iter()
+            .filter(|f| !f.url.ends_with(".AppImage") && !f.url.ends_with(".deb"))
+            .collect();
+        let kinds = kinds(&manual(), Platform::Linux);
+        let x64 = select(&files, Platform::Linux, Arch::X64, kinds).unwrap();
+        assert_eq!(x64.url, "Hydra-5.0.3-linux-x86_64.rpm");
+        // no arm64 rpm: never the x64 one
+        assert!(select(&files, Platform::Linux, Arch::Arm64, kinds).is_none());
     }
 
     #[test]

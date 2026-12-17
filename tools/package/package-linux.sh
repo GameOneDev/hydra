@@ -2,12 +2,14 @@
 # Release build of Hydra for Linux:
 #   Hydra-<version>-<commit>-linux-x86_64.AppImage   (linuxdeploy)
 #   Hydra-<version>-<commit>-linux-amd64.deb         (dpkg-deb, dpkg-shlibdeps)
+#   Hydra-<version>-<commit>-linux-x86_64.rpm        (rpmbuild)
 # (fork: --release-name drops the commit; the updater and the release's
 # latest.yml go by the version, platform and architecture in the name,
 # hydra-update's github.rs)
 #
-# Both carry the sidecars beside the executable, where Hydra looks for them
-# (current_exe's folder: usr/bin in the AppImage, /opt/hydra-neo in the deb);
+# All carry the sidecars beside the executable, where Hydra looks for them
+# (current_exe's folder: usr/bin in the AppImage, /opt/hydra-neo in the deb
+# and the rpm);
 # paths below are in the repository: libhydra_torrent_bridge.so,
 # libhydra_overlay_vulkan.so, umu-run, 7zzs, legendary/ (legendary/linux/x64
 # with resources/legendary's LICENSE and NOTICE.md) and epic/
@@ -25,14 +27,21 @@
 #
 # The desktop's own GTK/WebKitGTK/GL/audio stack stays on the system
 # (WebKit's helper processes and the GL drivers must match the host). The
-# AppImage bundles FFmpeg, dav1d and the rest (linuxdeploy); the deb carries
-# FFmpeg privately and declares the remaining system libraries. Both need
-# the build machine's glibc or newer.
+# AppImage bundles FFmpeg, dav1d and the rest (linuxdeploy); the deb and the
+# rpm carry FFmpeg privately and declare the remaining system libraries. All
+# need the build machine's glibc or newer.
+#
+# The deb and the rpm replace Electron Hydra's (v4's) package on upgrade:
+# electron-builder named it after package.json's name, hydralauncher (in
+# /opt/Hydra, /usr/bin/hydralauncher, hydralauncher.desktop), so none of its
+# files collide with these, and both would stay installed side by side
+# unless the new package removes the old one (V4_PACKAGE below).
 #
 # Needs what README.md lists ("Building on Linux"), HYDRA_FFMPEG_PREFIX from
 # build-ffmpeg-linux.sh, Python 3, linuxdeploy for the AppImage
 # (set LINUXDEPLOY to its AppImage, or have linuxdeploy on PATH; this script
-# doesn't fetch it) and dpkg-dev for the deb. Legendary comes from
+# doesn't fetch it), dpkg-dev for the deb and rpmbuild for the rpm (Debian
+# and Ubuntu: the rpm package). Legendary comes from
 # legendary/linux/x64, which tools/package/prepare-legendary.py downloads and
 # verifies first (the pinned Legendary, python-build-standalone and Debian's
 # libc6; --skip-legendary packages what is already there), and the prerequisite runner from
@@ -44,8 +53,10 @@
 # each is skipped with a warning when missing.
 #
 # Usage: tools/package/package-linux.sh [--out <dir>] [--target <dir>]
-#          [--skip-build] [--skip-vulkan-layer] [--skip-legendary] [--debug] [--formats appimage,deb]
-#          [--deb-level <0-9>] [--licenses-html <path>] [--release-name]
+#          [--skip-build] [--skip-vulkan-layer] [--skip-legendary] [--debug]
+#          [--formats appimage,deb,rpm] [--deb-level <0-9>] [--licenses-html <path>]
+#          [--release-name]
+#   --deb-level is the xz level of the deb and the rpm (default 9).
 #   --debug packages target/debug/hydra (build or not): for checking the
 #   packaging itself, never for sharing.
 set -euo pipefail
@@ -58,7 +69,7 @@ SKIP_BUILD=0
 SKIP_VULKAN_LAYER=0
 SKIP_LEGENDARY=0
 PROFILE=release
-FORMATS=appimage,deb
+FORMATS=appimage,deb,rpm
 DEB_LEVEL=9
 LICENSES_HTML=""
 RELEASE_NAME=0
@@ -124,6 +135,11 @@ fi
 if want deb; then
   for tool in dpkg-deb dpkg-shlibdeps patchelf; do
     command -v "$tool" >/dev/null || { echo "$tool not found (dpkg-dev, patchelf)" >&2; exit 1; }
+  done
+fi
+if want rpm; then
+  for tool in rpmbuild patchelf; do
+    command -v "$tool" >/dev/null || { echo "$tool not found (rpm, patchelf)" >&2; exit 1; }
   done
 fi
 
@@ -341,25 +357,145 @@ if want appimage; then
   results+=("$OUT/$OUTPUT ($(du -m "$OUT/$OUTPUT" | cut -f1) MB, $(ls "$APPDIR/usr/lib" | wc -l) bundled libraries)")
 fi
 
-# ---- deb -------------------------------------------------------------------
-# The deb: the app in /opt/<product>, a /usr/bin link, the
+# ---- deb and rpm: the installed tree --------------------------------------
+# Both install the same tree: the app in /opt/hydra-neo, a /usr/bin link, the
 # desktop file with the hydralauncher:// handler (category Game) and the
-# hicolor icon; its after-install script refreshes the desktop database.
-if want deb; then
-  DEB_ROOT="$WORK/deb"
-  PREFIX=/opt/hydra-neo
-  mkdir -p "$DEB_ROOT/opt" "$DEB_ROOT/usr/bin" "$DEB_ROOT/usr/share/applications" \
-    "$DEB_ROOT/usr/share/icons/hicolor/256x256/apps" "$DEB_ROOT/DEBIAN"
-  cp -a "$PAYLOAD" "$DEB_ROOT$PREFIX"
+# hicolor icon; their after-install scripts refresh the desktop database.
+PREFIX=/opt/hydra-neo
+# Electron Hydra's (v4's) deb and rpm: electron-builder names both after
+# package.json's name. Each new package removes it when installed (the deb's
+# Conflicts and Replaces, the rpm's Obsoletes), which is how v4's updater
+# (dpkg -i, dnf/yum/zypper install) moves a v4 install to this one.
+V4_PACKAGE=hydralauncher
+# a prerelease sorts before its release with ~ (5.0.3~beta.1 < 5.0.3), in
+# dpkg and rpm alike; with -, dpkg would read beta.1 as a Debian revision,
+# after 5.0.3, and rpm doesn't allow - in a version at all
+PKG_VERSION=${VERSION//-/\~}
+install_scripts() {
+  cat <<'SCRIPT'
+# the hydralauncher:// handler and the icon (dpkg and rpm file triggers do
+# this too when desktop-file-utils and the icon theme are installed)
+if command -v update-desktop-database >/dev/null 2>&1; then
+  update-desktop-database -q /usr/share/applications || true
+fi
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+  gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true
+fi
+SCRIPT
+}
+if want deb || want rpm; then
+  ROOT="$WORK/root"
+  mkdir -p "$ROOT/opt" "$ROOT/usr/bin" "$ROOT/usr/share/applications" \
+    "$ROOT/usr/share/icons/hicolor/256x256/apps"
+  cp -a "$PAYLOAD" "$ROOT$PREFIX"
   # shellcheck disable=SC2016
-  patchelf --set-rpath '$ORIGIN:$ORIGIN/lib' "$DEB_ROOT$PREFIX/hydra"
-  ln -s "$PREFIX/hydra" "$DEB_ROOT/usr/bin/hydra-neo"
-  desktop_file "$PREFIX/hydra" > "$DEB_ROOT/usr/share/applications/hydra-neo.desktop"
-  cp "$ICON" "$DEB_ROOT/usr/share/icons/hicolor/256x256/apps/hydra-neo.png"
-  chmod 644 "$DEB_ROOT/usr/share/applications/hydra-neo.desktop" \
-    "$DEB_ROOT/usr/share/icons/hicolor/256x256/apps/hydra-neo.png"
-  find "$DEB_ROOT" -type d -exec chmod 755 {} +
+  patchelf --set-rpath '$ORIGIN:$ORIGIN/lib' "$ROOT$PREFIX/hydra"
+  ln -s "$PREFIX/hydra" "$ROOT/usr/bin/hydra-neo"
+  desktop_file "$PREFIX/hydra" > "$ROOT/usr/share/applications/hydra-neo.desktop"
+  cp "$ICON" "$ROOT/usr/share/icons/hicolor/256x256/apps/hydra-neo.png"
+  chmod 644 "$ROOT/usr/share/applications/hydra-neo.desktop" \
+    "$ROOT/usr/share/icons/hicolor/256x256/apps/hydra-neo.png"
+  find "$ROOT" -type d -exec chmod 755 {} +
+fi
 
+# ---- rpm -------------------------------------------------------------------
+# rpmbuild packages the tree as it is: no stripping, no build-id links, no
+# debug package (check-package.py has checked these very files). Requires
+# come from rpm's ELF scan of the files dpkg-shlibdeps reads for the deb (the
+# executable, the bridge, the private FFmpeg): the libraries shipped in
+# /opt/hydra-neo are neither required nor provided (so the rpm never offers
+# its private FFmpeg to other packages), and legendary/ (its own Python and
+# glibc), epic/ and wine/ (Windows programs) aren't scanned.
+#
+# Obsoletes: v4's package, so dnf, yum and zypper (and rpm -U) remove it
+# when installing this one; Provides keeps anything that asks for v4's name
+# satisfied. v4's own after-remove script then only deletes its
+# /usr/bin/hydralauncher link.
+if want rpm; then
+  RPM_TOP="$WORK/rpmbuild"
+  mkdir -p "$RPM_TOP"/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
+  # the private libraries' names, for __requires_exclude
+  private=(libhydra_torrent_bridge libhydra_overlay_vulkan)
+  for file in "$ROOT$PREFIX"/lib/*.so*; do
+    [ -e "$file" ] || continue
+    base=$(basename "$file")
+    private+=("${base%%.so*}")
+  done
+  private_re=$(printf '%s\n' "${private[@]}" | sort -u | sed 's/[.+]/\\\\&/g' | paste -sd'|')
+  SPEC="$RPM_TOP/SPECS/hydra-neo.spec"
+  cat > "$SPEC" <<SPEC
+%global debug_package %{nil}
+%global __os_install_post %{nil}
+%global __arch_install_post %{nil}
+%global _build_id_links none
+%global __provides_exclude_from ^$PREFIX/.*\$
+%global __requires_exclude_from ^$PREFIX/(legendary|epic|wine)/.*\$
+%global __requires_exclude ^($private_re)\\\\.so.*\$
+%define _binary_payload w${DEB_LEVEL}T0.xzdio
+
+Name: hydra-neo
+Version: $PKG_VERSION
+Release: 1
+Summary: Hydra game launcher
+# Hydra's license; the bundled components' are in $PREFIX/licenses (NOTICE)
+License: Apache-2.0
+URL: https://hydralauncher.gg
+Vendor: Los Broxas
+Packager: Los Broxas
+Recommends: python3 >= 3.10
+Recommends: xdg-utils
+Obsoletes: $V4_PACKAGE < 5
+Provides: $V4_PACKAGE = %{version}-%{release}
+
+%description
+The native build of the Hydra launcher (Rust and GPUI).
+
+%install
+mkdir -p %{buildroot}/opt %{buildroot}/usr/bin %{buildroot}/usr/share/applications \\
+  %{buildroot}/usr/share/icons/hicolor/256x256/apps
+cp -a "$ROOT$PREFIX" %{buildroot}/opt/
+cp -a "$ROOT/usr/bin/hydra-neo" %{buildroot}/usr/bin/
+cp -a "$ROOT/usr/share/applications/hydra-neo.desktop" %{buildroot}/usr/share/applications/
+cp -a "$ROOT/usr/share/icons/hicolor/256x256/apps/hydra-neo.png" \\
+  %{buildroot}/usr/share/icons/hicolor/256x256/apps/
+
+%post
+$(install_scripts)
+
+%postun
+$(install_scripts)
+
+%files
+%defattr(-,root,root,-)
+$PREFIX
+/usr/bin/hydra-neo
+/usr/share/applications/hydra-neo.desktop
+/usr/share/icons/hicolor/256x256/apps/hydra-neo.png
+SPEC
+  rpmbuild --quiet -bb --target x86_64 --define "_topdir $RPM_TOP" "$SPEC" >"$WORK/rpmbuild.log" 2>&1 || {
+    cat "$WORK/rpmbuild.log" >&2
+    echo "rpmbuild failed" >&2
+    exit 1
+  }
+  RPM="$NAME-x86_64.rpm"
+  built=("$RPM_TOP"/RPMS/x86_64/hydra-neo-*.rpm)
+  if [ "${#built[@]}" != 1 ] || [ ! -f "${built[0]}" ]; then
+    echo "rpmbuild built no single rpm" >&2
+    exit 1
+  fi
+  mv "${built[0]}" "$OUT/$RPM"
+  rpm_requires=$(rpm -qp --requires "$OUT/$RPM" 2>/dev/null | grep -v '^rpmlib(' | sort -u | paste -sd' ')
+  results+=("$OUT/$RPM ($(du -m "$OUT/$RPM" | cut -f1) MB; Requires: $rpm_requires)")
+fi
+
+# ---- deb -------------------------------------------------------------------
+# Conflicts and Replaces: v4's package. dpkg -i (what v4's updater runs)
+# removes an installed package that the new one both conflicts with and
+# replaces, so v4 is removed rather than left beside this one; apt does the
+# same.
+if want deb; then
+  DEB_ROOT="$ROOT"
+  mkdir -p "$DEB_ROOT/DEBIAN"
   SHLIBS="$WORK/shlibdeps"
   mkdir -p "$SHLIBS/debian"
   printf 'Source: hydra-neo\n\nPackage: hydra-neo\nArchitecture: amd64\n' > "$SHLIBS/debian/control"
@@ -372,17 +508,16 @@ if want deb; then
     | sed -n 's/^shlibs:Depends=//p')
   [ -n "$depends" ] || { cat "$WORK/shlibdeps.log" >&2; echo "dpkg-shlibdeps found no Depends" >&2; exit 1; }
   installed_size=$(du -sk --exclude=DEBIAN "$DEB_ROOT" | cut -f1)
-  # a prerelease sorts before its release with ~ (5.0.3~beta.1 < 5.0.3); with
-  # -, dpkg would read beta.1 as a Debian revision, after 5.0.3
-  DEB_VERSION=${VERSION//-/\~}
   cat > "$DEB_ROOT/DEBIAN/control" <<CONTROL
 Package: hydra-neo
-Version: $DEB_VERSION
+Version: $PKG_VERSION
 Architecture: amd64
 Maintainer: Los Broxas
 Installed-Size: $installed_size
 Depends: $depends
 Recommends: python3 (>= 3.10), xdg-utils
+Conflicts: $V4_PACKAGE
+Replaces: $V4_PACKAGE
 Section: games
 Priority: optional
 Homepage: https://hydralauncher.gg
@@ -390,18 +525,7 @@ Description: Hydra game launcher
  The native build of the Hydra launcher (Rust and GPUI).
 CONTROL
   for script in postinst postrm; do
-    cat > "$DEB_ROOT/DEBIAN/$script" <<'SCRIPT'
-#!/bin/sh
-set -e
-# the hydralauncher:// handler and the icon (dpkg triggers do this too when
-# desktop-file-utils and the icon theme are installed)
-if command -v update-desktop-database >/dev/null 2>&1; then
-  update-desktop-database -q /usr/share/applications || true
-fi
-if command -v gtk-update-icon-cache >/dev/null 2>&1; then
-  gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true
-fi
-SCRIPT
+    { printf '#!/bin/sh\nset -e\n'; install_scripts; } > "$DEB_ROOT/DEBIAN/$script"
     chmod 755 "$DEB_ROOT/DEBIAN/$script"
   done
   chmod 644 "$DEB_ROOT/DEBIAN/control"

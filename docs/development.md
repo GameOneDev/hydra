@@ -122,7 +122,7 @@ cargo run -p hydra-gpui                                   # target/debug/hydra
 cargo run -p hydra-gpui -- --path /game/steam/1091500     # open a route
 cargo run -p hydra-gpui -- --locale pt-BR --size 1440x900
 tools/bundle.sh                                           # macOS .app (dev build)
-tools/package/package-linux.sh                            # release AppImage
+tools/package/package-linux.sh                            # release AppImage, deb, rpm
 ```
 
 Windows: `tools/package/package-windows.ps1` (release zip). Both strip the
@@ -193,27 +193,36 @@ them (`tools/package/build-installer.sh`, NSIS) and writes `latest.yml`
 - **Stable:** set `VERSION` to a plain version (`5.0.3`), channel `stable`.
   It becomes the "Latest" release, which every install reads, Electron Hydra
   (v4) included.
+- **v4-cleanup** (beta and stable, checked by default): Windows Hydra
+  removes the Electron app it replaces (program, shortcuts, login item; not
+  its data) a minute after it starts. Unchecked, both stay installed.
 - **Electron Hydra checkboxes** (stable only, all checked by default): v4 on
   Windows x64 updates through `latest.yml` (it runs the x64 setup). Each box
   adds the file v4 reads elsewhere: `latest-arm64.yml` (Windows ARM64, runs
   the ARM64 setup), `latest-linux.yml` (the AppImage or the deb) and
   `latest-mac.yml` (v4 only offers the macOS zip). Uncheck one to keep those
-  v4 installs where they are. No rpm is shipped: a v4 rpm install with
-  auto-install on picks the AppImage from `latest-linux.yml` (an
-  electron-updater bug) and its `dnf`/`zypper` install fails, on each stable
-  release; the box covers every v4 Linux install, so it can't skip only those.
+  v4 installs where they are. `latest-linux.yml` lists the AppImage first
+  (it is the legacy top-level `path`; v4's AppImage updater would find it
+  anywhere, as its fallback skips .deb and .rpm files), then the deb and the
+  rpm, which v4's deb and rpm installs take. The deb
+  and the rpm replace v4's `hydralauncher` package when installed (the deb's
+  `Conflicts`/`Replaces`, the rpm's `Obsoletes`), so a v4 deb or rpm install
+  is moved to `hydra-neo` (in `/opt/hydra-neo`), not left beside it; v4
+  can't restart itself afterwards (its program is gone), so Hydra starts
+  the next time the user opens it.
 - **Dry run:** builds and assembles everything, from any branch, without
   signing or releasing. The release's files (packages, setups, `.yml` files)
   stay as the run's `hydra-release-*` artifacts for two days, and the
   `.yml` files are in the run's summary. Use it before the first beta and
-  after changing the packaging.
+  after changing the packaging. Its Windows builds are release builds, so
+  they remove an Electron Hydra install they start on (see below).
 - **Notes:** the optional summary input becomes the release notes; edit them
   on GitHub afterwards for more.
 
 Release files are named `Hydra-<version>-<platform>-<arch>.<ext>`
 (`windows-x64.zip`, `windows-x64-setup.exe`, `windows-arm64.zip`,
 `windows-arm64-setup.exe`, `linux-x86_64.AppImage`, `linux-amd64.deb`,
-`macos-arm64.zip`, `macos-x64.zip`). The updater picks its file from
+`linux-x86_64.rpm`, `macos-arm64.zip`, `macos-x64.zip`). The updater picks its file from
 `latest.yml` by the platform and architecture words in the name (and the
 kind: Windows installs take the zip, not the setup), so a rename must keep
 them. Releases aren't signed; the updater checks each file's sha512 in
@@ -226,8 +235,10 @@ afterwards. It takes Electron Hydra's update arguments (`/S`, `--updated`,
 `--force-run`; `/D=` and `--package-file=` are ignored). Electron Hydra's
 install on quit (`--updated /S`) then starts Hydra once, hidden in the tray,
 so `electron_cleanup.rs` removes the Electron app with its taskbar pins and
-login item (only in builds made with `HYDRA_ELECTRON_CLEANUP=1`; without it
-the Electron app stays and keeps starting from them); a later `--updated /S`
+login item (only in builds made with `HYDRA_ELECTRON_CLEANUP=1`, which
+a release sets for both Windows builds while its "v4-cleanup" checkbox
+is on, the default, beta and stable alike; per-commit builds don't, so the Electron app stays beside them and keeps starting from
+its pins); a later `--updated /S`
 run of the same version does nothing. The uninstaller removes only the
 shortcuts that start this install.
 

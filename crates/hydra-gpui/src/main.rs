@@ -613,8 +613,9 @@ fn main() {
                 whats_new::schedule(cx);
                 recap_takeover::schedule(cx);
                 // the Electron app, uninstalled once this one runs (Windows).
-                // Fork: only in builds made with HYDRA_ELECTRON_CLEANUP=1, so
-                // a fork v5 test build never removes a working fork v4 install
+                // Fork: only in builds made with HYDRA_ELECTRON_CLEANUP=1
+                // (release builds with the v4-cleanup checkbox on), so a per-commit
+                // test build never removes a working fork v4 install
                 if option_env!("HYDRA_ELECTRON_CLEANUP") == Some("1") {
                     services::electron_cleanup::start();
                 }
