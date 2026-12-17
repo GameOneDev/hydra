@@ -4,7 +4,7 @@
 # a release), so a later self-update from the zip keeps the same files and
 # shortcuts. Fork.
 #
-#   Hydra-<version>-windows-<arch>.zip -> Hydra-<version>-windows-<arch>-setup.exe
+#   Hydra-<version>-windows-<arch>-portable.zip -> Hydra-<version>-windows-<arch>-setup.exe
 #
 # Needs makensis (apt-get install nsis) and unzip.
 #
@@ -18,9 +18,9 @@ out=${2:?usage: build-installer.sh <zip> <out folder>}
 EXE="Hydra Neo.exe"
 
 name=$(basename "$zip" .zip)
-# Hydra-<version>[-<commit>]-windows-<arch>
-if ! [[ "$name" =~ -windows-(x64|arm64)$ ]]; then
-  echo "build-installer.sh: $name isn't a Windows zip (…-windows-x64.zip or …-windows-arm64.zip)" >&2
+# Hydra-<version>[-<commit>]-windows-<arch>-portable
+if ! [[ "$name" =~ -windows-(x64|arm64)-portable$ ]]; then
+  echo "build-installer.sh: $name isn't a Windows zip (…-windows-x64-portable.zip or …-windows-arm64-portable.zip)" >&2
   exit 1
 fi
 arch=${BASH_REMATCH[1]}
@@ -50,7 +50,7 @@ fi
 
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
-setup="$out/$name-setup.exe"
+setup="$out/${name%-portable}-setup.exe"
 makensis -V2 -INPUTCHARSET UTF8 \
   "-DAPP_DIR=$app" "-DVERSION=$version" "-DVERSION_NUMERIC=$numeric" \
   "-DARCH=$arch" "-DOUT_FILE=$setup" "-DICON=$REPO/crates/hydra-gpui/resources/hydra.ico" \

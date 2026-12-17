@@ -32,8 +32,8 @@ HASH_CHUNK_BYTES = 1 << 20
 
 # Package names from tools/package (Hydra-Neo-<version>-<commit>-<suffix>)
 KINDS = [
-    (re.compile(r"-windows-x64\.zip$"), ("windows", "x64", "zip")),
-    (re.compile(r"-windows-arm64\.zip$"), ("windows", "arm64", "zip")),
+    (re.compile(r"-windows-x64(-portable)?\.zip$"), ("windows", "x64", "zip")),
+    (re.compile(r"-windows-arm64(-portable)?\.zip$"), ("windows", "arm64", "zip")),
     (re.compile(r"-x86_64\.AppImage$"), ("linux", "x64", "appimage")),
     (re.compile(r"-(aarch64|arm64)\.AppImage$"), ("linux", "arm64", "appimage")),
     (re.compile(r"-amd64\.deb$"), ("linux", "x64", "deb")),

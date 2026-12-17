@@ -1,5 +1,5 @@
 # Release build of Hydra for Windows and its portable zip:
-#   Hydra-<version>-<commit>-windows-<arch>.zip (-ReleaseName: no commit)
+#   Hydra-<version>-<commit>-windows-<arch>-portable.zip (-ReleaseName: no commit)
 #     Hydra\Hydra Neo.exe, the overlay hook DLL and Vulkan layer, the torrent bridge, the FFmpeg/dav1d DLLs,
 #     the Visual C++ runtime, 7-Zip and Legendary (when prepared) beside it. check-dlls.py fails the run
 #     when a program in it needs a DLL that neither the package nor Windows has.
@@ -310,7 +310,9 @@ if ($LASTEXITCODE -ne 0) { throw "scrub-paths failed" }
 & $python -I (Join-Path $PSScriptRoot "check-package.py") $app $homeDir
 if ($LASTEXITCODE -ne 0) { throw "the package still has build-machine paths (see above)" }
 
-$zip = Join-Path $OutDir "$name.zip"
+# fork: "portable" tells it from the setup on the release page; the
+# updater picks it by the windows, arch and .zip in the name
+$zip = Join-Path $OutDir "$name-portable.zip"
 if (Test-Path $zip) { Remove-Item -Force $zip }
 Compress-Archive -Path $app -DestinationPath $zip
 "{0} ({1:N0} MB)" -f $zip, ((Get-Item $zip).Length / 1MB)

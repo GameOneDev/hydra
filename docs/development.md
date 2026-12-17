@@ -220,7 +220,7 @@ them (`tools/package/build-installer.sh`, NSIS) and writes `latest.yml`
   on GitHub afterwards for more.
 
 Release files are named `Hydra-<version>-<platform>-<arch>.<ext>`
-(`windows-x64.zip`, `windows-x64-setup.exe`, `windows-arm64.zip`,
+(`windows-x64-portable.zip`, `windows-x64-setup.exe`, `windows-arm64-portable.zip`,
 `windows-arm64-setup.exe`, `linux-x86_64.AppImage`, `linux-amd64.deb`,
 `linux-x86_64.rpm`, `macos-arm64.zip`, `macos-x64.zip`). The updater picks its file from
 `latest.yml` by the platform and architecture words in the name (and the

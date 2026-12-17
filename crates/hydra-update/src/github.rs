@@ -409,13 +409,13 @@ files:
   - url: Hydra-5.0.3-windows-x64-setup.exe
     sha512: c2V0dXAteDY0
     size: 101
-  - url: Hydra-5.0.3-windows-x64.zip
+  - url: Hydra-5.0.3-windows-x64-portable.zip
     sha512: emlwLXg2NA==
     size: 102
   - url: Hydra-5.0.3-windows-arm64-setup.exe
     sha512: c2V0dXAtYXJt
     size: 103
-  - url: Hydra-5.0.3-windows-arm64.zip
+  - url: Hydra-5.0.3-windows-arm64-portable.zip
     sha512: emlwLWFybQ==
     size: 104
   - url: Hydra-5.0.3-linux-x86_64.AppImage
@@ -477,10 +477,30 @@ releaseDate: '2026-12-16T00:00:00.000Z'
         use Arch::*;
         use Platform::*;
         let cases = [
-            (Windows, X64, folder(), "Hydra-5.0.3-windows-x64.zip"),
-            (Windows, Arm64, folder(), "Hydra-5.0.3-windows-arm64.zip"),
-            (Windows, X64, manual(), "Hydra-5.0.3-windows-x64.zip"),
-            (Windows, Arm64, manual(), "Hydra-5.0.3-windows-arm64.zip"),
+            (
+                Windows,
+                X64,
+                folder(),
+                "Hydra-5.0.3-windows-x64-portable.zip",
+            ),
+            (
+                Windows,
+                Arm64,
+                folder(),
+                "Hydra-5.0.3-windows-arm64-portable.zip",
+            ),
+            (
+                Windows,
+                X64,
+                manual(),
+                "Hydra-5.0.3-windows-x64-portable.zip",
+            ),
+            (
+                Windows,
+                Arm64,
+                manual(),
+                "Hydra-5.0.3-windows-arm64-portable.zip",
+            ),
             (Linux, X64, appimage(), "Hydra-5.0.3-linux-x86_64.AppImage"),
             (
                 Linux,
@@ -560,7 +580,7 @@ releaseDate: '2026-12-16T00:00:00.000Z'
     #[test]
     fn arm64_never_matches_x64() {
         for name in [
-            "Hydra-5.0.3-windows-arm64.zip",
+            "Hydra-5.0.3-windows-arm64-portable.zip",
             "hydra_ARM64_Windows_6.0.zip",
             "Hydra-x64ish-aarch64-linux.AppImage",
             "Hydra-5.0.3-linux-arm64.deb",

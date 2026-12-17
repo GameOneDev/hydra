@@ -23,9 +23,9 @@ NAMES = [
     f"Hydra-{VERSION}-macos-arm64.zip",
     f"Hydra-{VERSION}-macos-x64.zip",
     f"Hydra-{VERSION}-windows-arm64-setup.exe",
-    f"Hydra-{VERSION}-windows-arm64.zip",
+    f"Hydra-{VERSION}-windows-arm64-portable.zip",
     f"Hydra-{VERSION}-windows-x64-setup.exe",
-    f"Hydra-{VERSION}-windows-x64.zip",
+    f"Hydra-{VERSION}-windows-x64-portable.zip",
 ]
 DATE = "2026-12-16T10:00:00.000Z"
 

@@ -15,8 +15,8 @@ name: Release (Hydra)
 #                  dry run)
 #
 # Release files, for <version> (5.0.3, or 5.0.3-beta.1 on the beta channel):
-#   Hydra-<version>-windows-x64.zip, -windows-x64-setup.exe,
-#   Hydra-<version>-windows-arm64.zip, -windows-arm64-setup.exe,
+#   Hydra-<version>-windows-x64-portable.zip, -windows-x64-setup.exe,
+#   Hydra-<version>-windows-arm64-portable.zip, -windows-arm64-setup.exe,
 #   Hydra-<version>-linux-x86_64.AppImage, -linux-amd64.deb, -linux-x86_64.rpm,
 #   Hydra-<version>-macos-arm64.zip, -macos-x64.zip,
 #   latest.yml        every file above (electron-builder's format, sha512).
@@ -333,13 +333,13 @@ jobs:
           rm -f "$RUNNER_TEMP"/packages/*-setup.exe "$RUNNER_TEMP"/packages/*.yml
           for arch in x64 arm64; do
             bash tools/package/build-installer.sh \
-              "$RUNNER_TEMP/packages/Hydra-$VERSION-windows-$arch.zip" "$RUNNER_TEMP/setup"
+              "$RUNNER_TEMP/packages/Hydra-$VERSION-windows-$arch-portable.zip" "$RUNNER_TEMP/setup"
           done
 
       - name: Check the release files
         run: |
           shopt -s nullglob
-          expected=(windows-x64.zip windows-x64-setup.exe windows-arm64.zip windows-arm64-setup.exe
+          expected=(windows-x64-portable.zip windows-x64-setup.exe windows-arm64-portable.zip windows-arm64-setup.exe
             linux-x86_64.AppImage linux-amd64.deb linux-x86_64.rpm macos-arm64.zip macos-x64.zip)
           cp "$RUNNER_TEMP"/setup/*.exe "$RUNNER_TEMP/packages/"
           failed=0
