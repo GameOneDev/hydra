@@ -12,7 +12,8 @@ name: Release (Hydra)
 #                  (tools/package/build-installer.sh, NSIS) and writes the
 #                  update info files (tools/release/update_info.py)
 #   publish        creates the release v<version> with all of it (not in a
-#                  dry run)
+#                  dry run): a draft by default (the draft checkbox), which
+#                  you publish on GitHub; nothing reads it until then
 #
 # Release files, for <version> (5.0.3, or 5.0.3-beta.1 on the beta channel):
 #   Hydra-<version>-windows-x64-portable.zip, -windows-x64-setup.exe,
@@ -70,6 +71,10 @@ on:
         default: true
       v4-cleanup:
         description: "Windows Hydra removes the Electron app (v4) it replaces, a minute after it starts (its data stays)"
+        type: boolean
+        default: true
+      draft:
+        description: "Draft: upload everything to a draft release that you publish by hand on GitHub (no updater sees it until then)"
         type: boolean
         default: true
       dry-run:
@@ -431,14 +436,21 @@ jobs:
       - name: Create the GitHub release
         env:
           SUMMARY: ${{ inputs.summary }}
+          DRAFT: ${{ inputs.draft }}
         run: |
-          # a run that failed here can leave a draft behind (gh uploads the
-          # files to a draft and publishes it once they're all there, so
-          # updaters never see a release without its latest.yml)
+          # a draft of this version, from a run that failed here (gh uploads
+          # the files to a draft and publishes it once they're all there, so
+          # updaters never see a release without its latest.yml) or from an
+          # earlier draft run, is replaced
           if [ "$(gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null)" = true ]; then
             gh release delete "v$VERSION" --repo "$GITHUB_REPOSITORY" --yes
           fi
-          if [ "$CHANNEL" = beta ]; then
+          if [ "$DRAFT" = true ]; then
+            # GitHub's Publish button sets "Latest" (stable) or keeps the
+            # pre-release mark (beta); a draft can't be marked latest
+            flags=(--draft)
+            if [ "$CHANNEL" = beta ]; then flags+=(--prerelease); fi
+          elif [ "$CHANNEL" = beta ]; then
             flags=(--prerelease --latest=false)
           else
             flags=(--latest)
@@ -458,9 +470,12 @@ jobs:
               gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
             done
 
+  # A draft has no tag yet: save-stats-schemas.yml attaches them when you
+  # publish it (its release trigger).
   schemas:
     name: Attach the save stats schemas
     needs: [check, publish]
+    if: ${{ !inputs.draft }}
     permissions:
       contents: write
     uses: ./.github/workflows/save-stats-schemas.yml
