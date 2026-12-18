@@ -29,6 +29,11 @@
 ; version already installed does nothing: each quit of a remaining Electron
 ; app would otherwise reinstall it and close a running Hydra.
 ; Hydra registers the hydralauncher:// handler itself when it starts.
+;
+; Everything it adds is named "Hydra Neo" (its shortcuts, its "Installed
+; apps" entry), so it installs beside the Electron app, whose shortcuts and
+; entry are "Hydra", without replacing them. 5.0.2-beta.1's setup named its
+; shortcuts Hydra.lnk; a Hydra.lnk that starts this install is renamed.
 
 Unicode true
 ManifestDPIAware true
@@ -40,12 +45,14 @@ SetCompressor /SOLID lzma
 !endif
 
 !define EXE "Hydra Neo.exe"
-!define PRODUCT "Hydra"
+!define PRODUCT "Hydra Neo"
 !define PUBLISHER "Hydra"
 !define UNINSTALLER "Uninstall Hydra Neo.exe"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\HydraNeo"
 !define PROTOCOL_KEY "Software\Classes\hydralauncher"
-!define SHORTCUT "Hydra.lnk"
+!define SHORTCUT "Hydra Neo.lnk"
+; the Electron app's shortcut name, also what 5.0.2-beta.1's setup used
+!define OLD_SHORTCUT "Hydra.lnk"
 ; half-second steps: ask Hydra to close, force it after 5 s, give up after 20 s
 !define CLOSE_FORCE_STEP 10
 !define CLOSE_GIVE_UP_STEP 40
@@ -74,8 +81,14 @@ VIAddVersionKey "LegalCopyright" "Apache License 2.0 with Commons Clause"
 !define MUI_UNICON "${ICON}"
 !define MUI_ABORTWARNING
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${EXE}"
-!define MUI_FINISHPAGE_RUN_TEXT "Start Hydra"
+!define MUI_FINISHPAGE_RUN_TEXT "Start ${PRODUCT}"
 
+; what is installed and where, and an Install button (a silent run, such as
+; the Electron app's update, shows no pages)
+!define MUI_WELCOMEPAGE_TITLE "Install ${PRODUCT} ${VERSION}"
+!define MUI_WELCOMEPAGE_TEXT "${PRODUCT} will be installed for your Windows account in:$\r$\n$\r$\n$LOCALAPPDATA\Programs\Hydra Neo$\r$\n$\r$\nIt doesn't need administrator rights, and your Hydra data stays where it is.$\r$\n$\r$\nClick Install to continue."
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW WelcomeShow
+!insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
 ; a page's custom functions are defined right before it
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW FinishShow
@@ -108,7 +121,7 @@ Function ${un}CloseHydra
     ${EndIf}
     ${If} $0 == 0
       ${IfNot} ${Silent}
-        MessageBox MB_OKCANCEL|MB_ICONINFORMATION "Hydra is running. Choose OK to close it and continue." /SD IDOK IDOK +2
+        MessageBox MB_OKCANCEL|MB_ICONINFORMATION "${PRODUCT} is running. Choose OK to close it and continue." /SD IDOK IDOK +2
         Quit
       ${EndIf}
       nsExec::Exec '"$SYSDIR\taskkill.exe" /IM "${EXE}"'
@@ -117,7 +130,7 @@ Function ${un}CloseHydra
       nsExec::Exec '"$SYSDIR\taskkill.exe" /F /IM "${EXE}"'
       Pop $1
     ${ElseIf} $0 >= ${CLOSE_GIVE_UP_STEP}
-      MessageBox MB_ICONSTOP "Hydra is still running. Close it and run the setup again." /SD IDOK
+      MessageBox MB_ICONSTOP "${PRODUCT} is still running. Close it and run the setup again." /SD IDOK
       SetErrorLevel 2
       Quit
     ${EndIf}
@@ -166,7 +179,7 @@ Function .onInit
   ${EndIf}
 !else
   ${IfNot} ${RunningX64}
-    MessageBox MB_ICONSTOP "Hydra needs 64-bit Windows." /SD IDOK
+    MessageBox MB_ICONSTOP "${PRODUCT} needs 64-bit Windows." /SD IDOK
     SetErrorLevel 2
     Quit
   ${EndIf}
@@ -180,10 +193,20 @@ Section "Hydra" SecMain
   File /r "${APP_DIR}\*"
   WriteUninstaller "$INSTDIR\${UNINSTALLER}"
 
-  ; Electron Hydra's update (--updated) replaces its desktop shortcut, which
-  ; has the same name, but doesn't add one the user deleted
+  ; 5.0.2-beta.1's shortcuts, named like the Electron app's: renamed below
+  Push "$DESKTOP\${OLD_SHORTCUT}"
+  Call DeleteOwnShortcut
+  Pop $3
+  Push "$SMPROGRAMS\${OLD_SHORTCUT}"
+  Call DeleteOwnShortcut
+  Pop $4
+  ; Electron Hydra's update (--updated) adds a desktop shortcut only where
+  ; the Electron app has one (its cleanup removes that one later), so it
+  ; doesn't bring back one the user deleted
   ${If} $Updated == 0
   ${OrIf} ${FileExists} "$DESKTOP\${SHORTCUT}"
+  ${OrIf} ${FileExists} "$DESKTOP\${OLD_SHORTCUT}"
+  ${OrIf} $3 == 1
     CreateShortcut "$DESKTOP\${SHORTCUT}" "$INSTDIR\${EXE}"
   ${EndIf}
   CreateShortcut "$SMPROGRAMS\${SHORTCUT}" "$INSTDIR\${EXE}"
@@ -217,7 +240,13 @@ Function .onInstSuccess
   ${EndIf}
 FunctionEnd
 
-; --force-run starts Hydra anyway: no "Start Hydra" box
+; the welcome page's Next button installs
+Function WelcomeShow
+  GetDlgItem $0 $HWNDPARENT 1
+  SendMessage $0 ${WM_SETTEXT} 0 "STR:&Install"
+FunctionEnd
+
+; --force-run starts Hydra anyway: no "Start Hydra Neo" box
 Function FinishShow
   ${If} $ForceRun == 1
     SendMessage $mui.FinishPage.Run ${BM_SETCHECK} ${BST_UNCHECKED} 0
@@ -225,14 +254,17 @@ Function FinishShow
   ${EndIf}
 FunctionEnd
 
-; Deletes the shortcut on the stack when it starts this install's Hydra:
-; the Electron app's shortcuts have the same name. One whose target can't be
-; read stays. The path goes through an environment variable, so quotes in it
-; (a user name) can't break the PowerShell command.
-Function un.DeleteOwnShortcut
+; Deletes the shortcut on the stack when it starts this install's Hydra, and
+; leaves 1 on the stack if it did (else 0): the Electron app's shortcuts have
+; the same name as 5.0.2-beta.1's. One whose target can't be read stays. The
+; path goes through an environment variable, so quotes in it (a user name)
+; can't break the PowerShell command.
+!macro DELETE_OWN_SHORTCUT un
+Function ${un}DeleteOwnShortcut
   Exch $0
   Push $1
   Push $2
+  StrCpy $R9 0
   ${If} ${FileExists} $0
     System::Call 'kernel32::SetEnvironmentVariable(t "HYDRA_SHORTCUT", t r0)i'
     nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "[Console]::Out.Write((New-Object -ComObject WScript.Shell).CreateShortcut($$env:HYDRA_SHORTCUT).TargetPath)"'
@@ -241,19 +273,32 @@ Function un.DeleteOwnShortcut
     ${If} $1 == 0
     ${AndIf} $2 == "$INSTDIR\${EXE}"
       Delete $0
+      StrCpy $R9 1
     ${EndIf}
   ${EndIf}
   Pop $2
   Pop $1
   Pop $0
+  Push $R9
 FunctionEnd
+!macroend
+!insertmacro DELETE_OWN_SHORTCUT ""
+!insertmacro DELETE_OWN_SHORTCUT "un."
 
 Section "Uninstall"
   Call un.CloseHydra
   Push "$DESKTOP\${SHORTCUT}"
   Call un.DeleteOwnShortcut
+  Pop $0
   Push "$SMPROGRAMS\${SHORTCUT}"
   Call un.DeleteOwnShortcut
+  Pop $0
+  Push "$DESKTOP\${OLD_SHORTCUT}"
+  Call un.DeleteOwnShortcut
+  Pop $0
+  Push "$SMPROGRAMS\${OLD_SHORTCUT}"
+  Call un.DeleteOwnShortcut
+  Pop $0
   ; the hydralauncher:// handler, when it is this install's
   ReadRegStr $0 HKCU "${PROTOCOL_KEY}\shell\open\command" ""
   StrCpy $1 '"$INSTDIR\${EXE}"'
