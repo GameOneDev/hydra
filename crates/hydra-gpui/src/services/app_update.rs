@@ -233,6 +233,7 @@ pub fn init(cx: &mut App) {
         changed_at: Instant::now(),
     });
     cx.set_global(UpdateGlobal(entity));
+    super::beta_updates::init(); // fork: a beta build takes the next beta
     if let Ok(state) = std::env::var("HYDRA_DEV_UPDATE_STATE") {
         dev_state(&state, cx);
         return;

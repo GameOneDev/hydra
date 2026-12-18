@@ -196,6 +196,12 @@ them (`tools/package/build-installer.sh`, NSIS) and writes `latest.yml`
 - **v4-cleanup** (beta and stable, checked by default): Windows Hydra
   removes the Electron app it replaces (program, shortcuts, login item; not
   its data) a minute after it starts. Unchecked, both stay installed.
+- **Draft** (checked by default): the release is created as a draft. Check
+  its files, edit the notes, then press **Publish release** on GitHub; until
+  then no updater sees it,. A stable draft gets "Set as the latest release"
+  on that page, a beta keeps its pre-release mark. Running the workflow again
+  for the same version replaces its draft. Unchecked, the release is
+  published at once.
 - **Electron Hydra checkboxes** (stable only, all checked by default): v4 on
   Windows x64 updates through `latest.yml` (it runs the x64 setup). Each box
   adds the file v4 reads elsewhere: `latest-arm64.yml` (Windows ARM64, runs
