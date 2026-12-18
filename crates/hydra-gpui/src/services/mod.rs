@@ -11,6 +11,7 @@ pub mod auth;
 pub mod auth_gtk;
 pub mod auth_window;
 pub mod autolaunch;
+pub mod beta_updates; // fork
 pub mod chat;
 pub mod checkout;
 pub mod classics;
