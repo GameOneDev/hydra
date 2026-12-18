@@ -198,8 +198,7 @@ them (`tools/package/build-installer.sh`, NSIS) and writes `latest.yml`
   its data) a minute after it starts. Unchecked, both stay installed.
 - **Draft** (checked by default): the release is created as a draft. Check
   its files, edit the notes, then press **Publish release** on GitHub; until
-  then no updater sees it, and publishing it attaches
-  `save-stats-schemas.json`. A stable draft gets "Set as the latest release"
+  then no updater sees it,. A stable draft gets "Set as the latest release"
   on that page, a beta keeps its pre-release mark. Running the workflow again
   for the same version replaces its draft. Unchecked, the release is
   published at once.

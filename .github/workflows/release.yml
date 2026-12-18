@@ -469,15 +469,3 @@ jobs:
             while read -r id; do
               gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
             done
-
-  # A draft has no tag yet: save-stats-schemas.yml attaches them when you
-  # publish it (its release trigger).
-  schemas:
-    name: Attach the save stats schemas
-    needs: [check, publish]
-    if: ${{ !inputs.draft }}
-    permissions:
-      contents: write
-    uses: ./.github/workflows/save-stats-schemas.yml
-    with:
-      tag: v${{ needs.check.outputs.version }}
