@@ -33,7 +33,9 @@
 ; Everything it adds is named "Hydra Neo" (its shortcuts, its "Installed
 ; apps" entry), so it installs beside the Electron app, whose shortcuts and
 ; entry are "Hydra", without replacing them. 5.0.2-beta.1's setup named its
-; shortcuts Hydra.lnk; a Hydra.lnk that starts this install is renamed.
+; shortcuts Hydra.lnk, over the Electron app's: a Hydra.lnk that starts this
+; install is replaced by Hydra Neo.lnk, and pointed at the Electron app
+; again when it is still installed (the uninstaller does that too).
 
 Unicode true
 ManifestDPIAware true
@@ -53,6 +55,8 @@ SetCompressor /SOLID lzma
 !define SHORTCUT "Hydra Neo.lnk"
 ; the Electron app's shortcut name, also what 5.0.2-beta.1's setup used
 !define OLD_SHORTCUT "Hydra.lnk"
+; where the Electron app's installer records its folder (electron_cleanup.rs)
+!define ELECTRON_KEY "Software\5c15b0c3-fe4f-5c4b-8f22-d37bfd0a3904"
 ; half-second steps: ask Hydra to close, force it after 5 s, give up after 20 s
 !define CLOSE_FORCE_STEP 10
 !define CLOSE_GIVE_UP_STEP 40
@@ -193,20 +197,29 @@ Section "Hydra" SecMain
   File /r "${APP_DIR}\*"
   WriteUninstaller "$INSTDIR\${UNINSTALLER}"
 
-  ; 5.0.2-beta.1's shortcuts, named like the Electron app's: renamed below
+  ; 5.0.2-beta.1's shortcuts, named like the Electron app's: renamed below,
+  ; and the Electron app's put back
   Push "$DESKTOP\${OLD_SHORTCUT}"
   Call DeleteOwnShortcut
   Pop $3
   Push "$SMPROGRAMS\${OLD_SHORTCUT}"
   Call DeleteOwnShortcut
   Pop $4
+  ${If} $3 == 1
+    Push "$DESKTOP\${OLD_SHORTCUT}"
+    Call RestoreElectronShortcut
+  ${EndIf}
+  ${If} $4 == 1
+    Push "$SMPROGRAMS\${OLD_SHORTCUT}"
+    Call RestoreElectronShortcut
+  ${EndIf}
+  SetOutPath "$INSTDIR"
   ; Electron Hydra's update (--updated) adds a desktop shortcut only where
   ; the Electron app has one (its cleanup removes that one later), so it
   ; doesn't bring back one the user deleted
   ${If} $Updated == 0
   ${OrIf} ${FileExists} "$DESKTOP\${SHORTCUT}"
   ${OrIf} ${FileExists} "$DESKTOP\${OLD_SHORTCUT}"
-  ${OrIf} $3 == 1
     CreateShortcut "$DESKTOP\${SHORTCUT}" "$INSTDIR\${EXE}"
   ${EndIf}
   CreateShortcut "$SMPROGRAMS\${SHORTCUT}" "$INSTDIR\${EXE}"
@@ -285,6 +298,26 @@ FunctionEnd
 !insertmacro DELETE_OWN_SHORTCUT ""
 !insertmacro DELETE_OWN_SHORTCUT "un."
 
+; Puts back the Electron app's shortcut on the stack (5.0.2-beta.1's setup
+; replaced it), when the Electron app is still installed.
+!macro RESTORE_ELECTRON_SHORTCUT un
+Function ${un}RestoreElectronShortcut
+  Exch $0
+  Push $1
+  ReadRegStr $1 HKCU "${ELECTRON_KEY}" "InstallLocation"
+  ${If} $1 != ""
+  ${AndIf} ${FileExists} "$1\Hydra.exe"
+  ${AndIfNot} ${FileExists} $0
+    SetOutPath $1
+    CreateShortcut $0 "$1\Hydra.exe"
+  ${EndIf}
+  Pop $1
+  Pop $0
+FunctionEnd
+!macroend
+!insertmacro RESTORE_ELECTRON_SHORTCUT ""
+!insertmacro RESTORE_ELECTRON_SHORTCUT "un."
+
 Section "Uninstall"
   Call un.CloseHydra
   Push "$DESKTOP\${SHORTCUT}"
@@ -296,9 +329,17 @@ Section "Uninstall"
   Push "$DESKTOP\${OLD_SHORTCUT}"
   Call un.DeleteOwnShortcut
   Pop $0
+  ${If} $0 == 1
+    Push "$DESKTOP\${OLD_SHORTCUT}"
+    Call un.RestoreElectronShortcut
+  ${EndIf}
   Push "$SMPROGRAMS\${OLD_SHORTCUT}"
   Call un.DeleteOwnShortcut
   Pop $0
+  ${If} $0 == 1
+    Push "$SMPROGRAMS\${OLD_SHORTCUT}"
+    Call un.RestoreElectronShortcut
+  ${EndIf}
   ; the hydralauncher:// handler, when it is this install's
   ReadRegStr $0 HKCU "${PROTOCOL_KEY}\shell\open\command" ""
   StrCpy $1 '"$INSTDIR\${EXE}"'
