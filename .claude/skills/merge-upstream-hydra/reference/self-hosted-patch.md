@@ -30,6 +30,13 @@ than trusting it: it is a map, and maps age.
 | `needsSubscription: true` on a call | Routed to the server unless it matches `OFFICIAL_ONLY_PREFIXES`. |
 | `forceSelfHostedApi`, `forceOfficialApi` | Per-call overrides, main process only. `forceSelfHostedApi` with no server configured throws. |
 
+Hydra 5 (Rust) keeps the same idea in `crates/hydra-core/src/self_hosted/router.rs`
+(`rule`): `ServerOnly` rows are the fork's own paths and never reach official.
+Besides the storage prefixes above, it routes `/profile/server-admin` and
+`/profile/server-admin/session` there (capability `admin-panel`: a Hydra account
+listed as an admin opens the server's `/admin` panel from the launcher). An
+upstream path that ever collides with them must stay on the server.
+
 A new upstream feature that is **storage a subscription unlocks** belongs in
 `CLOUD_ROUTED_PREFIXES` (and on the server). A new subscriber-only service that
 only official Hydra can perform belongs in `OFFICIAL_ONLY_PREFIXES`. Anything

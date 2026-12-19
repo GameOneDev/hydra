@@ -16,6 +16,8 @@
 //!
 //! - [`achievements`]: the server's unlocks, souvenir images and combined
 //!   view read back on a game's page.
+//! - [`admin`]: the account's admin role on the server and the admin
+//!   panel's one-time sign-in link (and its webview's policy).
 //! - [`artwork`]: the custom artwork the server keeps, read back into the
 //!   own library and onto profiles.
 //! - [`banner`]: the profile banner on the server without a real
@@ -42,6 +44,7 @@
 //! The state is process-wide: both `HydraApi` instances route by it.
 
 pub mod achievements;
+pub mod admin;
 pub mod artwork;
 pub mod banner;
 pub mod cloud_saves;

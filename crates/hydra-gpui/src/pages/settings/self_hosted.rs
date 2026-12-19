@@ -154,10 +154,12 @@ impl SettingsPage {
     }
 
     pub(super) fn self_hosted_panel(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let status = crate::services::self_hosted::status(cx)
-            .read(cx)
-            .status
-            .clone();
+        let (status, admin) = {
+            let model = crate::services::self_hosted::status(cx).read(cx);
+            // the account is one of the server's admins (it offers the panel)
+            let admin = model.admin && model.offers(self_hosted::admin::FEATURE);
+            (model.status.clone(), admin)
+        };
         let form = self.self_hosted_form(cx);
         let url_state = form.url.clone();
         let url_text = form.url_text.trim().to_string();
@@ -238,10 +240,23 @@ impl SettingsPage {
                     .text_color(hex(theme::MUTED))
                     .child(SharedString::from(format!("· {text}")))
             }));
+        let opening = crate::services::server_admin::opening();
         let actions = (!saved.is_empty()).then(|| {
             div()
                 .flex()
                 .gap(px(8.))
+                .when(admin, |row| {
+                    row.child(
+                        button("self-hosted-admin-panel", ButtonTheme::Primary)
+                            .disabled(opening)
+                            .label(if opening {
+                                tr("settings.self_hosted_admin_panel_opening")
+                            } else {
+                                tr("settings.self_hosted_admin_panel")
+                            })
+                            .on_click(|_, _, cx| crate::services::server_admin::open(cx)),
+                    )
+                })
                 .child(
                     button("self-hosted-check", ButtonTheme::Outline)
                         .label(tr("settings.self_hosted_check_again"))
@@ -254,6 +269,12 @@ impl SettingsPage {
                             page.self_hosted_save(None, cx)
                         })),
                 )
+        });
+        let admin_note = (admin && !saved.is_empty()).then(|| {
+            div()
+                .text_size(px(12.))
+                .text_color(hex(theme::MUTED))
+                .child(tr("settings.self_hosted_admin_panel_description"))
         });
         let test_row = test.as_ref().map(|probe| {
             let (text, severity) = test_line(probe);
@@ -302,6 +323,7 @@ impl SettingsPage {
                     .child(status_row)
                     .children(outdated)
                     .children(actions)
+                    .children(admin_note)
                     .child(
                         div()
                             .text_size(px(12.))

@@ -766,6 +766,8 @@ impl<'a> Call<'a> {
             || path.starts_with("/profile/games/epic/")
             || (self.method == "get" && path.starts_with("/profile/games"))
             || path == "/emulators/ps4/pkg-keys"
+            // fork: the admin panel's one-time sign-in link
+            || path == crate::self_hosted::admin::SESSION_PATH
     }
 
     fn log_request(&self) {

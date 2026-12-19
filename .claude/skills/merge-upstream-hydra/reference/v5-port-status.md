@@ -52,7 +52,10 @@ exact path shape:
   (`cloud-saves-legacy`), `/profile/games/artwork[/{userId}]`, banner(s),
   hidden-games, playtime, stats and `/profile/achievements/{userId}`
   (`achievements`), members, game-links (`achievements-combined`),
-  hd-screenshots (`screenshots-hd`).
+  hd-screenshots (`screenshots-hd`), and `/profile/server-admin` with its
+  `/session` (`admin-panel`: the account's admin role and the admin panel's
+  one-time sign-in link, `self_hosted/admin.rs`; they carry the official
+  token, so they must never fall through to official).
 - Dual writes and server-only reads of a path official also has go through
   `router::with_target(Target::SelfHosted, ..)`: the achievements mirror
   (`self_hosted/mirror.rs`), the souvenir host (`self_hosted/souvenirs.rs`,

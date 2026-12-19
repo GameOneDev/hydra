@@ -149,6 +149,11 @@ fn rule(path: &str) -> Option<Need> {
         Need::ServerOnly(Some("achievements"))
     } else if under(p, "/profile/members") {
         Need::ServerOnly(None)
+    } else if under(p, super::admin::ROLE_PATH) {
+        // the account's admin role on the server and the panel's one-time
+        // sign-in link (`/session`): the official token must never carry
+        // them to official Hydra
+        Need::ServerOnly(Some(super::admin::FEATURE))
     } else if under(p, "/profile/game-links") {
         Need::ServerOnly(Some("achievements-combined"))
     } else if under(p, "/profile/hd-screenshots") {
@@ -286,6 +291,7 @@ mod tests {
             "hidden-games",
             "achievements-combined",
             "screenshots-hd",
+            "admin-panel",
         ])
     }
 
@@ -345,6 +351,8 @@ mod tests {
             ("get", "/profile/games/artwork/user1"),
             ("put", "/profile/banner"),
             ("get", "/profile/achievements/user1"),
+            ("get", "/profile/server-admin"),
+            ("post", "/profile/server-admin/session"),
         ] {
             assert_eq!(go(&state, method, path), to_server(), "{method} {path}");
         }
@@ -445,6 +453,8 @@ mod tests {
         ("get", "/profile/members/user1"),
         ("put", "/profile/game-links"),
         ("get", "/profile/hd-screenshots/lookup"),
+        ("get", "/profile/server-admin"),
+        ("post", "/profile/server-admin/session"),
     ];
 
     #[test]
@@ -464,6 +474,48 @@ mod tests {
                 assert!(matches!(route, Route::Refused(_)), "{method} {path}");
             }
         }
+    }
+
+    #[test]
+    fn the_admin_panel_paths_never_reach_official() {
+        // the role check and the one-time sign-in link carry the official
+        // token: never to official Hydra, whatever the state or the forced
+        // host, and only to a server that offers the panel
+        let paths = [
+            ("get", "/profile/server-admin"),
+            ("post", "/profile/server-admin/session"),
+        ];
+        let without_panel = server(&["cloud-saves-v2", "launcher-5", "banners"]);
+        let unknown = State {
+            url: Some(URL.into()),
+            capabilities: None,
+        };
+        for (method, path) in paths {
+            assert_eq!(
+                go(&server(&["admin-panel"]), method, path),
+                to_server(),
+                "{method} {path}"
+            );
+            for state in [&official(), &without_panel, &unknown] {
+                let route = go(state, method, path);
+                assert!(matches!(route, Route::Refused(_)), "{method} {path}");
+                assert!(!route.signs_out_on_401(), "{method} {path}");
+            }
+            for state in [official(), without_panel.clone(), everything()] {
+                assert!(
+                    matches!(
+                        route(&state, path, Some(Target::Official)),
+                        Route::Refused(_)
+                    ),
+                    "{method} {path}"
+                );
+            }
+        }
+        // neighbours aren't the panel's
+        assert_eq!(
+            go(&everything(), "get", "/profile/server-adminx"),
+            Route::Official
+        );
     }
 
     #[test]

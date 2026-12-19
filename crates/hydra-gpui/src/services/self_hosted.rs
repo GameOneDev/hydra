@@ -32,6 +32,10 @@ pub struct SelfHostedStatus {
     /// What the router trusts the server with now: its last answer (kept
     /// while a re-probe fails), empty before the first one.
     pub offered: BTreeSet<String>,
+    /// The signed-in account is an admin of the server (it offers
+    /// `admin-panel`): the settings page's "Open admin panel". Kept by
+    /// `server_admin`; false until the server said so.
+    pub admin: bool,
 }
 
 impl SelfHostedStatus {
@@ -197,6 +201,7 @@ pub fn install(cx: &mut App) {
         status: Status::disabled(),
         url: None,
         offered: BTreeSet::new(),
+        admin: false,
     });
     cx.set_global(StatusGlobal {
         entity,
@@ -277,6 +282,9 @@ pub fn stores_v2(shop: &str, object_id: &str) -> bool {
 
 /// The hooks the ported features need on a change of server or features.
 fn register_hooks(cx: &mut App) {
+    // the admin role follows the server: gone with it (and its window),
+    // asked again when the server offers the panel
+    on_server_change(cx, super::server_admin::on_server_change);
     // a server now taking souvenirs (a new one included): the account's
     // visibility goes to it, paused uploads resume and the running games'
     // Wayland shares are prepared (the gates read it live; emulator tracking

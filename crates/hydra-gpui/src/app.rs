@@ -428,6 +428,8 @@ pub fn reload_user_then(cx: &mut App, done: impl FnOnce(&mut App) + 'static) {
         hydra_analytics::set_user(None);
         // a session that ended on its own leaves it: the next user isn't them
         storage_remove("userDetails");
+        // fork: no admin role (and no admin panel window) signed out
+        crate::services::server_admin::signed_out(cx);
         session(cx).update(cx, |s, cx| {
             *s = Session {
                 loaded: true,
@@ -465,6 +467,8 @@ pub fn reload_user_then(cx: &mut App, done: impl FnOnce(&mut App) + 'static) {
                 crate::services::epic::on_auth_maybe_changed();
                 apply_user(&me, cx);
                 crate::souvenir_sync::on_user_refreshed(&me);
+                // fork: the account's admin role on the self-hosted server
+                crate::services::server_admin::refresh(cx);
                 done(cx);
             }
             Err(error) => {

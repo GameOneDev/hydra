@@ -68,6 +68,7 @@ pub mod realtime;
 pub mod rendering;
 pub mod save_stats;
 pub mod self_hosted;
+pub mod server_admin; // fork: the self-hosted server's admin panel
 pub mod social;
 pub mod steam_browser;
 pub mod steam_executable_check;
