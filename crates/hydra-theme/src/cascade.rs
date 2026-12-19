@@ -68,6 +68,10 @@ const INHERITED: [&str; 3] = ["color", "font-family", "font-size"];
 pub struct Cascade {
     /// slot → state → pseudo-element → computed.
     slots: HashMap<String, [HashMap<Option<PseudoElement>, Computed>; 4]>,
+    /// The custom properties in scope on `body` (its own and the root's),
+    /// in the normal state: the page-wide settings a theme declares on
+    /// `:root` (the window material, [`crate::window`]).
+    root_vars: HashMap<String, String>,
 }
 
 struct CompiledRule {
@@ -190,6 +194,7 @@ impl Cascade {
 
         let mut slots: HashMap<String, [HashMap<Option<PseudoElement>, Computed>; 4]> =
             HashMap::new();
+        let mut root_vars = HashMap::new();
         for state in State::ALL {
             let per_node = &hits[state.index()];
             // custom properties and inherited properties, parents first
@@ -215,6 +220,17 @@ impl Cascade {
                     }
                 }
                 inherited[i] = inh;
+            }
+            if state == State::Normal {
+                // `body` sees the root's custom properties and its own; a
+                // skeleton without one, the root element's
+                let body = nodes
+                    .iter()
+                    .position(|n| n.slot.as_deref() == Some(dom::slots::BODY))
+                    .or_else(|| nodes.iter().position(|n| n.parent.is_none()));
+                if let Some(i) = body {
+                    root_vars = env[i].clone();
+                }
             }
             for (i, node) in nodes.iter().enumerate() {
                 let Some(slot) = &node.slot else { continue };
@@ -258,7 +274,7 @@ impl Cascade {
                 report.unmatched.push(selector);
             }
         }
-        (Cascade { slots }, report)
+        (Cascade { slots, root_vars }, report)
     }
 
     /// The slot's style in `state` (and on `pseudo`), if the theme matches it.
@@ -269,6 +285,12 @@ impl Cascade {
         pseudo: Option<PseudoElement>,
     ) -> Option<&Computed> {
         self.slots.get(slot)?[state.index()].get(&pseudo)
+    }
+
+    /// A custom property (`--name`) as `body` sees it: set on `:root`,
+    /// `html` or `body`, `var()`s substituted.
+    pub fn root_var(&self, name: &str) -> Option<&str> {
+        self.root_vars.get(name).map(String::as_str)
     }
 }
 

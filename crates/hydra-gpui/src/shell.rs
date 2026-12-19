@@ -1214,6 +1214,9 @@ impl Render for Shell {
         crate::gradients::drop_retired_platinum_textures(window);
         // a custom theme's @media queries follow the window's size
         crate::custom_theme::viewport(window.viewport_size(), cx);
+        // a theme's window material (Mica, Acrylic, transparency)
+        crate::custom_theme::sync_window_material(window);
+        let window_opaque = !crate::custom_theme::window_material().is_transparent();
         frames::begin();
         ANIMATING.with(|a| a.set(false));
         // the system's frame came or went: the cached title bar shows or
@@ -1293,7 +1296,9 @@ impl Render for Shell {
             .size_full()
             .flex()
             .flex_col()
-            .bg(theme::hex(theme::BACKGROUND))
+            // under a theme's window material, the theme's own backgrounds
+            // decide what shows through
+            .when(window_opaque, |d| d.bg(theme::hex(theme::BACKGROUND)))
             .map(theme::root_font)
             // the body font size and Noto Sans' natural line height:
             // window-level layers (modals) inherit these instead of GPUI's

@@ -144,6 +144,72 @@ pub fn with_style<R>(slot: &str, state: State, f: impl FnOnce(&BoxStyle) -> R) -
     active.styles.get(slot, state).map(f)
 }
 
+/// The window material the active theme asks for
+/// (`--hydra-window-material`, [`hydra_theme::window`]); opaque without a
+/// theme.
+pub fn window_material() -> hydra_theme::WindowMaterial {
+    current()
+        .map(|a| a.styles.window_material())
+        .unwrap_or_default()
+}
+
+thread_local! {
+    /// The material last given to a window, and which window: the main
+    /// window opens opaque, and one opened again starts over.
+    static APPLIED: std::cell::Cell<Option<(gpui::WindowId, hydra_theme::WindowMaterial)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Gives `window` (the main window, each frame) the active theme's window
+/// material when it changed.
+pub fn sync_window_material(window: &gpui::Window) {
+    let material = window_material();
+    let id = window.window_handle().window_id();
+    let applied = APPLIED.with(|a| a.get());
+    let current = match applied {
+        Some((applied_id, m)) if applied_id == id => m,
+        _ => hydra_theme::WindowMaterial::Opaque,
+    };
+    if current == material {
+        return;
+    }
+    log::info!("theme: window material {material:?}");
+    window.set_background_appearance(window_appearance(material));
+    APPLIED.with(|a| a.set(Some((id, material))));
+}
+
+/// The platform's background for `material`. Mica is Windows 11's (build
+/// 22621 and later, where DWM has system backdrops); elsewhere, and on
+/// Windows 10, it is the blur the platform has.
+fn window_appearance(material: hydra_theme::WindowMaterial) -> gpui::WindowBackgroundAppearance {
+    use gpui::WindowBackgroundAppearance as A;
+    use hydra_theme::WindowMaterial as M;
+    match material {
+        M::Opaque => A::Opaque,
+        M::Transparent => A::Transparent,
+        M::Blur => A::Blurred,
+        M::Mica if system_backdrops() => A::MicaBackdrop,
+        M::MicaAlt if system_backdrops() => A::MicaAltBackdrop,
+        M::Mica | M::MicaAlt => A::Blurred,
+    }
+}
+
+/// Whether DWM draws Mica (Windows 11 22H2, build 22621, or later).
+fn system_backdrops() -> bool {
+    if !cfg!(windows) {
+        return false;
+    }
+    static SUPPORTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SUPPORTED.get_or_init(|| {
+        let build = sysinfo::System::kernel_version().ok().and_then(|v| {
+            let digits: String = v.chars().take_while(char::is_ascii_digit).collect();
+            digits.parse::<u32>().ok()
+        });
+        log::info!("theme: Windows build {build:?}");
+        build.is_some_and(|b| b >= 22621)
+    })
+}
+
 /// Where Hydra keeps theme files (`<userData>/themes`).
 pub fn themes_root() -> Option<PathBuf> {
     hydra_db::paths::native_user_data().map(|d| d.join("themes"))

@@ -22,6 +22,7 @@ pub mod selector;
 pub mod store;
 pub mod style;
 pub mod values;
+pub mod window;
 
 use std::collections::HashMap;
 
@@ -30,11 +31,14 @@ pub use dom::slots;
 pub use selector::PseudoElement;
 pub use style::{BoxStyle, GridColumns};
 pub use values::Color;
+pub use window::WindowMaterial;
 
 /// Every themed element's style for one theme.
 #[derive(Clone, Debug, Default)]
 pub struct ThemeStyles {
     styles: HashMap<(String, State, Option<PseudoElement>), BoxStyle>,
+    /// The window's background material (`--hydra-window-material`).
+    window_material: WindowMaterial,
 }
 
 /// How far [`ThemeStyles::without_backdrop_blur`] moves a blurred rule's
@@ -71,7 +75,19 @@ impl ThemeStyles {
                 }
             }
         }
-        ThemeStyles { styles }
+        let window_material = cascade
+            .root_var(window::PROPERTY)
+            .and_then(WindowMaterial::parse)
+            .unwrap_or_default();
+        ThemeStyles {
+            styles,
+            window_material,
+        }
+    }
+
+    /// The window's background material the theme asks for ([`window`]).
+    pub fn window_material(&self) -> WindowMaterial {
+        self.window_material
     }
 
     /// The slot's style in `state`, if the theme styles it.
