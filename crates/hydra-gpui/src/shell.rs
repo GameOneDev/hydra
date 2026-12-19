@@ -848,6 +848,9 @@ impl Shell {
                 p.reveal_hash(hash.as_deref(), cx);
                 // `?system=…&section=emulator`: the emulator's detail view
                 p.open_emulation_link(system.as_deref(), section.as_deref(), cx);
+                // fork: `?serverUrl=…` (hydralauncher://self-hosted): the
+                // self-hosted server field filled in, not saved
+                p.open_self_hosted_link(location.param("serverUrl"), cx);
                 // `?theme=…&authorId=…&authorName=…` (install-theme): the import modal
                 p.open_theme_import(
                     location.param("theme"),

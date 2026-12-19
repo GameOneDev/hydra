@@ -1,7 +1,9 @@
 //! Fork: the self-hosted server category. The URL (tested before or after
 //! saving, applied at once, no relaunch), the server's status from the
-//! monitor, a re-check, and removing the server. The strings are the v4
-//! fork's (`settings.self_hosted_*`).
+//! monitor, a re-check, and removing the server. A
+//! `hydralauncher://self-hosted` link fills the URL in and tests it; it is
+//! never saved without Save. The strings are the v4 fork's
+//! (`settings.self_hosted_*`).
 
 use gpui::{
     AnyElement, Context, Entity, InteractiveElement, IntoElement, ParentElement, SharedString,
@@ -26,6 +28,9 @@ pub struct Form {
     invalid: bool,
     testing: bool,
     test: Option<Probe>,
+    /// The URL a `hydralauncher://self-hosted` link filled in, until it is
+    /// edited or saved: the field says where it came from.
+    link: Option<String>,
     _subs: Vec<gpui::Subscription>,
 }
 
@@ -54,6 +59,14 @@ impl SettingsPage {
                 |page: &mut SettingsPage, state, _: &TextChanged, cx| {
                     let text = state.read(cx).as_str().to_string();
                     if let Some(form) = page.self_hosted.as_mut() {
+                        // the field set to what the form already holds (a
+                        // save or a link filling it in) is no edit
+                        if form.url_text == text {
+                            return;
+                        }
+                        if form.link.as_deref() != Some(text.trim()) {
+                            form.link = None;
+                        }
                         form.url_text = text;
                         form.invalid = false;
                         form.test = None;
@@ -71,6 +84,7 @@ impl SettingsPage {
                 invalid: false,
                 testing: false,
                 test: None,
+                link: None,
                 _subs: vec![edited, status],
             });
         }
@@ -111,6 +125,36 @@ impl SettingsPage {
         cx.notify();
     }
 
+    /// `?serverUrl=…` (a `hydralauncher://self-hosted` link, from a server's
+    /// /connect page): the URL goes in the field and is tested. Saving stays
+    /// the person's own step, so a link alone can't send their saves to a
+    /// server they didn't choose.
+    pub fn open_self_hosted_link(&mut self, url: Option<&str>, cx: &mut Context<Self>) {
+        let Some(url) = url.and_then(self_hosted::url::normalize) else {
+            return;
+        };
+        let saved = saved_url();
+        let already = url == saved;
+        let invalid = !self_hosted::url::is_valid(&url);
+        let form = self.self_hosted_form(cx);
+        // the server in use: the field shows it again, nothing to save
+        let text = if already { saved } else { url.clone() };
+        form.url_text = text.clone();
+        form.test = None;
+        form.invalid = invalid;
+        form.link = (!already && !invalid).then_some(url);
+        let state = form.url.clone();
+        state.update(cx, |t, cx| t.emplace(&text, cx));
+        if already {
+            toast::success(tr("settings.self_hosted_link_already"), cx);
+        } else if invalid {
+            toast::error(tr("settings.self_hosted_invalid_url"), cx);
+        } else {
+            self.self_hosted_test(cx);
+        }
+        cx.notify();
+    }
+
     /// Saves the URL (blank removes the server) and applies it at once.
     fn self_hosted_save(&mut self, url: Option<String>, cx: &mut Context<Self>) {
         let removing = url.as_deref().is_none_or(|u| u.trim().is_empty());
@@ -120,6 +164,7 @@ impl SettingsPage {
                 let form = self.self_hosted_form(cx);
                 form.url_text = text.clone();
                 form.test = None;
+                form.link = None;
                 let state = form.url.clone();
                 state.update(cx, |t, cx| t.emplace(&text, cx));
                 if removing {
@@ -162,6 +207,7 @@ impl SettingsPage {
         let url_state = form.url.clone();
         let url_text = form.url_text.trim().to_string();
         let (invalid, testing) = (form.invalid, form.testing);
+        let from_link = form.link.is_some();
         let test = form.test.clone();
         let saved = saved_url();
         let dirty = url_text != saved;
@@ -289,6 +335,15 @@ impl SettingsPage {
                                         .text_size(px(12.))
                                         .text_color(hex(theme::DANGER))
                                         .child(tr("settings.self_hosted_invalid_url")),
+                                )
+                            })
+                            .when(from_link, |d| {
+                                d.child(
+                                    div()
+                                        .id("self-hosted-link-notice")
+                                        .text_size(px(12.))
+                                        .text_color(hex(theme::WARNING))
+                                        .child(tr("settings.self_hosted_link_notice")),
                                 )
                             })
                             .children(test_row)

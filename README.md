@@ -33,6 +33,7 @@ Upstream rewrote the launcher in Rust for 5.0 ("Hydra Neo"), replacing the Elect
 
 1. Deploy [**GameOneDev/hydra-server**](https://github.com/GameOneDev/hydra-server) and note its URL (e.g. `https://hydra-cloud.example.com`). It must be reachable from the computer the launcher runs on.
 2. In the launcher, open **Settings → Self-hosted server** (4.4.x: **Settings → Integrations → Self-hosted cloud storage**), paste the URL and save.
+   Or open `<server URL>/connect` (hydra-server releases after 5.0.2) and press **Open in Hydra**: its `hydralauncher://self-hosted?url=…` link opens that setting with the URL filled in and tests it. You still press Save; a link never changes the server by itself.
 3. Each feature turns on only when your server says it has the endpoints for it (`GET /capabilities`), so a launcher newer than your server keeps the missing features off instead of failing mid-sync. Clear the field to switch back to official Hydra Cloud.
 
 ## Download
