@@ -16,6 +16,7 @@ use super::SettingsPage;
 use crate::app::{self, tr, tr_with};
 use crate::components::text_field::{FieldTheme, field, text_state};
 use crate::components::{ButtonTheme, button, toast};
+use crate::nav::NavEvent;
 use crate::self_hosted_text::{Severity, details, mismatch_lines, status_line, test_line};
 use crate::theme::{self, hex};
 use crate::ui_thread;
@@ -27,6 +28,9 @@ pub struct Form {
     url_text: String,
     invalid: bool,
     testing: bool,
+    /// Which test is the current one: a test started over a running one
+    /// (a link arriving) makes the older one's answer stale.
+    test_run: u64,
     test: Option<Probe>,
     /// The URL a `hydralauncher://self-hosted` link filled in, until it is
     /// edited or saved: the field says where it came from.
@@ -36,6 +40,20 @@ pub struct Form {
 
 fn saved_url() -> String {
     self_hosted::url().unwrap_or_default()
+}
+
+/// A URL a link may fill in, and so test without anyone pressing Test: a
+/// server's base address and nothing else. A query or a fragment would
+/// change the path the probe requests (it appends `/health`), and
+/// credentials have no place in a link.
+fn link_url_ok(url: &str) -> bool {
+    self_hosted::url::is_valid(url)
+        && reqwest::Url::parse(url).is_ok_and(|parsed| {
+            parsed.query().is_none()
+                && parsed.fragment().is_none()
+                && parsed.username().is_empty()
+                && parsed.password().is_none()
+        })
 }
 
 /// The color of a status or test sentence.
@@ -83,6 +101,7 @@ impl SettingsPage {
                 url_text: saved,
                 invalid: false,
                 testing: false,
+                test_run: 0,
                 test: None,
                 link: None,
                 _subs: vec![edited, status],
@@ -92,12 +111,20 @@ impl SettingsPage {
     }
 
     fn self_hosted_test(&mut self, cx: &mut Context<Self>) {
+        self.start_self_hosted_test(false, cx);
+    }
+
+    /// Tests the field's URL. `restart`: even over a running test, whose
+    /// answer is then dropped.
+    fn start_self_hosted_test(&mut self, restart: bool, cx: &mut Context<Self>) {
         let form = self.self_hosted_form(cx);
-        if form.testing {
+        if form.testing && !restart {
             return;
         }
         form.testing = true;
         form.test = None;
+        form.test_run += 1;
+        let run = form.test_run;
         let url = form.url_text.clone();
         let tested = url.clone();
         let weak = cx.entity().downgrade();
@@ -107,6 +134,10 @@ impl SettingsPage {
             move |probe, cx| {
                 let _ = weak.update(cx, |page, cx| {
                     if let Some(form) = page.self_hosted.as_mut() {
+                        // a test started since owns the flag and the answer
+                        if form.test_run != run {
+                            return;
+                        }
                         form.testing = false;
                         // an answer about text since edited, saved or removed
                         // is dropped
@@ -126,16 +157,19 @@ impl SettingsPage {
     }
 
     /// `?serverUrl=…` (a `hydralauncher://self-hosted` link, from a server's
-    /// /connect page): the URL goes in the field and is tested. Saving stays
+    /// homepage): the URL goes in the field and is tested. Saving stays
     /// the person's own step, so a link alone can't send their saves to a
     /// server they didn't choose.
     pub fn open_self_hosted_link(&mut self, url: Option<&str>, cx: &mut Context<Self>) {
         let Some(url) = url.and_then(self_hosted::url::normalize) else {
             return;
         };
+        // applied once: Back to this entry, or the same link clicked again,
+        // would otherwise refill the field over what the person did since
+        cx.emit(NavEvent::Replace("/settings?tab=self_hosted".into()));
         let saved = saved_url();
         let already = url == saved;
-        let invalid = !self_hosted::url::is_valid(&url);
+        let invalid = !already && !link_url_ok(&url);
         let form = self.self_hosted_form(cx);
         // the server in use: the field shows it again, nothing to save
         let text = if already { saved } else { url.clone() };
@@ -150,7 +184,7 @@ impl SettingsPage {
         } else if invalid {
             toast::error(tr("settings.self_hosted_invalid_url"), cx);
         } else {
-            self.self_hosted_test(cx);
+            self.start_self_hosted_test(true, cx);
         }
         cx.notify();
     }
@@ -164,6 +198,7 @@ impl SettingsPage {
                 let form = self.self_hosted_form(cx);
                 form.url_text = text.clone();
                 form.test = None;
+                form.invalid = false;
                 form.link = None;
                 let state = form.url.clone();
                 state.update(cx, |t, cx| t.emplace(&text, cx));
@@ -365,5 +400,23 @@ impl SettingsPage {
                     ),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::link_url_ok;
+
+    #[test]
+    fn a_link_fills_in_only_a_base_address() {
+        assert!(link_url_ok("https://hydra.example.com"));
+        assert!(link_url_ok("http://192.168.1.10:8788"));
+        assert!(link_url_ok("https://example.com/hydra"));
+        assert!(!link_url_ok("ftp://hydra.example.com"));
+        assert!(!link_url_ok("http://192.168.1.1/cgi-bin/apply?reboot=1#"));
+        assert!(!link_url_ok("http://192.168.1.1/a?b=1"));
+        assert!(!link_url_ok("http://192.168.1.1/a#x"));
+        assert!(!link_url_ok("https://user:pass@hydra.example.com"));
+        assert!(!link_url_ok("https://user@hydra.example.com"));
     }
 }

@@ -174,7 +174,7 @@ pub fn handle(uri: &str, cx: &mut App) {
             let query = url.query().map(|q| format!("?{q}")).unwrap_or_default();
             crate::shell::navigate(format!("/settings{query}"), cx);
         }
-        // a server's /connect page (fork): the self-hosted settings with
+        // a server's homepage button (fork): the self-hosted settings with
         // the URL filled in
         "self-hosted" => crate::shell::navigate(self_hosted_route(param("url").as_deref()), cx),
         "profile" => {
@@ -349,6 +349,8 @@ mod tests {
         assert_eq!(self_hosted_route(None), "/settings?tab=self_hosted");
     }
 
+    /// Encoding only: the settings page refuses a URL with a query or a
+    /// fragment, so they must reach it intact to be refused.
     #[test]
     fn the_link_url_survives_the_route() {
         let link = "hydralauncher://self-hosted?url=https%3A%2F%2Fcloud.example.com%2Fhydra%3Fa%3D1%26b%3D2%23x";
