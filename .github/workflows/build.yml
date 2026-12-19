@@ -38,6 +38,28 @@ on:
         description: "Shipping profile (thin LTO): slower to build"
         type: boolean
         default: false
+      # Which platforms a run by hand builds. Pull requests, pushes and
+      # releases (workflow_call) have no such inputs and build them all.
+      windows:
+        description: "Windows x64 (zip)"
+        type: boolean
+        default: true
+      windows-arm64:
+        description: "Windows ARM64 (zip)"
+        type: boolean
+        default: true
+      linux:
+        description: "Linux (AppImage, deb)"
+        type: boolean
+        default: true
+      macos-arm64:
+        description: "macOS arm64"
+        type: boolean
+        default: true
+      macos-x64:
+        description: "macOS x64"
+        type: boolean
+        default: true
   # release.yml builds the shipping packages through this workflow
   workflow_call:
     inputs:
@@ -100,7 +122,43 @@ jobs:
       code: ${{ steps.files.outputs.code }}
       web: ${{ steps.files.outputs.web }}
       save_stats: ${{ steps.files.outputs.save_stats }}
+      windows: ${{ steps.platforms.outputs.windows }}
+      windows_arm64: ${{ steps.platforms.outputs.windows_arm64 }}
+      linux: ${{ steps.platforms.outputs.linux }}
+      macos: ${{ steps.platforms.outputs.macos }}
+      macos_matrix: ${{ steps.platforms.outputs.macos_matrix }}
     steps:
+      # The platform checkboxes of a run by hand. Only an unticked box is
+      # 'false': without the inputs (pull requests, pushes, releases) the
+      # formatted value is empty and the platform builds.
+      - name: Pick the platforms
+        id: platforms
+        env:
+          WINDOWS: ${{ format('{0}', inputs.windows) != 'false' }}
+          WINDOWS_ARM64: ${{ format('{0}', inputs.windows-arm64) != 'false' }}
+          LINUX: ${{ format('{0}', inputs.linux) != 'false' }}
+          MACOS_ARM64: ${{ format('{0}', inputs.macos-arm64) != 'false' }}
+          MACOS_X64: ${{ format('{0}', inputs.macos-x64) != 'false' }}
+        run: |
+          set -euo pipefail
+          entries=()
+          if [ "$MACOS_ARM64" = true ]; then
+            entries+=('{"arch":"arm64","os":"macos-15","artifact":"macos-arm64"}')
+          fi
+          if [ "$MACOS_X64" = true ]; then
+            entries+=('{"arch":"x64","os":"macos-15-intel","artifact":"macos-x64"}')
+          fi
+          if [ ${#entries[@]} -gt 0 ]; then macos=true; else macos=false; fi
+          matrix="{\"include\":[$(IFS=,; echo "${entries[*]:-}")]}"
+          {
+            echo "windows=$WINDOWS"
+            echo "windows_arm64=$WINDOWS_ARM64"
+            echo "linux=$LINUX"
+            echo "macos=$macos"
+            echo "macos_matrix=$matrix"
+          } >> "$GITHUB_OUTPUT"
+          echo "Windows x64: $WINDOWS; Windows ARM64: $WINDOWS_ARM64; Linux: $LINUX; macOS: $matrix"
+
       - name: List the changed files
         id: files
         env:
@@ -208,7 +266,7 @@ jobs:
   windows:
     name: Windows zip
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.windows == 'true'
     runs-on: windows-2025
     timeout-minutes: 180
     permissions:
@@ -367,7 +425,7 @@ jobs:
   linux:
     name: Linux AppImage and deb
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.linux == 'true'
     runs-on: ubuntu-24.04
     container: ubuntu:24.04
     timeout-minutes: 150
@@ -690,18 +748,13 @@ jobs:
   macos:
     name: macOS ${{ matrix.arch }}
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.macos == 'true'
     continue-on-error: ${{ github.workflow != 'Release (Hydra)' }}
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - arch: arm64
-            os: macos-15
-            artifact: macos-arm64
-          - arch: x64
-            os: macos-15-intel
-            artifact: macos-x64
+      # the ticked macOS architectures (changes job): arm64 on macos-15,
+      # x64 on macos-15-intel
+      matrix: ${{ fromJSON(needs.changes.outputs.macos_matrix) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 180
     permissions:
@@ -935,7 +988,7 @@ jobs:
   windows-arm64:
     name: Windows ARM64 zip
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.windows_arm64 == 'true'
     continue-on-error: ${{ github.workflow != 'Release (Hydra)' }}
     runs-on: windows-11-arm
     timeout-minutes: 180
@@ -1040,6 +1093,8 @@ jobs:
           LINT: ${{ needs.lint.result }}
           WINDOWS: ${{ needs.windows.result }}
           LINUX: ${{ needs.linux.result }}
+          WINDOWS_PICKED: ${{ needs.changes.outputs.windows }}
+          LINUX_PICKED: ${{ needs.changes.outputs.linux }}
           WEB_CHANGED: ${{ needs.changes.outputs.web }}
           WEB: ${{ needs.web.result }}
           RELEASE: ${{ github.workflow == 'Release (Hydra)' }}
@@ -1064,7 +1119,11 @@ jobs:
             web_needed=false
           fi
           check Lint "$LINT" "$lint_needed"
-          check "Windows zip" "$WINDOWS" "$CODE"
-          check "Linux AppImage and deb" "$LINUX" "$CODE"
+          windows_needed=false
+          linux_needed=false
+          if [ "$CODE" = true ] && [ "$WINDOWS_PICKED" = true ]; then windows_needed=true; fi
+          if [ "$CODE" = true ] && [ "$LINUX_PICKED" = true ]; then linux_needed=true; fi
+          check "Windows zip" "$WINDOWS" "$windows_needed"
+          check "Linux AppImage and deb" "$LINUX" "$linux_needed"
           check "Web app" "$WEB" "$web_needed"
           exit "$failed"
