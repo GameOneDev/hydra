@@ -15,6 +15,7 @@ use hydra_core::self_hosted::{self, probe::Probe};
 use super::SettingsPage;
 use crate::app::{self, tr, tr_with};
 use crate::components::text_field::{FieldTheme, field, text_state};
+use crate::components::title_tip::title;
 use crate::components::{ButtonTheme, button, toast};
 use crate::nav::NavEvent;
 use crate::self_hosted_text::{Severity, details, mismatch_lines, status_line, test_line};
@@ -291,7 +292,7 @@ impl SettingsPage {
                         cx.listener(|page: &mut SettingsPage, _, _, cx| page.self_hosted_test(cx)),
                     ),
             )
-            .child(
+            .child(title(
                 button("self-hosted-save", ButtonTheme::Primary)
                     .flex_none()
                     .disabled(!dirty)
@@ -300,7 +301,13 @@ impl SettingsPage {
                         let url = page.self_hosted.as_ref().map(|f| f.url_text.clone());
                         page.self_hosted_save(url, cx)
                     })),
-            );
+                // an address typed or filled in by a link isn't in use yet
+                if dirty && !url_text.is_empty() {
+                    tr("settings.self_hosted_save_tooltip")
+                } else {
+                    SharedString::default()
+                },
+            ));
         let status_row = div()
             .flex()
             .items_center()
