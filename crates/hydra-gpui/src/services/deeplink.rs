@@ -174,6 +174,9 @@ pub fn handle(uri: &str, cx: &mut App) {
             let query = url.query().map(|q| format!("?{q}")).unwrap_or_default();
             crate::shell::navigate(format!("/settings{query}"), cx);
         }
+        // a server's homepage button (fork): the self-hosted settings with
+        // the URL filled in
+        "self-hosted" => crate::shell::navigate(self_hosted_route(param("url").as_deref()), cx),
         "profile" => {
             if let Some(user_id) = param("userId") {
                 crate::shell::navigate(format!("/profile/{user_id}"), cx);
@@ -211,6 +214,22 @@ pub fn handle(uri: &str, cx: &mut App) {
             crate::pages::settings::integrations::on_steam_openid_return(result, cx);
         }
         other => log::warn!("deep link: unknown host {other:?}"),
+    }
+}
+
+/// Fork: `hydralauncher://self-hosted?url=…` opens Settings on the
+/// self-hosted category with `url` in the field and a connection test
+/// running. It is never saved from the link: whoever writes a link could
+/// otherwise move someone's saves to their own server, so the person
+/// presses Save themselves. The settings page checks the URL (an invalid one
+/// shows as such).
+fn self_hosted_route(url: Option<&str>) -> String {
+    match url.map(str::trim).filter(|url| !url.is_empty()) {
+        Some(url) => format!(
+            "/settings?tab=self_hosted&serverUrl={}",
+            crate::nav::encode(url)
+        ),
+        None => "/settings?tab=self_hosted".into(),
     }
 }
 
@@ -314,4 +333,39 @@ pub fn register_protocol() {
     });
     // macOS registers through Info.plist CFBundleURLTypes (tools/bundle.sh)
     // and receives the links through `on_open_urls`.
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_self_hosted_link_opens_the_category_with_the_url() {
+        assert_eq!(
+            self_hosted_route(Some(" https://cloud.example.com:8788/ ")),
+            "/settings?tab=self_hosted&serverUrl=https%3A%2F%2Fcloud.example.com%3A8788%2F"
+        );
+        assert_eq!(self_hosted_route(Some("  ")), "/settings?tab=self_hosted");
+        assert_eq!(self_hosted_route(None), "/settings?tab=self_hosted");
+    }
+
+    /// Encoding only: the settings page refuses a URL with a query or a
+    /// fragment, so they must reach it intact to be refused.
+    #[test]
+    fn the_link_url_survives_the_route() {
+        let link = "hydralauncher://self-hosted?url=https%3A%2F%2Fcloud.example.com%2Fhydra%3Fa%3D1%26b%3D2%23x";
+        let parsed = reqwest::Url::parse(link).unwrap();
+        assert_eq!(parsed.host_str(), Some("self-hosted"));
+        let url = parsed
+            .query_pairs()
+            .find(|(k, _)| k == "url")
+            .map(|(_, v)| v.into_owned());
+        let route = self_hosted_route(url.as_deref());
+        let location = crate::nav::Location::parse(&route);
+        assert_eq!(location.param("tab"), Some("self_hosted"));
+        assert_eq!(
+            location.param("serverUrl"),
+            Some("https://cloud.example.com/hydra?a=1&b=2#x")
+        );
+    }
 }
