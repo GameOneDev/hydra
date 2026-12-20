@@ -50,7 +50,7 @@ on:
   workflow_dispatch:
     inputs:
       channel:
-        description: "stable, or beta (a prerelease version like 5.0.3-beta.1, for Get updates early)"
+        description: "stable, or beta (*-beta.1)"
         type: choice
         options: [stable, beta]
         default: stable
@@ -58,27 +58,27 @@ on:
         description: "Release notes (optional)"
         required: false
       v4-windows-arm64:
-        description: "Stable: write latest-arm64.yml (Electron Hydra on Windows ARM64 updates to this)"
+        description: "Create latest-arm64.yml"
         type: boolean
         default: true
       v4-linux:
-        description: "Stable: write latest-linux.yml (Electron Hydra on Linux updates to this: AppImage, deb or rpm)"
+        description: "Create latest-linux.yml"
         type: boolean
         default: true
       v4-mac:
-        description: "Stable: write latest-mac.yml (Electron Hydra on macOS offers this)"
+        description: "Create latest-mac.yml"
         type: boolean
         default: true
       v4-cleanup:
-        description: "Windows Hydra removes the Electron app (v4) it replaces, a minute after it starts (its data stays)"
+        description: "Windows Hydra removes the Electron app (v4)"
         type: boolean
         default: true
       draft:
-        description: "Draft: upload everything to a draft release that you publish by hand on GitHub (no updater sees it until then)"
+        description: "Draft: upload everything to a draft release"
         type: boolean
         default: true
       dry-run:
-        description: "Dry run: build everything, keep the files as artifacts, release nothing (any branch)"
+        description: "Dry run: release nothing"
         type: boolean
         default: false
 
