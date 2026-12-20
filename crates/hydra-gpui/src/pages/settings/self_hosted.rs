@@ -5,11 +5,9 @@
 //! never saved without Save. The strings are the v4 fork's
 //! (`settings.self_hosted_*`).
 
-use std::time::Duration;
-
 use gpui::{
-    Animation, AnimationExt, AnyElement, Context, Entity, FontWeight, InteractiveElement,
-    IntoElement, ParentElement, SharedString, Styled, div, prelude::*, px, svg,
+    AnyElement, Context, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    SharedString, Styled, div, prelude::*, px, svg,
 };
 use gpui_elements::editable_text::{EditableTextState, TextChanged};
 use hydra_core::self_hosted::{self, probe::Probe};
@@ -38,9 +36,6 @@ pub struct Form {
     /// The URL a `hydralauncher://self-hosted` link filled in, until it is
     /// edited or saved: the field says where it came from.
     link: Option<String>,
-    /// The Save button's width as last laid out: the callout's arrow points
-    /// at its middle.
-    save_width: std::rc::Rc<std::cell::Cell<f32>>,
     _subs: Vec<gpui::Subscription>,
 }
 
@@ -60,87 +55,6 @@ fn link_url_ok(url: &str) -> bool {
                 && parsed.username().is_empty()
                 && parsed.password().is_none()
         })
-}
-
-/// The callout under Save while a link's address is unsaved: an arrow up
-/// at the button and a large box saying the server isn't used yet. Not a
-/// hover tooltip: it stays until the address is saved, edited or replaced.
-fn unsaved_callout(save_width: f32) -> impl IntoElement {
-    const ARROW: f32 = 30.0;
-    let arrow = svg()
-        .path(icon("arrow-up-16"))
-        .size(px(ARROW))
-        .flex_none()
-        .text_color(hex(theme::WARNING));
-    let arrow = if crate::theme::reduced_motion() {
-        arrow.into_any_element()
-    } else {
-        // a slow bob toward the button
-        arrow
-            .with_animation(
-                "self-hosted-unsaved-arrow",
-                Animation::new(Duration::from_millis(1100)).repeat(),
-                |arrow, t| arrow.mt(px(4.0 * (t * std::f32::consts::TAU).cos())),
-            )
-            .into_any_element()
-    };
-    div()
-        .id("self-hosted-unsaved")
-        .flex()
-        .flex_col()
-        .items_end()
-        .child(
-            // centered under the button (its width once laid out)
-            div()
-                .w(px(save_width.max(ARROW)))
-                .h(px(ARROW + 4.0))
-                .flex()
-                .justify_center()
-                .items_end()
-                .child(arrow),
-        )
-        .child(
-            div()
-                .w(px(380.))
-                .max_w_full()
-                .flex()
-                .gap(px(12.))
-                .px(px(18.))
-                .py(px(14.))
-                .rounded(px(10.))
-                .bg(hex(theme::WARNING))
-                .shadow_lg()
-                .child(
-                    svg()
-                        .path(icon("alert-24"))
-                        .size(px(24.))
-                        .flex_none()
-                        .text_color(hex(0x1b1b1b)),
-                )
-                .child(
-                    // flex_1 + min_w_0: the body wraps inside the box
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap(px(4.))
-                        .child(
-                            div()
-                                .text_size(px(20.))
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(hex(0x000000))
-                                .child(tr("settings.self_hosted_unsaved_title")),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(14.))
-                                .line_height(px(20.))
-                                .text_color(hex(0x1b1b1b))
-                                .child(tr("settings.self_hosted_unsaved_body")),
-                        ),
-                ),
-        )
 }
 
 /// The color of a status or test sentence.
@@ -191,7 +105,6 @@ impl SettingsPage {
                 test_run: 0,
                 test: None,
                 link: None,
-                save_width: Default::default(),
                 _subs: vec![edited, status],
             });
         }
@@ -277,6 +190,104 @@ impl SettingsPage {
         cx.notify();
     }
 
+    /// The link's Cancel: the field goes back to the server in use.
+    fn self_hosted_link_cancel(&mut self, cx: &mut Context<Self>) {
+        let saved = saved_url();
+        let form = self.self_hosted_form(cx);
+        form.url_text = saved.clone();
+        form.link = None;
+        form.test = None;
+        form.invalid = false;
+        let state = form.url.clone();
+        state.update(cx, |t, cx| t.emplace(&saved, cx));
+        cx.notify();
+    }
+
+    /// The card a link's unsaved address brings: the question, the address,
+    /// and Save / Cancel of its own, so the step that changes the server is
+    /// right where the page is read first.
+    fn self_hosted_link_card(&self, url: &str, cx: &mut Context<Self>) -> AnyElement {
+        let accent = |a: f32| crate::theme::rgba8(0xff, 0xc1, 0x07, a);
+        div()
+            .id("self-hosted-link-card")
+            .flex()
+            .gap(px(14.))
+            .p(px(16.))
+            .rounded(px(10.))
+            .border_1()
+            .border_color(accent(0.55))
+            .bg(accent(0.08))
+            .child(
+                div()
+                    .flex_none()
+                    .size(px(40.))
+                    .rounded(px(20.))
+                    .bg(accent(0.16))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        svg()
+                            .path(icon("database-16"))
+                            .size(px(20.))
+                            .text_color(hex(theme::WARNING)),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .text_size(px(18.))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(hex(theme::MUTED))
+                            .child(tr("settings.self_hosted_link_title")),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(15.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(hex(theme::WARNING))
+                            .truncate()
+                            .child(SharedString::from(url.to_string())),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .line_height(px(19.))
+                            .text_color(hex(theme::BODY))
+                            .child(tr("settings.self_hosted_link_body")),
+                    )
+                    .child(
+                        div()
+                            .pt(px(6.))
+                            .flex()
+                            .gap(px(8.))
+                            .child(
+                                button("self-hosted-link-save", ButtonTheme::Primary)
+                                    .label(tr("settings.self_hosted_link_save"))
+                                    .on_click(cx.listener(|page: &mut SettingsPage, _, _, cx| {
+                                        let url =
+                                            page.self_hosted.as_ref().map(|f| f.url_text.clone());
+                                        page.self_hosted_save(url, cx)
+                                    })),
+                            )
+                            .child(
+                                button("self-hosted-link-cancel", ButtonTheme::Outline)
+                                    .label(tr("settings.cancel"))
+                                    .on_click(cx.listener(|page: &mut SettingsPage, _, _, cx| {
+                                        page.self_hosted_link_cancel(cx)
+                                    })),
+                            ),
+                    ),
+            )
+            .into_any_element()
+    }
+
     /// Saves the URL (blank removes the server) and applies it at once.
     fn self_hosted_save(&mut self, url: Option<String>, cx: &mut Context<Self>) {
         let removing = url.as_deref().is_none_or(|u| u.trim().is_empty());
@@ -331,8 +342,6 @@ impl SettingsPage {
         let url_text = form.url_text.trim().to_string();
         let (invalid, testing) = (form.invalid, form.testing);
         let from_link = form.link.is_some();
-        let save_width = form.save_width.clone();
-        let arrow_width = save_width.get();
         let test = form.test.clone();
         let saved = saved_url();
         let dirty = url_text != saved;
@@ -382,33 +391,14 @@ impl SettingsPage {
                     ),
             )
             .child(
-                div()
-                    .relative()
+                button("self-hosted-save", ButtonTheme::Primary)
                     .flex_none()
-                    .child(
-                        button("self-hosted-save", ButtonTheme::Primary)
-                            .disabled(!dirty)
-                            .label(tr("settings.save_changes"))
-                            .on_click(cx.listener(move |page: &mut SettingsPage, _, _, cx| {
-                                let url = page.self_hosted.as_ref().map(|f| f.url_text.clone());
-                                page.self_hosted_save(url, cx)
-                            })),
-                    )
-                    .child(
-                        gpui::canvas(
-                            move |bounds, window, _| {
-                                let width = f32::from(bounds.size.width);
-                                if (save_width.get() - width).abs() > 0.5 {
-                                    save_width.set(width);
-                                    // the callout's arrow follows on the next frame
-                                    window.refresh();
-                                }
-                            },
-                            |_, _, _, _| {},
-                        )
-                        .absolute()
-                        .inset_0(),
-                    ),
+                    .disabled(!dirty)
+                    .label(tr("settings.save_changes"))
+                    .on_click(cx.listener(move |page: &mut SettingsPage, _, _, cx| {
+                        let url = page.self_hosted.as_ref().map(|f| f.url_text.clone());
+                        page.self_hosted_save(url, cx)
+                    })),
             );
         let status_row = div()
             .flex()
@@ -465,6 +455,11 @@ impl SettingsPage {
                     .flex_col()
                     .gap(px(12.))
                     .map(super::group_box)
+                    // a link's address isn't in use until it is saved: asked
+                    // first thing on the page, with its own buttons
+                    .when(dirty && from_link, |d| {
+                        d.child(self.self_hosted_link_card(&url_text, cx))
+                    })
                     .child(body(tr("settings.self_hosted_description")))
                     .child(
                         div()
@@ -473,11 +468,6 @@ impl SettingsPage {
                             .gap(px(8.))
                             .child(body(tr("settings.self_hosted_server_url")))
                             .child(url_row)
-                            // a link's address isn't in use until Save:
-                            // said where no one can miss it, until then
-                            .when(dirty && from_link, |d| {
-                                d.child(unsaved_callout(arrow_width))
-                            })
                             .when(invalid, |d| {
                                 d.child(
                                     div()
