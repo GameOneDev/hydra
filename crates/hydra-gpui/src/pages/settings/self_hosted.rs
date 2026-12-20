@@ -5,17 +5,19 @@
 //! never saved without Save. The strings are the v4 fork's
 //! (`settings.self_hosted_*`).
 
+use std::time::Duration;
+
 use gpui::{
-    AnyElement, Context, Entity, InteractiveElement, IntoElement, ParentElement, SharedString,
-    Styled, div, prelude::*, px,
+    Animation, AnimationExt, AnyElement, Context, Entity, FontWeight, InteractiveElement,
+    IntoElement, ParentElement, SharedString, Styled, div, prelude::*, px, svg,
 };
 use gpui_elements::editable_text::{EditableTextState, TextChanged};
 use hydra_core::self_hosted::{self, probe::Probe};
 
 use super::SettingsPage;
 use crate::app::{self, tr, tr_with};
+use crate::assets::icon;
 use crate::components::text_field::{FieldTheme, field, text_state};
-use crate::components::title_tip::title;
 use crate::components::{ButtonTheme, button, toast};
 use crate::nav::NavEvent;
 use crate::self_hosted_text::{Severity, details, mismatch_lines, status_line, test_line};
@@ -36,6 +38,9 @@ pub struct Form {
     /// The URL a `hydralauncher://self-hosted` link filled in, until it is
     /// edited or saved: the field says where it came from.
     link: Option<String>,
+    /// The Save button's width as last laid out: the callout's arrow points
+    /// at its middle.
+    save_width: std::rc::Rc<std::cell::Cell<f32>>,
     _subs: Vec<gpui::Subscription>,
 }
 
@@ -55,6 +60,87 @@ fn link_url_ok(url: &str) -> bool {
                 && parsed.username().is_empty()
                 && parsed.password().is_none()
         })
+}
+
+/// The callout under Save while a link's address is unsaved: an arrow up
+/// at the button and a large box saying the server isn't used yet. Not a
+/// hover tooltip: it stays until the address is saved, edited or replaced.
+fn unsaved_callout(save_width: f32) -> impl IntoElement {
+    const ARROW: f32 = 30.0;
+    let arrow = svg()
+        .path(icon("arrow-up-16"))
+        .size(px(ARROW))
+        .flex_none()
+        .text_color(hex(theme::WARNING));
+    let arrow = if crate::theme::reduced_motion() {
+        arrow.into_any_element()
+    } else {
+        // a slow bob toward the button
+        arrow
+            .with_animation(
+                "self-hosted-unsaved-arrow",
+                Animation::new(Duration::from_millis(1100)).repeat(),
+                |arrow, t| arrow.mt(px(4.0 * (t * std::f32::consts::TAU).cos())),
+            )
+            .into_any_element()
+    };
+    div()
+        .id("self-hosted-unsaved")
+        .flex()
+        .flex_col()
+        .items_end()
+        .child(
+            // centered under the button (its width once laid out)
+            div()
+                .w(px(save_width.max(ARROW)))
+                .h(px(ARROW + 4.0))
+                .flex()
+                .justify_center()
+                .items_end()
+                .child(arrow),
+        )
+        .child(
+            div()
+                .w(px(380.))
+                .max_w_full()
+                .flex()
+                .gap(px(12.))
+                .px(px(18.))
+                .py(px(14.))
+                .rounded(px(10.))
+                .bg(hex(theme::WARNING))
+                .shadow_lg()
+                .child(
+                    svg()
+                        .path(icon("alert-24"))
+                        .size(px(24.))
+                        .flex_none()
+                        .text_color(hex(0x1b1b1b)),
+                )
+                .child(
+                    // flex_1 + min_w_0: the body wraps inside the box
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.))
+                        .child(
+                            div()
+                                .text_size(px(20.))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(hex(0x000000))
+                                .child(tr("settings.self_hosted_unsaved_title")),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(14.))
+                                .line_height(px(20.))
+                                .text_color(hex(0x1b1b1b))
+                                .child(tr("settings.self_hosted_unsaved_body")),
+                        ),
+                ),
+        )
 }
 
 /// The color of a status or test sentence.
@@ -105,6 +191,7 @@ impl SettingsPage {
                 test_run: 0,
                 test: None,
                 link: None,
+                save_width: Default::default(),
                 _subs: vec![edited, status],
             });
         }
@@ -244,6 +331,8 @@ impl SettingsPage {
         let url_text = form.url_text.trim().to_string();
         let (invalid, testing) = (form.invalid, form.testing);
         let from_link = form.link.is_some();
+        let save_width = form.save_width.clone();
+        let arrow_width = save_width.get();
         let test = form.test.clone();
         let saved = saved_url();
         let dirty = url_text != saved;
@@ -292,22 +381,35 @@ impl SettingsPage {
                         cx.listener(|page: &mut SettingsPage, _, _, cx| page.self_hosted_test(cx)),
                     ),
             )
-            .child(title(
-                button("self-hosted-save", ButtonTheme::Primary)
+            .child(
+                div()
+                    .relative()
                     .flex_none()
-                    .disabled(!dirty)
-                    .label(tr("settings.save_changes"))
-                    .on_click(cx.listener(move |page: &mut SettingsPage, _, _, cx| {
-                        let url = page.self_hosted.as_ref().map(|f| f.url_text.clone());
-                        page.self_hosted_save(url, cx)
-                    })),
-                // an address typed or filled in by a link isn't in use yet
-                if dirty && !url_text.is_empty() {
-                    tr("settings.self_hosted_save_tooltip")
-                } else {
-                    SharedString::default()
-                },
-            ));
+                    .child(
+                        button("self-hosted-save", ButtonTheme::Primary)
+                            .disabled(!dirty)
+                            .label(tr("settings.save_changes"))
+                            .on_click(cx.listener(move |page: &mut SettingsPage, _, _, cx| {
+                                let url = page.self_hosted.as_ref().map(|f| f.url_text.clone());
+                                page.self_hosted_save(url, cx)
+                            })),
+                    )
+                    .child(
+                        gpui::canvas(
+                            move |bounds, window, _| {
+                                let width = f32::from(bounds.size.width);
+                                if (save_width.get() - width).abs() > 0.5 {
+                                    save_width.set(width);
+                                    // the callout's arrow follows on the next frame
+                                    window.refresh();
+                                }
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .inset_0(),
+                    ),
+            );
         let status_row = div()
             .flex()
             .items_center()
@@ -371,21 +473,17 @@ impl SettingsPage {
                             .gap(px(8.))
                             .child(body(tr("settings.self_hosted_server_url")))
                             .child(url_row)
+                            // a link's address isn't in use until Save:
+                            // said where no one can miss it, until then
+                            .when(dirty && from_link, |d| {
+                                d.child(unsaved_callout(arrow_width))
+                            })
                             .when(invalid, |d| {
                                 d.child(
                                     div()
                                         .text_size(px(12.))
                                         .text_color(hex(theme::DANGER))
                                         .child(tr("settings.self_hosted_invalid_url")),
-                                )
-                            })
-                            .when(from_link, |d| {
-                                d.child(
-                                    div()
-                                        .id("self-hosted-link-notice")
-                                        .text_size(px(12.))
-                                        .text_color(hex(theme::WARNING))
-                                        .child(tr("settings.self_hosted_link_notice")),
                                 )
                             })
                             .children(test_row)
