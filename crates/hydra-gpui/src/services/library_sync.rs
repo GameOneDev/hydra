@@ -339,9 +339,9 @@ pub fn refresh_library_assets(cx: &mut App) {
     }
 }
 
-/// At startup: the download sources' migration, then their check for
-/// changes; a change reloads the library, so the sidebar's "+N" badges
-/// follow.
+/// At startup: the download sources' migration, their sync, then their
+/// check for changes; a change reloads the library, so the sidebar's "+N"
+/// badges follow.
 fn check_download_sources() {
     let (db, api) = (app::db(), app::api());
     ui_thread::spawn(
@@ -355,6 +355,9 @@ fn check_download_sources() {
                     sync::dry_run(),
                 );
                 hydra_core::download_sources_changes::migrate(&db, &api, sync::dry_run());
+            }
+            if let Err(error) = hydra_core::download_sources_changes::sync(&db, &api) {
+                log::error!("Failed to sync download sources: {error}");
             }
             hydra_core::download_sources_changes::check(&db, &api)
         },
