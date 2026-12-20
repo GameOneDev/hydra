@@ -41,6 +41,22 @@ fn same_url(a: &str, b: &str) -> bool {
     normal(a) == normal(b)
 }
 
+/// Whether official's `/download-sources/sync` answer may set `field` to
+/// `value` on a stored source (upstream's `download_sources_changes::sync`,
+/// which runs at every start since 5.0.3). Official's spelling of the same
+/// URL never replaces the stored one: a re-keyed source keeps the server's
+/// spelling ([`register_with`]), which the server's delete by URL and the
+/// next server sync match exactly.
+pub fn sync_may_set(stored: &Map<String, Value>, field: &str, value: &Value) -> bool {
+    if field != "url" {
+        return true;
+    }
+    match (stored.get("url").and_then(Value::as_str), value.as_str()) {
+        (Some(stored), Some(official)) => !same_url(stored, official),
+        _ => true,
+    }
+}
+
 /// What [`register_with`] did, for the log and the tests.
 #[derive(Debug, Default, PartialEq)]
 pub struct Outcome {
@@ -608,6 +624,45 @@ mod tests {
             db.entries::<Value>(HELD_BACK_DELETES_SUBLEVEL)
                 .unwrap_or_default()
                 .is_empty()
+        );
+    }
+
+    #[test]
+    fn the_startup_sync_keeps_the_servers_url_spelling() {
+        // upstream's sync merges official's record into the stored one at
+        // every start: its URL form must not replace the server's
+        let (base, _log) = test_server::serve_requests(|request| {
+            assert_eq!(request.path, "/download-sources/sync");
+            (
+                200,
+                json!([
+                    { "id": "AbCd1234", "url": "https://x.example/a.json", "fingerprint": "new", "name": "A2" },
+                    { "id": "EfGh5678", "url": "https://other.example/b.json", "name": "B" }
+                ])
+                .to_string(),
+            )
+        });
+        let api = crate::api::HydraApi::for_tests(&base, "u1");
+        let db = test_server::temp_db();
+        put(
+            &db,
+            "AbCd1234",
+            json!({ "id": "AbCd1234", "url": "https://x.example/a.json/ ", "isRemote": true, "fingerprint": "old" }),
+        );
+        put(
+            &db,
+            "EfGh5678",
+            json!({ "id": "EfGh5678", "url": "https://y.example/b.json", "isRemote": true }),
+        );
+        crate::download_sources_changes::sync(&db, &api).expect("sync");
+        let kept = get(&db, "AbCd1234").unwrap();
+        assert_eq!(kept["url"], "https://x.example/a.json/ ");
+        assert_eq!(kept["fingerprint"], "new");
+        assert_eq!(kept["name"], "A2");
+        // a different source under the same id still takes official's URL
+        assert_eq!(
+            get(&db, "EfGh5678").unwrap()["url"],
+            "https://other.example/b.json"
         );
     }
 }

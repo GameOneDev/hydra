@@ -330,6 +330,10 @@ pub fn sync(db: &Db, api: &HydraApi) -> Result<(), String> {
         db.update_in(keys::DOWNLOAD_SOURCES, &key, |stored| {
             if let Some(stored) = stored.as_object_mut() {
                 for (k, v) in fields {
+                    // fork: keeps the server's spelling of the URL
+                    if !crate::self_hosted::download_sources::sync_may_set(stored, k, v) {
+                        continue;
+                    }
                     stored.insert(k.clone(), v.clone());
                 }
             }
