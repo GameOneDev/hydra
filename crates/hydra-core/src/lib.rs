@@ -29,7 +29,7 @@ pub mod debrid;
 pub mod decky;
 pub mod dominant_color;
 pub mod download_directories;
-pub mod download_sources_changes;
+pub mod download_sources;
 pub mod dry_run;
 pub mod ea_setup;
 pub mod emulation;
@@ -68,6 +68,7 @@ pub mod souvenir_sync;
 pub mod souvenir_worker;
 pub mod steam_apps;
 pub mod steam_import; // fork
+pub mod steam_launch_options;
 pub mod steam_link;
 pub mod steam_local_playtime; // fork
 pub mod steam_shortcuts;

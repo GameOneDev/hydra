@@ -19,6 +19,7 @@ mod big_picture;
 mod card;
 mod card_large;
 mod chat_window;
+mod clipboard_image;
 mod cloud_gift;
 mod cloud_mark;
 mod cloud_save;
@@ -71,6 +72,7 @@ mod ui_thread;
 mod update_callout;
 mod update_indicator;
 mod version_chip; // fork
+mod web_profile;
 mod whats_new;
 
 use std::borrow::Cow;
@@ -227,6 +229,8 @@ fn main() {
     attach_console();
     hydra_launch::remember_startup_environment();
     hydra_launch::remove_appimage_library_path();
+    #[cfg(target_os = "linux")]
+    web_profile::prepare();
     let args = parse_args();
     frames::init(started, args.frames.clone());
     hydra_store::init_tls();
@@ -240,6 +244,7 @@ fn main() {
     // the single-instance lock: a second launch on this data folder hands
     // its arguments (a link, --hidden) to the running app and exits
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
+    let restarted = hydra_update::apply::restarted(&raw_args);
     // started by the updater: the old build lets go of the lock first
     services::app_update::wait_for_previous(&raw_args);
     // restarted after a page panicked: the report, once the crashed run is gone
@@ -567,6 +572,9 @@ fn main() {
             .detach();
             if !start_hidden {
                 cx.activate(true);
+                if restarted && let Ok(window) = &window {
+                    let _ = window.update(cx, |_, window, _| services::main_window::raise(window));
+                }
             }
             if launch_big_picture {
                 once_running(big_picture::open_at_startup, cx);
@@ -600,8 +608,9 @@ fn main() {
                 // the Epic integration (and its startup sync)
                 services::epic::init(&epic_data);
                 services::epic_launch::init();
-                // the library's account sync (upload + merge, the sources)
+                // the library's account sync (upload + merge)
                 services::library_sync::init(cx);
+                services::download_sources::init();
                 // the Steam library watch (installs and uninstalls Steam makes)
                 services::steam_install_watch::watch_libraries();
                 // fork: v4's launchThroughSteam games get their executables

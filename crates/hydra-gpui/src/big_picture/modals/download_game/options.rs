@@ -75,27 +75,13 @@ impl DownloadGameModal {
             return Vec::new();
         };
         let preferences = crate::app::preferences();
-        let features: Vec<String> = [
-            Downloader::RealDebrid,
-            Downloader::TorBox,
-            Downloader::Premiumize,
-            Downloader::AllDebrid,
-            Downloader::VikingFile,
-            Downloader::Rootz,
-            Downloader::ArchiveOrg,
-        ]
-        .iter()
-        .filter_map(|d| hydra_bp_data::helpers::downloaders::feature_flag(*d))
-        .filter(|flag| crate::services::features::enabled(flag))
-        .map(str::to_string)
-        .collect();
         // fork: the real subscription (VikingFile is official Hydra's)
         let subscribed = crate::app::user_details()
             .is_some_and(|u| hydra_core::subscription::is_real_active(&u));
         let available: Vec<(Downloader, Option<String>)> = downloader_availability_options(
             option,
             preferences.as_object(),
-            Some(&features),
+            &crate::services::features::enabled_downloaders(),
             subscribed,
         )
         .into_iter()

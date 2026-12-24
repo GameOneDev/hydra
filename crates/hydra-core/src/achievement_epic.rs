@@ -5,7 +5,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::Value;
 
-use crate::achievement_files::{AchievementFile, Cracker, Folders};
+use crate::achievement_files::{AchievementFile, AchievementSource, Folders};
 use crate::achievement_formats::read_stable;
 use crate::achievement_store::StoredUnlock;
 
@@ -233,7 +233,7 @@ fn rune_files(executable: Option<&Path>, folders: &Folders) -> Vec<AchievementFi
         .join("achievements.ini");
     if std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) {
         vec![AchievementFile {
-            cracker: Cracker::RuneEpic,
+            source: AchievementSource::EpicIniSections,
             path,
         }]
     } else {
@@ -276,11 +276,11 @@ pub fn files(
     nemirtingas
         .into_iter()
         .map(|path| AchievementFile {
-            cracker: Cracker::Nemirtingas,
+            source: AchievementSource::Nemirtingas,
             path,
         })
         .chain(alan_wake_2.into_iter().map(|path| AchievementFile {
-            cracker: Cracker::AlanWake2,
+            source: AchievementSource::AlanWake2,
             path,
         }))
         .chain(rune_files(executable, folders))

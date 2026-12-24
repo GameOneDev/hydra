@@ -8,7 +8,7 @@
 //! worker. Merges are serialized by one lock.
 //!
 //! Dev switches, for tests that must never reach the real account:
-//! - `HYDRA_DEV_ACHIEVEMENT_ROOT=<dir>`: read the crack folders from a fake
+//! - `HYDRA_DEV_ACHIEVEMENT_ROOT=<dir>`: read the shared folders from a fake
 //!   Wine prefix at `<dir>` (`drive_c/users/user/AppData/Roaming/…`) instead of
 //!   this machine's, and skip Steam's library cache. Implies the next switch.
 //! - `HYDRA_DEV_NO_ACHIEVEMENT_SYNC=1`: never PUT unlocks; log them instead.
@@ -33,7 +33,7 @@ use hydra_db::{Db, keys};
 use serde_json::{Value, json};
 
 use crate::achievement_epic;
-use crate::achievement_files::{self, AchievementFile, Cracker, Folders};
+use crate::achievement_files::{self, AchievementFile, AchievementSource, Folders};
 use crate::achievement_formats;
 use crate::achievement_game_files::{
     self, GameFilesQuery, LocationsCache, SteamInstall, collect_game_files,
@@ -228,7 +228,7 @@ fn souvenir_request(
 
 // ---- configuration ------------------------------------------------------
 
-/// Where the crack folders are.
+/// Where the shared folders are.
 #[derive(Clone, Debug)]
 pub enum Layout {
     /// Windows: this machine's folders.
@@ -471,7 +471,7 @@ fn resolve_names(achievements: Vec<StoredUnlock>, definitions: &[Value]) -> Vec<
 fn parse_all(files: &[AchievementFile]) -> Vec<StoredUnlock> {
     files
         .iter()
-        .flat_map(|f| achievement_files::parse(&f.path, f.cracker))
+        .flat_map(|f| achievement_files::parse(&f.path, f.source))
         .map(|u| StoredUnlock::new(u.name, u.unlock_time))
         .collect()
 }
@@ -567,7 +567,7 @@ type FilesById = HashMap<String, Vec<AchievementFile>>;
 struct FileState {
     /// the last mtime per file (None: it could not be read)
     stats: HashMap<PathBuf, Option<SystemTime>>,
-    /// the entries of each FLT folder
+    /// the entries of each file-per-unlock folder
     flt: HashMap<PathBuf, HashSet<String>>,
     retried: HashMap<PathBuf, (u32, Instant)>,
 }
@@ -592,7 +592,7 @@ impl FileState {
     /// Whether the file changed since the last look (the first sighting
     /// counts as a change)
     fn changed(&mut self, file: &AchievementFile) -> bool {
-        if file.cracker == Cracker::Flt {
+        if file.source == AchievementSource::FilePerUnlock {
             return self.flt_changed(&file.path);
         }
         match std::fs::metadata(&file.path).and_then(|m| m.modified()) {
@@ -789,7 +789,7 @@ impl Watcher {
         };
         let mut files = collect_game_files(&query, &mut state.locations);
         crate::achievement_games::mark_reset(&files);
-        files.retain(|f| !crate::achievement_games::holds_game_progress(f.cracker));
+        files.retain(|f| !crate::achievement_games::holds_game_progress(f.source));
         files
     }
 
@@ -1000,7 +1000,7 @@ impl Watcher {
             }
             let mut parsed = Vec::new();
             for file in &changed {
-                match achievement_files::parse_checked(&file.path, file.cracker) {
+                match achievement_files::parse_checked(&file.path, file.source) {
                     Some(list) => {
                         if let Ok(mut state) = self.state.lock() {
                             state.files.retried.remove(&file.path);
@@ -1258,7 +1258,7 @@ impl Watcher {
                     .map(|u| u.name.to_uppercase())
                     .collect();
                 let unmerged = files.iter().any(|file| {
-                    achievement_files::parse(&file.path, file.cracker)
+                    achievement_files::parse(&file.path, file.source)
                         .iter()
                         .any(|u| !merged.contains(&u.name.to_uppercase()))
                 });
@@ -1382,7 +1382,7 @@ impl Watcher {
         let generation = self.memory.reset_generation(&game.shop, &game.object_id);
         let mut unlocks = Vec::new();
         for file in files {
-            let parsed = achievement_files::parse(&file.path, file.cracker);
+            let parsed = achievement_files::parse(&file.path, file.source);
             if let Ok(mut state) = self.state.lock() {
                 state.files.record(&file.path);
             }

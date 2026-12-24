@@ -163,9 +163,7 @@ fn resync_library(cx: &mut App) {
     RESYNC.with(|r| r.borrow_mut().ran());
     log::info!("self-hosted: syncing the library and download sources again");
     super::library_sync::upload_games_batch(cx);
-    super::library_sync::sync_download_sources_from_api(
-        super::library_sync::has_active_subscription(),
-    );
+    super::download_sources::sync_with_server();
 }
 
 /// What changed between two snapshots.
@@ -229,6 +227,8 @@ pub fn install(cx: &mut App) {
             // a new server (or none): the synthetic subscription follows
             if change.url_changed {
                 app::reapply_stored_user(cx);
+                // the web profile is off while a server is set up
+                crate::shell::profile_page_changed(cx);
             }
             if resync && app::api().is_logged_in() {
                 app::reload_user_then(cx, resync_library);
