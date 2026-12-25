@@ -155,8 +155,13 @@ Hooks that change upstream behaviour (not only add a fork call):
   runs and sends no save stats.
 - The torrent bridge's C interface changed. `x64-linux` and
   `x64-windows-static` came with upstream; the fork's `arm64-osx`, `x64-osx`
-  and `arm64-windows-static` must be rebuilt by
-  `torrent-bridge-prebuilt.yml` before those platforms link.
+  and `arm64-windows-static` had to be rebuilt by
+  `torrent-bridge-prebuilt.yml` before those platforms linked ("undefined
+  symbol ht_..."). When a merge changes `bridge/`, start that workflow by hand
+  on the merge branch: the merge's first push didn't start it. It commits only when every
+  leg succeeds, and macOS runners can be short (a job gets none in 15 minutes
+  and is cancelled; run it again). The PR build on its commit waits for the
+  owner's approval in the Actions tab.
 - macOS can be type-checked on Linux: `cargo check --target
   aarch64-apple-darwin` with stub `cc`, `ar` and `xcrun`, and bindgen
   pointed at the Linux FFmpeg headers.
@@ -278,7 +283,7 @@ owner's OK.
 - [x] Online friends bar; running game pinned in the sidebar
 - [x] Catalogue error logging (in v5)
 - [ ] Updater to the fork's feed, including a Windows ARM64 channel (Step 5)
-- [ ] Win ARM64 and macOS builds (CI job exists; never run)
+- [ ] Win ARM64 and macOS builds (CI builds them; not run on a real machine)
 - [ ] README (Step 6)
 
 ## Still owed from Steps 1 and 3
@@ -292,13 +297,6 @@ owner's OK.
   Electron database, so a URL kept in v4's user preferences comes along.
   Not checked with a real v4 database.
 
-## Running CI for the first time
-GitHub Actions is disabled on GameOneDev/hydra. Once the owner enables it:
-dispatch `torrent-bridge-prebuilt.yml` on this branch first (it commits the
-missing `arm64-osx`, `x64-osx` and `arm64-windows-static` bridges), then
-`build.yml`. Until those prebuilts exist the macOS and Windows ARM64 jobs
-fail in hydra-torrent's build script (they are `continue-on-error`).
-
 ## Open findings from the review of this branch (deferred)
 - `self_hosted/mod.rs` `refresh()`: the URL check and the status write are not
   atomic with `apply_url`, so a stale probe can briefly show the old server's
@@ -311,7 +309,6 @@ fail in hydra-torrent's build script (they are `continue-on-error`).
 subscription readers, Big Picture settings.)
 
 ## Not verified (no runner or service here)
-- GitHub Actions is disabled on GameOneDev/hydra: no CI run of this branch yet.
 - macOS and Windows ARM64 builds; the macOS rpath and dylib fixes.
 - Requests against the official API with a signed-in user (the contract is
   inferred from v5's code).
