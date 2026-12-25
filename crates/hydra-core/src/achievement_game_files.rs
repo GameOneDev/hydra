@@ -1,13 +1,14 @@
 //! Achievement files the watcher finds next to a game, in Goldberg's
 //! steam_settings folders, in emulator save folders and in the Steam client's
-//! library cache, on top of the shared crack folders in `achievement_files`.
+//! library cache, on top of the shared folders in `achievement_files`.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::achievement_files::{
-    AchievementFile, Cracker, Folders, alternative_object_ids, emulator_save_folders, find_for_game,
+    AchievementFile, AchievementSource, Folders, alternative_object_ids, emulator_save_folders,
+    find_for_game,
 };
 
 pub const STEAM_SETTINGS_DIR_NAME: &str = "steam_settings";
@@ -393,7 +394,7 @@ pub fn uplay_emu_files(locations: &Locations, folders: &Folders) -> Vec<Achievem
                 .is_some_and(|keys| locations.uplay_schema_keys.iter().all(|k| keys.contains(k)))
         })
         .map(|path| AchievementFile {
-            cracker: Cracker::Goldberg,
+            source: AchievementSource::Goldberg,
             path,
         })
         .collect()
@@ -438,14 +439,14 @@ pub fn gog_game_ids(dirs: &[PathBuf]) -> Vec<String> {
 
 pub fn gog_files(locations: &Locations, folders: &Folders) -> Vec<AchievementFile> {
     let mut files = Vec::new();
-    let mut push = |cracker: Cracker, path: PathBuf| {
+    let mut push = |source: AchievementSource, path: PathBuf| {
         if is_file(&path) && !files.iter().any(|f: &AchievementFile| f.path == path) {
-            files.push(AchievementFile { cracker, path });
+            files.push(AchievementFile { source, path });
         }
     };
     for base in &locations.bases {
         push(
-            Cracker::UniverseLan,
+            AchievementSource::UniverseLan,
             base.join("UniverseLANData").join("Achievements.ini"),
         );
     }
@@ -458,7 +459,7 @@ pub fn gog_files(locations: &Locations, folders: &Folders) -> Vec<AchievementFil
         .collect();
     for id in &locations.gog_ids {
         push(
-            Cracker::UniverseLan,
+            AchievementSource::UniverseLan,
             folders
                 .local_app_data
                 .join("UniverseLAN")
@@ -468,7 +469,7 @@ pub fn gog_files(locations: &Locations, folders: &Folders) -> Vec<AchievementFil
         );
         for profile in &galaxy_profiles {
             push(
-                Cracker::NemirtingasGalaxy,
+                AchievementSource::NemirtingasGalaxy,
                 profile.join(id).join("achievements.json"),
             );
         }
@@ -482,17 +483,17 @@ enum Segment {
     AnyProfile,
 }
 
-/// The files some cracks write next to the game, under each base folder.
-fn relative_locations() -> [(Cracker, Vec<Segment>); 4] {
+/// The files some sources write next to the game, under each base folder.
+fn relative_locations() -> [(AchievementSource, Vec<Segment>); 4] {
     use Segment::*;
     [
-        (Cracker::UserStats, vec![Name("user_stats.ini")]),
+        (AchievementSource::UserStats, vec![Name("user_stats.ini")]),
         (
-            Cracker::UserStats,
+            AchievementSource::UserStats,
             vec![Name("SteamData"), Name("user_stats.ini")],
         ),
         (
-            Cracker::ThreeDm,
+            AchievementSource::IniStateAndTime,
             vec![
                 Name("3DMGAME"),
                 AnyProfile,
@@ -501,7 +502,7 @@ fn relative_locations() -> [(Cracker, Vec<Segment>); 4] {
             ],
         ),
         (
-            Cracker::Ali213,
+            AchievementSource::IniHaveAchieved,
             vec![
                 Name("Profile"),
                 AnyProfile,
@@ -547,10 +548,10 @@ fn candidate_paths(base: &Path, segments: &[Segment]) -> Vec<PathBuf> {
 pub fn files_in_locations(locations: &Locations) -> Vec<AchievementFile> {
     let mut files = Vec::new();
     for base in &locations.bases {
-        for (cracker, segments) in relative_locations() {
+        for (source, segments) in relative_locations() {
             for path in candidate_paths(base, &segments) {
                 if is_file(&path) {
-                    files.push(AchievementFile { cracker, path });
+                    files.push(AchievementFile { source, path });
                 }
             }
         }
@@ -566,7 +567,7 @@ pub fn files_in_locations(locations: &Locations) -> Vec<AchievementFile> {
             let path = dir.join(&entry.name).join(ACHIEVEMENTS_FILE_NAME);
             if is_file(&path) {
                 files.push(AchievementFile {
-                    cracker: Cracker::Goldberg,
+                    source: AchievementSource::Goldberg,
                     path,
                 });
             }
@@ -650,7 +651,7 @@ pub fn find_nested(folders: &Folders) -> HashMap<String, Vec<AchievementFile>> {
                     .entry(entry.name.clone())
                     .or_default()
                     .extend(files.into_iter().map(|path| AchievementFile {
-                        cracker: Cracker::Goldberg,
+                        source: AchievementSource::Goldberg,
                         path,
                     }));
             }
@@ -693,7 +694,7 @@ impl SteamInstall {
             })
             .filter(|p| is_file(p))
             .map(|path| AchievementFile {
-                cracker: Cracker::SteamStats,
+                source: AchievementSource::SteamStats,
                 path,
             })
             .collect()
@@ -715,7 +716,7 @@ impl SteamInstall {
             })
             .filter(|p| p.exists())
             .map(|path| AchievementFile {
-                cracker: Cracker::Steam,
+                source: AchievementSource::Steam,
                 path,
             })
             .collect()
@@ -800,6 +801,6 @@ pub fn collect_game_files(
     }
     // one entry per type:path, in first-seen order
     let mut seen = HashSet::new();
-    files.retain(|f| seen.insert((f.cracker, f.path.clone())));
+    files.retain(|f| seen.insert((f.source, f.path.clone())));
     files
 }

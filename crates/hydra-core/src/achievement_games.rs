@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 use std::time::SystemTime;
 
-use crate::achievement_files::{AchievementFile, Cracker, Folders, PROTON_USER, Unlock};
+use crate::achievement_files::{AchievementFile, AchievementSource, Folders, PROTON_USER, Unlock};
 use crate::achievement_formats::{MAX_FILE_BYTES, modified_ms, read_stable};
 use crate::achievement_game_files::{Locations, SteamInstall};
 
@@ -168,16 +168,16 @@ const ACHIEVEMENT_HOOK_APP_IDS: [&str; 6] =
 const ACHIEVEMENT_HOOK_FOLDER: [&str; 2] = ["hydra-neo", "achievement-hook"];
 const ACHIEVEMENT_HOOK_FILE: &str = "achievements.json";
 
-pub fn holds_game_progress(cracker: Cracker) -> bool {
+pub fn holds_game_progress(source: AchievementSource) -> bool {
     matches!(
-        cracker,
-        Cracker::Terraria
-            | Cracker::Ff7
-            | Cracker::AlanWake2
-            | Cracker::Isaac
-            | Cracker::RiskOfRain2
-            | Cracker::GeometryDash
-            | Cracker::Silksong
+        source,
+        AchievementSource::Terraria
+            | AchievementSource::Ff7
+            | AchievementSource::AlanWake2
+            | AchievementSource::Isaac
+            | AchievementSource::RiskOfRain2
+            | AchievementSource::GeometryDash
+            | AchievementSource::Silksong
     )
 }
 
@@ -236,10 +236,10 @@ fn save_baselines(baselines: &HashMap<String, Baseline>) {
 pub fn mark_reset(files: &[AchievementFile]) {
     let mut baselines = RESET_BASELINES.lock().unwrap_or_else(|e| e.into_inner());
     let mut closed = CLOSED_SINCE_RESET.lock().unwrap_or_else(|e| e.into_inner());
-    for file in files.iter().filter(|f| holds_game_progress(f.cracker)) {
+    for file in files.iter().filter(|f| holds_game_progress(f.source)) {
         let key = baseline_key(&file.path);
         closed.remove(&key);
-        let read = read_unlocks(file.cracker, &file.path);
+        let read = read_unlocks(file.source, &file.path);
         let unreadable = read.is_none() && file.path.is_file();
         let names: BTreeSet<String> = read
             .unwrap_or_default()
@@ -279,7 +279,7 @@ pub fn mark_reset(files: &[AchievementFile]) {
 pub fn release_on_launch(files: &[AchievementFile], running: bool) -> Vec<PathBuf> {
     let held: Vec<(&AchievementFile, String)> = files
         .iter()
-        .filter(|f| holds_game_progress(f.cracker))
+        .filter(|f| holds_game_progress(f.source))
         .map(|f| (f, baseline_key(&f.path)))
         .collect();
     if held.is_empty() {
@@ -344,58 +344,68 @@ pub fn files(
     executable: Option<&Path>,
     all_profiles: bool,
 ) -> Vec<AchievementFile> {
-    let (cracker, found) = match object_id {
-        TERRARIA_APP_ID => (Cracker::Terraria, terraria_files(folders)),
-        ISAAC_APP_ID => (Cracker::Isaac, isaac_files(folders, steam)),
-        RISK_OF_RAIN_2_APP_ID => (Cracker::RiskOfRain2, risk_of_rain_2_files(folders, steam)),
-        GEOMETRY_DASH_APP_ID => (Cracker::GeometryDash, geometry_dash_files(folders)),
+    let (source, found) = match object_id {
+        TERRARIA_APP_ID => (AchievementSource::Terraria, terraria_files(folders)),
+        ISAAC_APP_ID => (AchievementSource::Isaac, isaac_files(folders, steam)),
+        RISK_OF_RAIN_2_APP_ID => (
+            AchievementSource::RiskOfRain2,
+            risk_of_rain_2_files(folders, steam),
+        ),
+        GEOMETRY_DASH_APP_ID => (
+            AchievementSource::GeometryDash,
+            geometry_dash_files(folders),
+        ),
         SILKSONG_APP_ID => (
-            Cracker::Silksong,
+            AchievementSource::Silksong,
             silksong_files(folders, executable, all_profiles),
         ),
         id if ACHIEVEMENT_HOOK_APP_IDS.contains(&id) => (
-            Cracker::AchievementHook,
+            AchievementSource::AchievementHook,
             achievement_hook_files(id, folders),
         ),
         _ => return Vec::new(),
     };
     found
         .into_iter()
-        .map(|path| AchievementFile { cracker, path })
+        .map(|path| AchievementFile { source, path })
         .collect()
 }
 
-pub fn parse(cracker: Cracker, path: &Path) -> Option<Vec<Unlock>> {
-    let unlocks = read_unlocks(cracker, path)?;
-    Some(if holds_game_progress(cracker) {
+pub fn parse(source: AchievementSource, path: &Path) -> Option<Vec<Unlock>> {
+    let unlocks = read_unlocks(source, path)?;
+    Some(if holds_game_progress(source) {
         without_reset(path, unlocks)
     } else {
         unlocks
     })
 }
 
-fn read_unlocks(cracker: Cracker, path: &Path) -> Option<Vec<Unlock>> {
-    match cracker {
-        Cracker::Terraria => {
+fn read_unlocks(source: AchievementSource, path: &Path) -> Option<Vec<Unlock>> {
+    match source {
+        AchievementSource::Terraria => {
             process_terraria(&read_stable(path, MAX_FILE_BYTES)?, modified_ms(path))
         }
-        Cracker::Isaac => process_isaac(&read_stable(path, MAX_FILE_BYTES)?, modified_ms(path)),
-        Cracker::RiskOfRain2 => {
+        AchievementSource::Isaac => {
+            process_isaac(&read_stable(path, MAX_FILE_BYTES)?, modified_ms(path))
+        }
+        AchievementSource::RiskOfRain2 => {
             process_risk_of_rain_2(&read_stable(path, MAX_FILE_BYTES)?, modified_ms(path))
         }
-        Cracker::Ff7 => process_ff7(&read_stable(path, MAX_FILE_BYTES)?, modified_ms(path)),
-        Cracker::AlanWake2 => {
+        AchievementSource::Ff7 => {
+            process_ff7(&read_stable(path, MAX_FILE_BYTES)?, modified_ms(path))
+        }
+        AchievementSource::AlanWake2 => {
             process_alan_wake_2(&read_stable(path, MAX_FILE_BYTES)?, modified_ms(path))
         }
-        Cracker::GeometryDash => process_geometry_dash(
+        AchievementSource::GeometryDash => process_geometry_dash(
             &read_stable(path, GEOMETRY_DASH_MAX_FILE_BYTES)?,
             modified_ms(path),
         ),
-        Cracker::Silksong if is_silksong_log(path) => read_silksong_log(path),
-        Cracker::Silksong => {
+        AchievementSource::Silksong if is_silksong_log(path) => read_silksong_log(path),
+        AchievementSource::Silksong => {
             process_silksong(&read_stable(path, MAX_FILE_BYTES)?, modified_ms(path))
         }
-        Cracker::AchievementHook => {
+        AchievementSource::AchievementHook => {
             let bytes = read_stable(path, MAX_FILE_BYTES)?;
             let json = serde_json::from_slice(&bytes).ok()?;
             Some(crate::achievement_files::process_goldberg(&json))
@@ -944,7 +954,7 @@ pub fn ff7_files(locations: &Locations) -> Vec<AchievementFile> {
         .map(|base| base.join("achievement.dat"))
         .filter(|path| is_file(path))
         .map(|path| AchievementFile {
-            cracker: Cracker::Ff7,
+            source: AchievementSource::Ff7,
             path,
         })
         .collect()

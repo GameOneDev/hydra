@@ -73,7 +73,7 @@ subscription reader against it.
 | Commit | What |
 | --- | --- |
 | `31325c4e3` | Foundation: ServerOnly router rows, `offers*`, capabilities kept through a failed re-probe, server `api_gate` slots, test harness (`HydraApi::for_tests`, `test_server`), `ServerChange` hooks, Rust e2e tests (`#[ignore]`). |
-| `32c1c6ddb` | Download sources registered on official and re-keyed; hidden-games mirror and v4 migration; library/download-source resync on a server or feature change. |
+| `32c1c6ddb` | Download sources registered on official and re-keyed (replaced in the 5.0.4 merge, see below); hidden-games mirror and v4 migration; library/download-source resync on a server or feature change. |
 | `ea88107a4` `59e624b5e` `78294be57` | Cloud saves: per-shop v2 features, emulation saves hidden without the feature, Cloud Save Manager (desktop Settings > Cloud saves: v2 snapshots and kept versions; v1 list, unpin, delete, restore with Ludusavi mapping), review fixes. |
 | `b426db03c` | Custom artwork overlay: own library merge, others' profiles, Big Picture. |
 | `5e4364241` `facdca243` | Banner on the server, `/profile/banners/{id}` fallback, same-server member badge, achievement sum from `/profile/stats/{id}`, review fixes. |
@@ -101,7 +101,7 @@ list on every merge, and re-check each hook a conflict touched:
 
     git grep -n "// fork" -- crates
 
-Files with hooks (count): crates/hydra-gpui/src/big_picture/pages/profile/mod.rs (15), crates/hydra-launch/src/watcher.rs (9), crates/hydra-gpui/src/pages/settings/mod.rs (9), crates/hydra-gpui/src/pages/profile/mod.rs (8), crates/hydra-core/src/api.rs (8), crates/hydra-gpui/src/services/steam_sync.rs (7), crates/hydra-gpui/src/big_picture/pages/settings/mod.rs (7), crates/hydra-gpui/src/big_picture/modals/game_settings/danger.rs (7), crates/hydra-core/src/profile.rs (7), crates/hydra-gpui/src/main.rs (6), crates/hydra-gpui/src/game/option_actions.rs (6), crates/hydra-core/src/library_sync.rs (6), crates/hydra-gpui/src/big_picture/pages/settings/emulation/cloud_saves.rs (5), crates/hydra-gpui/src/titlebar.rs (4), crates/hydra-gpui/src/screenshots/mod.rs (4), crates/hydra-core/src/souvenir_worker/host.rs (4), crates/hydra-core/src/lib.rs (4), crates/hydra-gpui/src/services/mod.rs (3), crates/hydra-gpui/src/services/library_sync.rs (3), crates/hydra-gpui/src/pages/profile/hero.rs (3), crates/hydra-gpui/src/emulation_saves/detail_view.rs (3), crates/hydra-gpui/src/app.rs (3), crates/hydra-core/src/library.rs (3), crates/hydra-core/src/achievements.rs (3), crates/hydra-update/build.rs (2), crates/hydra-gpui/src/sidebar.rs (2), crates/hydra-gpui/src/services/epic.rs (2), crates/hydra-gpui/src/screenshots/removal.rs (2), crates/hydra-gpui/src/pages/profile/souvenirs.rs (2), crates/hydra-gpui/src/pages/profile/edit.rs (2), crates/hydra-gpui/src/library.rs (2), crates/hydra-gpui/src/game/options.rs (2), crates/hydra-gpui/src/emulation_saves/mod.rs (2), crates/hydra-gpui/src/data.rs (2), crates/hydra-gpui/src/big_picture/modals/game_settings/mod.rs (2), crates/hydra-gpui/src/big_picture/layout/sidebar.rs (2), crates/hydra-core/src/library_actions.rs (2), crates/hydra-cloud-save/src/lib.rs (2), crates/hydra-cloud-save/src/automatic.rs (2), crates/hydra-torrent/build.rs (1), crates/hydra-gpui/src/souvenir_sync.rs (1), crates/hydra-gpui/src/souvenir_capture.rs (1), crates/hydra-gpui/src/services/support.rs (1), crates/hydra-gpui/src/services/steam_sessions.rs (1), crates/hydra-gpui/src/services/realtime.rs (1), crates/hydra-gpui/src/services/prefs.rs (1), crates/hydra-gpui/src/services/games.rs (1), crates/hydra-gpui/src/services/game_menu.rs (1), crates/hydra-gpui/src/services/app_update.rs (1), crates/hydra-gpui/src/services/achievements.rs (1), crates/hydra-gpui/src/screenshots/upload.rs (1), crates/hydra-gpui/src/screenshot_ui/panel.rs (1), crates/hydra-gpui/src/screenshot_ui/manage.rs (1), crates/hydra-gpui/src/pages/settings/sources.rs (1), crates/hydra-gpui/src/pages/settings/integrations_steam.rs (1), crates/hydra-gpui/src/pages/settings/account.rs (1), crates/hydra-gpui/src/pages/recompilation/rom_sources.rs (1), crates/hydra-gpui/src/pages/profile/rail.rs (1), crates/hydra-gpui/src/pages/achievements.rs (1), crates/hydra-gpui/src/game/side_achievements.rs (1), crates/hydra-gpui/src/game/hero.rs (1), crates/hydra-gpui/src/game/download_flow.rs (1), crates/hydra-gpui/src/big_picture/pages/settings/integrations.rs (1), crates/hydra-gpui/src/big_picture/pages/settings/emulation/memory_cards.rs (1), crates/hydra-gpui/src/big_picture/pages/settings/downloads.rs (1), crates/hydra-gpui/src/big_picture/pages/home/hero.rs (1), crates/hydra-gpui/src/big_picture/pages/game_achievements/mod.rs (1), crates/hydra-gpui/src/big_picture/pages/game/mod.rs (1), crates/hydra-gpui/src/big_picture/pages/game/local_sidebar.rs (1), crates/hydra-gpui/src/big_picture/pages/game/hero.rs (1), crates/hydra-gpui/src/big_picture/modals/download_game/options.rs (1), crates/hydra-gpui/build.rs (1), crates/hydra-emulators/src/souvenir_config.rs (1), crates/hydra-emulators/src/rpcs3_session_config.rs (1), crates/hydra-emulators/src/ra_sync.rs (1), crates/hydra-downloads/src/hosters/mod.rs (1), crates/hydra-core/src/test_mode.rs (1), crates/hydra-core/src/support.rs (1), crates/hydra-core/src/self_hosted/mod.rs (1), crates/hydra-core/src/artwork.rs (1), crates/hydra-core/src/achievement_watcher.rs (1), crates/hydra-core/src/download_sources_changes.rs (1), crates/hydra-cloud-save/src/sync.rs (1), crates/hydra-cloud-save/src/eligibility.rs (1), crates/hydra-cloud-save/src/custom_path_store.rs (1), crates/hydra-bp-data/src/library_page.rs (1).
+Files with hooks (count): crates/hydra-gpui/src/big_picture/pages/profile/mod.rs (15), crates/hydra-gpui/src/titlebar.rs (10), crates/hydra-gpui/src/big_picture/pages/settings/mod.rs (9), crates/hydra-gpui/src/main.rs (9), crates/hydra-gpui/src/pages/settings/mod.rs (9), crates/hydra-launch/src/watcher.rs (9), crates/hydra-core/src/api.rs (8), crates/hydra-gpui/src/pages/profile/mod.rs (8), crates/hydra-core/src/profile.rs (7), crates/hydra-gpui/src/big_picture/modals/game_settings/danger.rs (7), crates/hydra-gpui/src/services/steam_sync.rs (7), crates/hydra-core/src/library_sync.rs (6), crates/hydra-gpui/src/game/option_actions.rs (6), crates/hydra-gpui/src/big_picture/pages/settings/emulation/cloud_saves.rs (5), crates/hydra-core/src/lib.rs (4), crates/hydra-core/src/souvenir_worker/host.rs (4), crates/hydra-gpui/src/screenshots/mod.rs (4), crates/hydra-gpui/src/services/mod.rs (4), crates/hydra-core/src/achievements.rs (3), crates/hydra-core/src/library.rs (3), crates/hydra-gpui/src/app.rs (3), crates/hydra-gpui/src/emulation_saves/detail_view.rs (3), crates/hydra-gpui/src/pages/profile/hero.rs (3), crates/hydra-gpui/src/services/app_update.rs (3), crates/hydra-update/build.rs (3), crates/hydra-cloud-save/src/automatic.rs (2), crates/hydra-cloud-save/src/lib.rs (2), crates/hydra-core/src/download_sources/import.rs (2), crates/hydra-core/src/library_actions.rs (2), crates/hydra-gpui/src/big_picture/app.rs (2), crates/hydra-gpui/src/big_picture/layout/sidebar.rs (2), crates/hydra-gpui/src/big_picture/modals/game_settings/mod.rs (2), crates/hydra-gpui/src/data.rs (2), crates/hydra-gpui/src/emulation_saves/mod.rs (2), crates/hydra-gpui/src/game/assets.rs (2), crates/hydra-gpui/src/game/options.rs (2), crates/hydra-gpui/src/library.rs (2), crates/hydra-gpui/src/pages/profile/edit.rs (2), crates/hydra-gpui/src/pages/profile/souvenirs.rs (2), crates/hydra-gpui/src/pages/settings/sources.rs (2), crates/hydra-gpui/src/screenshots/removal.rs (2), crates/hydra-gpui/src/services/epic.rs (2), crates/hydra-gpui/src/shell.rs (2), crates/hydra-gpui/src/sidebar.rs (2), crates/hydra-gpui/src/web_profile/mod.rs (2), crates/hydra-update/src/lib.rs (2), crates/hydra-bp-data/src/library_page.rs (1), crates/hydra-cloud-save/src/custom_path_store.rs (1), crates/hydra-cloud-save/src/eligibility.rs (1), crates/hydra-cloud-save/src/sync.rs (1), crates/hydra-core/src/achievement_watcher.rs (1), crates/hydra-core/src/artwork.rs (1), crates/hydra-core/src/download_sources/mod.rs (1), crates/hydra-core/src/self_hosted/mod.rs (1), crates/hydra-core/src/support.rs (1), crates/hydra-core/src/test_mode.rs (1), crates/hydra-downloads/src/hosters/mod.rs (1), crates/hydra-emulators/src/ra_sync.rs (1), crates/hydra-emulators/src/rpcs3_session_config.rs (1), crates/hydra-emulators/src/souvenir_config.rs (1), crates/hydra-gpui/build.rs (1), crates/hydra-gpui/src/big_picture/modals/download_game/options.rs (1), crates/hydra-gpui/src/big_picture/nav/input.rs (1), crates/hydra-gpui/src/big_picture/pages/game/hero.rs (1), crates/hydra-gpui/src/big_picture/pages/game/local_sidebar.rs (1), crates/hydra-gpui/src/big_picture/pages/game/mod.rs (1), crates/hydra-gpui/src/big_picture/pages/game_achievements/mod.rs (1), crates/hydra-gpui/src/big_picture/pages/home/hero.rs (1), crates/hydra-gpui/src/big_picture/pages/settings/downloads.rs (1), crates/hydra-gpui/src/big_picture/pages/settings/emulation/memory_cards.rs (1), crates/hydra-gpui/src/big_picture/pages/settings/integrations.rs (1), crates/hydra-gpui/src/game/download_flow.rs (1), crates/hydra-gpui/src/game/hero.rs (1), crates/hydra-gpui/src/game/side_achievements.rs (1), crates/hydra-gpui/src/pages/achievements.rs (1), crates/hydra-gpui/src/pages/profile/rail.rs (1), crates/hydra-gpui/src/pages/recompilation/rom_sources.rs (1), crates/hydra-gpui/src/pages/settings/account.rs (1), crates/hydra-gpui/src/pages/settings/integrations_steam.rs (1), crates/hydra-gpui/src/screenshot_ui/manage.rs (1), crates/hydra-gpui/src/screenshot_ui/panel.rs (1), crates/hydra-gpui/src/screenshots/upload.rs (1), crates/hydra-gpui/src/services/achievements.rs (1), crates/hydra-gpui/src/services/game_menu.rs (1), crates/hydra-gpui/src/services/games.rs (1), crates/hydra-gpui/src/services/library_sync.rs (1), crates/hydra-gpui/src/services/prefs.rs (1), crates/hydra-gpui/src/services/realtime.rs (1), crates/hydra-gpui/src/services/steam_sessions.rs (1), crates/hydra-gpui/src/services/support.rs (1), crates/hydra-gpui/src/souvenir_capture.rs (1), crates/hydra-gpui/src/souvenir_sync.rs (1), crates/hydra-gpui/src/web_profile/backend.rs (1), crates/hydra-torrent/build.rs (1).
 
 Hooks that change upstream behaviour (not only add a fork call):
 - `hydra-core/src/api.rs` `sign_in` / `clear_session`: a second
@@ -121,12 +121,50 @@ Hooks that change upstream behaviour (not only add a fork call):
   desktop sidebar `play_or_warn`: steam:// fallback games are playable; the
   BP home hero's label follows `is_playable` (a Classics game with a disc
   now says Launch, as its click already did).
-- `hydra-core/src/download_sources_changes.rs` `sync` (5.0.3: runs at
-  every start): official's spelling of the same URL never replaces the
-  stored one (`self_hosted::download_sources::sync_may_set`), so a
-  re-keyed source keeps the server's URL for its delete by URL.
+- `hydra-core/src/download_sources/` (5.0.4): upstream keeps sources on the
+  computer and no longer syncs them (`download_sources_changes.rs` is gone).
+  With a server set the fork still does: `self_hosted/download_sources.rs`
+  records each add and delete, sends them, then stores what the server lists
+  and this computer lacks. Hooks: `add` (`mod.rs`), `from_account`
+  (`import.rs`), `sync_with_server` (`services/download_sources.rs`), and the
+  remove buttons of the desktop and Big Picture settings. Nothing about
+  sources goes to official.
+- `hydra-gpui/src/web_profile/mod.rs` `enabled` (5.0.4): the embedded
+  official web profile is off while a server is set (the website can't show
+  the server's banner, artwork, achievements or playtime) and on macOS
+  (`backend/unsupported.rs` only lets it compile).
+- `hydra-gpui/src/big_picture/pages/settings/mod.rs` (5.0.4): the
+  Integrations tab stays when every debrid service is off, since the
+  self-hosted section is in it.
 - `hydra-gpui/src/titlebar.rs`: the friends bar (the search keeps
   upstream's 64 px minimum).
+
+### The 5.0.4 merge
+- Upstream rewrote its whole history before 5.0.4 (it purged the save-stats
+  parsers and the archive passwords from every commit), so the fork's 5.0.3
+  (`7b6420bda`) and today's `v5.0.3` tag are different commits and
+  `git merge-base` found nothing. The merge used `7b6420bda` as the explicit
+  base and the new `v5.0.4` as second parent, so later merges have a normal
+  base again. If `git merge-base` is empty another time, do the same: match
+  the fork's last upstream commit by its tree, not by tag.
+- `api_surface.py` and `merge_integrity.py` still read the v4 TypeScript
+  and don't work on v5. Compare by hand: the endpoint strings in `crates` at
+  both tags, and each one-sided file with its side.
+- Save stats now come from a closed library that packaging downloads
+  (`tools/save-stats.json`, x64 Windows and Linux only). Without it the app
+  runs and sends no save stats.
+- The torrent bridge's C interface changed. `x64-linux` and
+  `x64-windows-static` came with upstream; the fork's `arm64-osx`, `x64-osx`
+  and `arm64-windows-static` had to be rebuilt by
+  `torrent-bridge-prebuilt.yml` before those platforms linked ("undefined
+  symbol ht_..."). When a merge changes `bridge/`, start that workflow by hand
+  on the merge branch: the merge's first push didn't start it. It commits only when every
+  leg succeeds, and macOS runners can be short (a job gets none in 15 minutes
+  and is cancelled; run it again). The PR build on its commit waits for the
+  owner's approval in the Actions tab.
+- macOS can be type-checked on Linux: `cargo check --target
+  aarch64-apple-darwin` with stub `cc`, `ar` and `xcrun`, and bindgen
+  pointed at the Linux FFmpeg headers.
 
 ### Deliberate decisions (official requests stay as v5 sends them)
 - Banner: the server's URL never goes to official; official's `PATCH /profile`
@@ -245,7 +283,7 @@ owner's OK.
 - [x] Online friends bar; running game pinned in the sidebar
 - [x] Catalogue error logging (in v5)
 - [ ] Updater to the fork's feed, including a Windows ARM64 channel (Step 5)
-- [ ] Win ARM64 and macOS builds (CI job exists; never run)
+- [ ] Win ARM64 and macOS builds (CI builds them; not run on a real machine)
 - [ ] README (Step 6)
 
 ## Still owed from Steps 1 and 3
@@ -259,13 +297,6 @@ owner's OK.
   Electron database, so a URL kept in v4's user preferences comes along.
   Not checked with a real v4 database.
 
-## Running CI for the first time
-GitHub Actions is disabled on GameOneDev/hydra. Once the owner enables it:
-dispatch `torrent-bridge-prebuilt.yml` on this branch first (it commits the
-missing `arm64-osx`, `x64-osx` and `arm64-windows-static` bridges), then
-`build.yml`. Until those prebuilts exist the macOS and Windows ARM64 jobs
-fail in hydra-torrent's build script (they are `continue-on-error`).
-
 ## Open findings from the review of this branch (deferred)
 - `self_hosted/mod.rs` `refresh()`: the URL check and the status write are not
   atomic with `apply_url`, so a stale probe can briefly show the old server's
@@ -278,7 +309,6 @@ fail in hydra-torrent's build script (they are `continue-on-error`).
 subscription readers, Big Picture settings.)
 
 ## Not verified (no runner or service here)
-- GitHub Actions is disabled on GameOneDev/hydra: no CI run of this branch yet.
 - macOS and Windows ARM64 builds; the macOS rpath and dylib fixes.
 - Requests against the official API with a signed-in user (the contract is
   inferred from v5's code).

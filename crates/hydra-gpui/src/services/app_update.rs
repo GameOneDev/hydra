@@ -127,6 +127,9 @@ const CONFIRM_AFTER: Duration = Duration::from_secs(60);
 pub fn on_start(user_data: &std::path::Path) -> bool {
     let current = hydra_core::config::app_version();
     let dir = UPDATER_DIR.get_or_init(|| user_data.join("updater"));
+    if super::pr_builds::running().is_some() {
+        return false;
+    }
     hydra_update::health::on_start(dir, current) == hydra_update::health::Start::RolledBack
 }
 
@@ -138,7 +141,9 @@ pub fn install_on_start(args: &[String]) -> bool {
     let Some(dir) = UPDATER_DIR.get() else {
         return false;
     };
-    if hydra_core::test_mode::block("update install on start") {
+    if super::pr_builds::running().is_some()
+        || hydra_core::test_mode::block("update install on start")
+    {
         return false;
     }
     let current = hydra_core::config::app_version();
@@ -236,6 +241,9 @@ pub fn init(cx: &mut App) {
     super::beta_updates::init(); // fork: a beta build takes the next beta
     if let Ok(state) = std::env::var("HYDRA_DEV_UPDATE_STATE") {
         dev_state(&state, cx);
+        return;
+    }
+    if super::pr_builds::running().is_some() {
         return;
     }
     let dir = updater_dir();
@@ -620,8 +628,21 @@ pub fn restart(cx: &mut App) {
         log::warn!("Auto-update: restart asked with nothing staged");
         return;
     }
-    RESTART.store(true, Ordering::SeqCst);
-    super::main_window::quit(cx);
+    restart_app(cx, |_| {});
+}
+
+pub fn restart_app(cx: &mut App, refused: impl FnOnce(&mut App) + Send + 'static) -> bool {
+    let started = super::main_window::quit_or(
+        cx,
+        Box::new(|cx| {
+            RESTART.store(false, Ordering::SeqCst);
+            refused(cx);
+        }),
+    );
+    if started {
+        RESTART.store(true, Ordering::SeqCst);
+    }
+    started
 }
 
 /// How often a Hydra in the tray with an update waiting looks for a quiet
@@ -721,19 +742,35 @@ pub fn open_release_page(cx: &mut App) {
 
 /// The program this run came from (for a restart whose install failed).
 fn current_program() -> Option<PathBuf> {
-    std::env::var_os("APPIMAGE")
-        .filter(|p| !p.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| std::env::current_exe().ok())
+    hydra_update::running_program()
+}
+
+pub fn relaunch_current() {
+    if let Some(program) = current_program()
+        && let Err(e) = hydra_update::apply::relaunch(&program, std::process::id())
+    {
+        log::error!("Could not restart {}: {e}", program.display());
+    }
 }
 
 /// The last step of quitting, after everything else let go of its files:
 /// install the staged update, then start the new build when this was a
 /// restart.
 pub fn on_exit() {
+    if super::pr_builds::running().is_some() {
+        if !super::pr_builds::launch_on_exit() && RESTART.load(Ordering::SeqCst) {
+            relaunch_current();
+        }
+        log::logger().flush();
+        return;
+    }
     // a clean quit: this build works
     if UPDATER_DIR.get().is_some() {
         confirm();
+    }
+    if super::pr_builds::launch_on_exit() {
+        log::logger().flush();
+        return;
     }
     if hydra_core::test_mode::block("update install on quit") {
         return;
@@ -749,10 +786,14 @@ pub fn on_exit() {
             target,
         })
     });
+    let restart = RESTART.load(Ordering::SeqCst);
     let Some(pending) = pending else {
+        if restart {
+            relaunch_current();
+        }
+        log::logger().flush();
         return;
     };
-    let restart = RESTART.load(Ordering::SeqCst);
     log::info!(
         "Auto-update: installing {} on {}",
         pending.staged.version,

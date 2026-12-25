@@ -72,6 +72,11 @@ git merge-tree --write-tree --name-only origin/main $NEW   # exit 0 clean, 1 con
 
 - **One merge base** (normally OLD itself): merge `$NEW` into a branch made from
   `origin/main`. Expect a handful of conflicts (4.4.0 had four; 4.4.1 would have eight).
+- **No merge base** (`git merge-base` prints nothing, "unrelated histories"): upstream
+  rewrote its history, as it did before 5.0.4, and OLD in step 0 is empty too. First rule
+  out a shallow clone (`git rev-parse --is-shallow-repository`, then
+  `git fetch --unshallow origin main`). Then find the upstream commit the fork last
+  merged (the second parent of its last upstream merge) and use it as the explicit base.
 - **Several bases, or a conflict count in the hundreds:** git picked a bad base. Try each
   candidate with `git merge-tree --write-tree --name-only --merge-base=<c> origin/main $NEW`
   and take the upstream commit with the fewest conflicts (for 4.3.0, git's own base gave

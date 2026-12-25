@@ -1,4 +1,4 @@
-//! The achievement watcher's file side: where Steam emulators and cracks keep
+//! The achievement watcher's file side: where games and Steam emulators keep
 //! their achievement files, and how each format reads.
 
 use std::collections::{BTreeMap, HashMap};
@@ -8,25 +8,25 @@ use serde_json::Value;
 
 use crate::achievement_formats::{self, MAX_FILE_BYTES, modified_ms};
 
-/// The Steam emulators and cracks whose achievement files are read.
+/// Where an achievement file comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Cracker {
-    Codex,
-    Rune,
-    OnlineFix,
+pub enum AchievementSource {
+    IniSections,
+    PublicIniSections,
+    IniAchieved,
     Goldberg,
     UserStats,
     Steam,
-    Rld,
-    Empress,
-    Skidrow,
+    IniHexState,
+    RemoteEarnedJson,
+    IniAtSeparated,
     CreamApi,
     SmartSteamEmu,
-    ThreeDm,
-    Flt,
-    Rle,
-    Razor1911,
-    Ali213,
+    IniStateAndTime,
+    FilePerUnlock,
+    RoamingIni,
+    TextLines,
+    IniHaveAchieved,
     Anadius,
     UniverseLan,
     NemirtingasGalaxy,
@@ -34,7 +34,7 @@ pub enum Cracker {
     Ff7,
     Nemirtingas,
     AlanWake2,
-    RuneEpic,
+    EpicIniSections,
     Terraria,
     Isaac,
     RiskOfRain2,
@@ -53,31 +53,31 @@ pub struct Unlock {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct AchievementFile {
-    pub cracker: Cracker,
+    pub source: AchievementSource,
     pub path: PathBuf,
 }
 
-/// The crackers whose files live under shared folders, in search order.
-const CRACKERS: [Cracker; 14] = [
-    Cracker::Codex,
-    Cracker::Goldberg,
-    Cracker::Rune,
-    Cracker::OnlineFix,
-    Cracker::UserStats,
-    Cracker::Rld,
-    Cracker::CreamApi,
-    Cracker::Skidrow,
-    Cracker::SmartSteamEmu,
-    Cracker::Empress,
-    Cracker::Flt,
-    Cracker::Razor1911,
-    Cracker::Rle,
-    Cracker::Anadius,
+/// The sources whose files live under shared folders, in search order.
+const ACHIEVEMENT_SOURCES: [AchievementSource; 14] = [
+    AchievementSource::IniSections,
+    AchievementSource::Goldberg,
+    AchievementSource::PublicIniSections,
+    AchievementSource::IniAchieved,
+    AchievementSource::UserStats,
+    AchievementSource::IniHexState,
+    AchievementSource::CreamApi,
+    AchievementSource::IniAtSeparated,
+    AchievementSource::SmartSteamEmu,
+    AchievementSource::RemoteEarnedJson,
+    AchievementSource::FilePerUnlock,
+    AchievementSource::TextLines,
+    AchievementSource::RoamingIni,
+    AchievementSource::Anadius,
 ];
 
 pub const PROTON_USER: &str = "steamuser";
 
-/// The Windows folders the crackers write to (a Wine prefix maps them under drive_c).
+/// The Windows folders the sources write to (a Wine prefix maps them under drive_c).
 #[derive(Clone, Debug)]
 pub struct Folders {
     pub app_data: PathBuf,
@@ -131,11 +131,11 @@ impl Folders {
     }
 }
 
-/// Where a cracker keeps its files: (folder, location under it with
+/// Where a source keeps its files: (folder, location under it with
 /// `<objectId>`).
-fn locations(cracker: Cracker, f: &Folders) -> Vec<(PathBuf, &'static [&'static str])> {
-    match cracker {
-        Cracker::Codex => vec![
+fn locations(source: AchievementSource, f: &Folders) -> Vec<(PathBuf, &'static [&'static str])> {
+    match source {
+        AchievementSource::IniSections => vec![
             (
                 f.public_documents.join("Steam").join("CODEX"),
                 &["<objectId>", "achievements.ini"],
@@ -145,11 +145,11 @@ fn locations(cracker: Cracker, f: &Folders) -> Vec<(PathBuf, &'static [&'static 
                 &["<objectId>", "achievements.ini"],
             ),
         ],
-        Cracker::Rune => vec![(
+        AchievementSource::PublicIniSections => vec![(
             f.public_documents.join("Steam").join("RUNE"),
             &["<objectId>", "achievements.ini"],
         )],
-        Cracker::OnlineFix => vec![
+        AchievementSource::IniAchieved => vec![
             (
                 f.public_documents.join("OnlineFix"),
                 &["<objectId>", "Stats", "Achievements.ini"],
@@ -159,7 +159,7 @@ fn locations(cracker: Cracker, f: &Folders) -> Vec<(PathBuf, &'static [&'static 
                 &["<objectId>", "Achievements.ini"],
             ),
         ],
-        Cracker::Goldberg => vec![
+        AchievementSource::Goldberg => vec![
             (
                 f.app_data.join("Goldberg SteamEmu Saves"),
                 &["<objectId>", "achievements.json"],
@@ -169,7 +169,7 @@ fn locations(cracker: Cracker, f: &Folders) -> Vec<(PathBuf, &'static [&'static 
                 &["<objectId>", "achievements.json"],
             ),
         ],
-        Cracker::Rld => vec![
+        AchievementSource::IniHexState => vec![
             (
                 f.program_data.join("RLD!"),
                 &["<objectId>", "achievements.ini"],
@@ -187,7 +187,7 @@ fn locations(cracker: Cracker, f: &Folders) -> Vec<(PathBuf, &'static [&'static 
                 &["<objectId>", "stats", "achievements.ini"],
             ),
         ],
-        Cracker::Empress => vec![
+        AchievementSource::RemoteEarnedJson => vec![
             (
                 f.app_data.join("EMPRESS").join("remote"),
                 &["<objectId>", "achievements.json"],
@@ -197,7 +197,7 @@ fn locations(cracker: Cracker, f: &Folders) -> Vec<(PathBuf, &'static [&'static 
                 &["<objectId>", "remote", "<objectId>", "achievements.json"],
             ),
         ],
-        Cracker::Skidrow => vec![
+        AchievementSource::IniAtSeparated => vec![
             (
                 f.documents.join("SKIDROW"),
                 &["<objectId>", "SteamEmu", "UserStats", "achiev.ini"],
@@ -211,11 +211,11 @@ fn locations(cracker: Cracker, f: &Folders) -> Vec<(PathBuf, &'static [&'static 
                 &["<objectId>", "SteamEmu", "UserStats", "achiev.ini"],
             ),
         ],
-        Cracker::CreamApi => vec![(
+        AchievementSource::CreamApi => vec![(
             f.app_data.join("CreamAPI"),
             &["<objectId>", "stats", "CreamAPI.Achievements.cfg"],
         )],
-        Cracker::SmartSteamEmu => vec![
+        AchievementSource::SmartSteamEmu => vec![
             (
                 f.app_data.join("SmartSteamEmu"),
                 &["<objectId>", "User", "Achievements.ini"],
@@ -225,37 +225,39 @@ fn locations(cracker: Cracker, f: &Folders) -> Vec<(PathBuf, &'static [&'static 
                 &["<objectId>", "User", "stats.bin"],
             ),
         ],
-        Cracker::Anadius => vec![(
+        AchievementSource::Anadius => vec![(
             f.local_app_data
                 .join("anadius")
                 .join("LSX emu")
                 .join("achievement_watcher"),
             &["<objectId>", "achievements.ini"],
         )],
-        Cracker::Rle => vec![
+        AchievementSource::RoamingIni => vec![
             (f.app_data.join("RLE"), &["<objectId>", "achievements.ini"]),
             (f.app_data.join("RLE"), &["<objectId>", "Achievements.ini"]),
         ],
-        Cracker::Razor1911 => vec![(f.app_data.join(".1911"), &["<objectId>", "achievement"])],
-        // game-directory-only crackers, FLT (disabled) and Steam's own cache
-        Cracker::UserStats
-        | Cracker::ThreeDm
-        | Cracker::Ali213
-        | Cracker::Flt
-        | Cracker::Steam
-        | Cracker::UniverseLan
-        | Cracker::NemirtingasGalaxy
-        | Cracker::SteamStats
-        | Cracker::Ff7
-        | Cracker::Nemirtingas
-        | Cracker::AlanWake2
-        | Cracker::RuneEpic
-        | Cracker::Terraria
-        | Cracker::Isaac
-        | Cracker::RiskOfRain2
-        | Cracker::GeometryDash
-        | Cracker::Silksong
-        | Cracker::AchievementHook => Vec::new(),
+        AchievementSource::TextLines => {
+            vec![(f.app_data.join(".1911"), &["<objectId>", "achievement"])]
+        }
+        // game-directory-only sources, file-per-unlock (disabled) and Steam's own cache
+        AchievementSource::UserStats
+        | AchievementSource::IniStateAndTime
+        | AchievementSource::IniHaveAchieved
+        | AchievementSource::FilePerUnlock
+        | AchievementSource::Steam
+        | AchievementSource::UniverseLan
+        | AchievementSource::NemirtingasGalaxy
+        | AchievementSource::SteamStats
+        | AchievementSource::Ff7
+        | AchievementSource::Nemirtingas
+        | AchievementSource::AlanWake2
+        | AchievementSource::EpicIniSections
+        | AchievementSource::Terraria
+        | AchievementSource::Isaac
+        | AchievementSource::RiskOfRain2
+        | AchievementSource::GeometryDash
+        | AchievementSource::Silksong
+        | AchievementSource::AchievementHook => Vec::new(),
     }
 }
 
@@ -276,12 +278,12 @@ pub fn alternative_object_ids(object_id: &str) -> Vec<String> {
 /// One game's files in the shared folders.
 pub fn find_for_game(object_id: &str, folders: &Folders) -> Vec<AchievementFile> {
     let mut files = Vec::new();
-    for cracker in CRACKERS {
-        for (folder, location) in locations(cracker, folders) {
+    for source in ACHIEVEMENT_SOURCES {
+        for (folder, location) in locations(source, folders) {
             for id in alternative_object_ids(object_id) {
                 let path = resolve(&folder, location, &id);
                 if path.exists() {
-                    files.push(AchievementFile { cracker, path });
+                    files.push(AchievementFile { source, path });
                 }
             }
         }
@@ -292,8 +294,8 @@ pub fn find_for_game(object_id: &str, folders: &Folders) -> Vec<AchievementFile>
 /// Every object id with files, by scanning the folders.
 pub fn find_all(folders: &Folders) -> HashMap<String, Vec<AchievementFile>> {
     let mut found: HashMap<String, Vec<AchievementFile>> = HashMap::new();
-    for cracker in CRACKERS {
-        for (folder, location) in locations(cracker, folders) {
+    for source in ACHIEVEMENT_SOURCES {
+        for (folder, location) in locations(source, folders) {
             let Ok(entries) = std::fs::read_dir(&folder) else {
                 continue;
             };
@@ -304,7 +306,7 @@ pub fn find_all(folders: &Folders) -> HashMap<String, Vec<AchievementFile>> {
                     found
                         .entry(object_id)
                         .or_default()
-                        .push(AchievementFile { cracker, path });
+                        .push(AchievementFile { source, path });
                 }
             }
         }
@@ -314,7 +316,7 @@ pub fn find_all(folders: &Folders) -> HashMap<String, Vec<AchievementFile>> {
 
 /// The emulator save folders.
 pub fn emulator_save_folders(folders: &Folders) -> Vec<PathBuf> {
-    locations(Cracker::Goldberg, folders)
+    locations(AchievementSource::Goldberg, folders)
         .into_iter()
         .map(|(folder, _)| folder)
         .collect()
@@ -385,7 +387,7 @@ fn hex_u32_le(text: &str) -> Option<u32> {
     (bytes.len() >= 4).then(|| u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
 }
 
-/// CODEX and RUNE (ALI213 with other keys): a section per achievement, its
+/// The two section formats (a third uses other keys): a section per achievement, its
 /// achieved key 1 when unlocked
 fn process_default(ini: &Ini, achieved_key: &str, time_key: &str) -> Vec<Unlock> {
     ini.iter()
@@ -397,8 +399,8 @@ fn process_default(ini: &Ini, achieved_key: &str, time_key: &str) -> Vec<Unlock>
         .collect()
 }
 
-/// OnlineFix: `achieved` with `timestamp`, or `Achieved` with `TimeUnlocked`
-fn process_online_fix(ini: &Ini) -> Vec<Unlock> {
+/// `achieved` with `timestamp`, or `Achieved` with `TimeUnlocked`
+fn process_ini_achieved(ini: &Ini) -> Vec<Unlock> {
     ini.iter()
         .filter_map(|(name, values)| {
             if values.get("achieved").map(String::as_str) == Some("true") {
@@ -438,8 +440,8 @@ fn process_cream_api(ini: &Ini) -> Vec<Unlock> {
         .collect()
 }
 
-/// SKIDROW: `1@…@time` in [Achievements]
-fn process_skidrow(ini: &Ini) -> Vec<Unlock> {
+/// `1@…@time` in [Achievements]
+fn process_ini_at_separated(ini: &Ini) -> Vec<Unlock> {
     let Some(section) = ini.get("Achievements") else {
         return Vec::new();
     };
@@ -455,8 +457,8 @@ fn process_skidrow(ini: &Ini) -> Vec<Unlock> {
         .collect()
 }
 
-/// 3DM: [State] "0101" with [Time] as little-endian hex seconds
-fn process_3dm(ini: &Ini) -> Vec<Unlock> {
+/// [State] "0101" with [Time] as little-endian hex seconds
+fn process_ini_state_and_time(ini: &Ini) -> Vec<Unlock> {
     let (Some(state), Some(times)) = (ini.get("State"), ini.get("Time")) else {
         return Vec::new();
     };
@@ -474,8 +476,8 @@ fn process_3dm(ini: &Ini) -> Vec<Unlock> {
         .collect()
 }
 
-/// RLD!: State and Time as little-endian hex; the [Steam] section skipped
-fn process_rld(ini: &Ini) -> Vec<Unlock> {
+/// State and Time as little-endian hex; the [Steam] section skipped
+fn process_ini_hex_state(ini: &Ini) -> Vec<Unlock> {
     ini.iter()
         .filter(|(name, _)| name.as_str() != "Steam")
         .filter_map(|(name, values)| {
@@ -533,7 +535,7 @@ fn process_user_stats(ini: &Ini) -> Vec<Unlock> {
         .collect()
 }
 
-/// Goldberg and EMPRESS: an object or array with earned + earned_time
+/// Goldberg and the same JSON elsewhere: an object or array with earned + earned_time
 pub(crate) fn process_goldberg(json: &Value) -> Vec<Unlock> {
     let earned = |v: &Value| match v.get("earned") {
         Some(Value::Bool(b)) => *b,
@@ -608,8 +610,8 @@ fn process_steam_cache(json: &Value) -> Vec<Unlock> {
         .unwrap_or_default()
 }
 
-/// Razor1911: `name 1 time` per line
-fn process_razor1911(path: &Path) -> std::io::Result<Vec<Unlock>> {
+/// `name 1 time` per line
+fn process_text_lines(path: &Path) -> std::io::Result<Vec<Unlock>> {
     Ok(read_lines(path)?
         .iter()
         .filter_map(|line| {
@@ -623,8 +625,8 @@ fn process_razor1911(path: &Path) -> std::io::Result<Vec<Unlock>> {
         .collect())
 }
 
-/// FLT: one file per unlocked achievement, unlocked "now".
-fn process_flt(path: &Path) -> std::io::Result<Vec<Unlock>> {
+/// One file per unlocked achievement, unlocked "now".
+fn process_file_per_unlock(path: &Path) -> std::io::Result<Vec<Unlock>> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as i64);
@@ -649,33 +651,35 @@ pub fn steam_live_since() -> i64 {
 }
 
 /// Reads one achievement file. Never fails; unreadable files give nothing.
-pub fn parse(path: &Path, cracker: Cracker) -> Vec<Unlock> {
-    parse_checked(path, cracker).unwrap_or_default()
+pub fn parse(path: &Path, source: AchievementSource) -> Vec<Unlock> {
+    parse_checked(path, source).unwrap_or_default()
 }
 
-pub fn parse_checked(path: &Path, cracker: Cracker) -> Option<Vec<Unlock>> {
+pub fn parse_checked(path: &Path, source: AchievementSource) -> Option<Vec<Unlock>> {
     if !path.exists() {
         return Some(Vec::new());
     }
     let parsed: std::io::Result<Option<Vec<Unlock>>> = (|| {
-        Ok(Some(match cracker {
-            Cracker::Codex | Cracker::Rune => {
+        Ok(Some(match source {
+            AchievementSource::IniSections | AchievementSource::PublicIniSections => {
                 process_default(&ini_parse(path)?, "Achieved", "UnlockTime")
             }
-            Cracker::Ali213 => {
+            AchievementSource::IniHaveAchieved => {
                 process_default(&ini_parse(path)?, "HaveAchieved", "HaveAchievedTime")
             }
-            Cracker::OnlineFix => process_online_fix(&ini_parse(path)?),
-            Cracker::Goldberg | Cracker::Empress => process_goldberg(&json_parse(path)?),
-            Cracker::UserStats => process_user_stats(&ini_parse(path)?),
-            Cracker::Rld => process_rld(&ini_parse(path)?),
-            Cracker::Skidrow => process_skidrow(&ini_parse(path)?),
-            Cracker::ThreeDm => process_3dm(&ini_parse(path)?),
-            Cracker::CreamApi => process_cream_api(&ini_parse(path)?),
-            Cracker::Flt => process_flt(path)?,
-            Cracker::Razor1911 => process_razor1911(path)?,
-            Cracker::Steam => process_steam_cache(&json_parse(path)?),
-            Cracker::SmartSteamEmu
+            AchievementSource::IniAchieved => process_ini_achieved(&ini_parse(path)?),
+            AchievementSource::Goldberg | AchievementSource::RemoteEarnedJson => {
+                process_goldberg(&json_parse(path)?)
+            }
+            AchievementSource::UserStats => process_user_stats(&ini_parse(path)?),
+            AchievementSource::IniHexState => process_ini_hex_state(&ini_parse(path)?),
+            AchievementSource::IniAtSeparated => process_ini_at_separated(&ini_parse(path)?),
+            AchievementSource::IniStateAndTime => process_ini_state_and_time(&ini_parse(path)?),
+            AchievementSource::CreamApi => process_cream_api(&ini_parse(path)?),
+            AchievementSource::FilePerUnlock => process_file_per_unlock(path)?,
+            AchievementSource::TextLines => process_text_lines(path)?,
+            AchievementSource::Steam => process_steam_cache(&json_parse(path)?),
+            AchievementSource::SmartSteamEmu
                 if path
                     .extension()
                     .is_some_and(|e| e.eq_ignore_ascii_case("bin")) =>
@@ -688,27 +692,32 @@ pub fn parse_checked(path: &Path, cracker: Cracker) -> Option<Vec<Unlock>> {
                     None => return Ok(None),
                 }
             }
-            Cracker::SmartSteamEmu | Cracker::Rle | Cracker::Anadius | Cracker::UniverseLan => {
+            AchievementSource::SmartSteamEmu
+            | AchievementSource::RoamingIni
+            | AchievementSource::Anadius
+            | AchievementSource::UniverseLan => {
                 achievement_formats::process_sections(&ini_parse(path)?, modified_ms(path))
             }
-            Cracker::Terraria
-            | Cracker::Ff7
-            | Cracker::AlanWake2
-            | Cracker::Isaac
-            | Cracker::RiskOfRain2
-            | Cracker::GeometryDash
-            | Cracker::Silksong
-            | Cracker::AchievementHook => {
-                return Ok(crate::achievement_games::parse(cracker, path));
+            AchievementSource::Terraria
+            | AchievementSource::Ff7
+            | AchievementSource::AlanWake2
+            | AchievementSource::Isaac
+            | AchievementSource::RiskOfRain2
+            | AchievementSource::GeometryDash
+            | AchievementSource::Silksong
+            | AchievementSource::AchievementHook => {
+                return Ok(crate::achievement_games::parse(source, path));
             }
-            Cracker::RuneEpic => {
-                achievement_formats::process_rune_epic(&ini_parse(path)?, modified_ms(path))
+            AchievementSource::EpicIniSections => {
+                achievement_formats::process_epic_ini_sections(&ini_parse(path)?, modified_ms(path))
             }
-            Cracker::NemirtingasGalaxy => {
+            AchievementSource::NemirtingasGalaxy => {
                 achievement_formats::process_galaxy_json(&json_parse(path)?, modified_ms(path))
             }
-            Cracker::SteamStats => return Ok(achievement_formats::process_steam_stats(path)),
-            Cracker::Nemirtingas => {
+            AchievementSource::SteamStats => {
+                return Ok(achievement_formats::process_steam_stats(path));
+            }
+            AchievementSource::Nemirtingas => {
                 let Some(bytes) = achievement_formats::read_stable(path, MAX_FILE_BYTES) else {
                     return Ok(None);
                 };
@@ -719,7 +728,10 @@ pub fn parse_checked(path: &Path, cracker: Cracker) -> Option<Vec<Unlock>> {
             }
         }))
     })();
-    let live_only = matches!(cracker, Cracker::Steam | Cracker::SteamStats);
+    let live_only = matches!(
+        source,
+        AchievementSource::Steam | AchievementSource::SteamStats
+    );
     match parsed {
         Ok(Some(list)) => Some(
             list.into_iter()
@@ -728,11 +740,11 @@ pub fn parse_checked(path: &Path, cracker: Cracker) -> Option<Vec<Unlock>> {
                 .collect(),
         ),
         Ok(None) => {
-            log::warn!(target: "achievements", "Skipping incomplete {cracker:?} file {}", path.display());
+            log::warn!(target: "achievements", "Skipping incomplete {source:?} file {}", path.display());
             None
         }
         Err(error) => {
-            log::warn!(target: "achievements", "Error parsing {cracker:?} - {}: {error}", path.display());
+            log::warn!(target: "achievements", "Error parsing {source:?} - {}: {error}", path.display());
             Some(Vec::new())
         }
     }

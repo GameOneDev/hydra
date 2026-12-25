@@ -152,6 +152,8 @@ impl SettingsPage {
             .iter()
             .copied()
             .filter(|(id, _)| *id != "account-privacy" || signed_in)
+            // fork: Integrations stays with every debrid service turned off
+            // (upstream hides it): the self-hosted server section is in it
             .collect()
     }
 
@@ -521,7 +523,12 @@ fn initial_focus(tab: &str) -> Option<String> {
         "screenshots" => Some(screenshots::ENABLED.into()),
         "big-picture" => Some(bigpicture::ENABLE_VIRTUAL_KEYBOARD.into()),
         "emulation" => Some(emulation::card_focus_id("ps1")),
-        "integrations" => Some(integrations::FIRST_CHECKBOX.into()),
+        // fork: the server section's field when no provider shows
+        "integrations" => Some(
+            integrations::first_checkbox()
+                .unwrap_or(self_hosted::URL_INPUT)
+                .into(),
+        ),
         "compatibility" => Some(compatibility::COMMON_REDIST_BUTTON_ID.into()),
         "account-privacy" => crate::app::user_details()
             .is_some()

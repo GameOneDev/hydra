@@ -23,8 +23,6 @@ use crate::big_picture::theme;
 use crate::self_hosted_text::{Severity, details, mismatch_lines, status_line, test_line};
 
 pub const URL_INPUT: &str = "self-hosted-url-input";
-/// The section above (Integrations' last provider).
-const ABOVE: &str = "torbox-enabled";
 const TEST: &str = "self-hosted-test";
 const SAVE: &str = "self-hosted-save";
 const CHECK_AGAIN: &str = "self-hosted-check-again";
@@ -161,6 +159,11 @@ fn item(id: &str) -> FocusOverrideTarget {
     FocusOverrideTarget::item(id)
 }
 
+/// Above the section: the last provider shown, or the header without any.
+fn above() -> FocusOverrideTarget {
+    super::integrations::last_checkbox().map_or_else(super::section::header_return, item)
+}
+
 /// The self-hosted server section.
 pub fn render(state: &SelfHostedState, window: &mut Window, cx: &App) -> AnyElement {
     let status = crate::services::self_hosted::status(cx)
@@ -231,7 +234,7 @@ pub fn render(state: &SelfHostedState, window: &mut Window, cx: &App) -> AnyElem
                     icon_left: None,
                     navigation_overrides: Some(
                         FocusOverrides::new()
-                            .with(FocusDirection::Up, item(ABOVE))
+                            .with(FocusDirection::Up, above())
                             .with(FocusDirection::Right, item(TEST))
                             .with(FocusDirection::Down, below.clone()),
                     ),
@@ -261,7 +264,7 @@ pub fn render(state: &SelfHostedState, window: &mut Window, cx: &App) -> AnyElem
         .full_width()
         .navigation_overrides(
             FocusOverrides::new()
-                .with(FocusDirection::Up, item(ABOVE))
+                .with(FocusDirection::Up, above())
                 .with(FocusDirection::Left, item(URL_INPUT))
                 .with(FocusDirection::Right, item(SAVE))
                 .with(FocusDirection::Down, below.clone()),
@@ -282,7 +285,7 @@ pub fn render(state: &SelfHostedState, window: &mut Window, cx: &App) -> AnyElem
             .full_width()
             .navigation_overrides(
                 FocusOverrides::new()
-                    .with(FocusDirection::Up, item(ABOVE))
+                    .with(FocusDirection::Up, above())
                     .with(FocusDirection::Left, item(TEST))
                     .with(FocusDirection::Down, below.clone()),
             )

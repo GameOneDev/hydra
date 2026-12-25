@@ -55,6 +55,47 @@ fn a_download_source_is_added_listed_and_deleted_on_the_server() {
     assert!(!has(&listed), "{listed}");
 }
 
+/// 5.0.4 keeps the sources on the computer: the server is how the user's
+/// other computers get them.
+#[test]
+#[ignore = "needs a running hydra-server and the stub official API"]
+fn two_computers_share_their_download_sources() {
+    use hydra_core::download_sources::{import, stored};
+    use hydra_core::self_hosted::download_sources as shared;
+
+    let Some(env) = e2e::setup("shared-sources") else {
+        return;
+    };
+    let url = format!("https://sources.example.com/{}.json", env.user_id);
+    let source = json!({ "id": "one", "name": "One", "url": url, "status": "MATCHED" });
+    env.db
+        .put_in(hydra_db::keys::DOWNLOAD_SOURCES, "one", &source)
+        .expect("store");
+    shared::added(&env.db, &env.api, &url);
+    assert!(
+        import::from_account(&env.db, &env.api)
+            .expect("send")
+            .is_empty()
+    );
+
+    // the other computer: the same account, a database of its own
+    let db = std::sync::Arc::new(hydra_db::Db::open(env.dir.join("second")).expect("db"));
+    let api = hydra_core::api::HydraApi::new(db.clone(), reqwest::blocking::Client::new());
+    api.sign_in(&e2e::token(&env.user_id), "refresh", 3600.0);
+    assert_eq!(import::from_account(&db, &api).expect("receive").len(), 1);
+    assert_eq!(stored(&db)[0]["url"], url.as_str());
+
+    // removed there: gone from the server, and not stored there again
+    shared::removing(&db, &api, None);
+    hydra_core::download_sources::remove(&db, None).expect("remove");
+    assert!(import::from_account(&db, &api).expect("delete").is_empty());
+    assert!(stored(&db).is_empty());
+    let listed = api
+        .get("/profile/download-sources", &[], Options::default())
+        .expect("list");
+    assert_eq!(listed, json!([]));
+}
+
 #[test]
 #[ignore = "needs a running hydra-server and the stub official API"]
 fn the_server_never_signs_the_user_out() {
