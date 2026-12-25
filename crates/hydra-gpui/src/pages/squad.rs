@@ -864,10 +864,11 @@ fn card_face(card: &Card, state: &Come2play) -> gpui::Div {
                 .children(card.text.clone().map(|text| {
                     // one height for every card, so the buttons stay put
                     div()
+                        .w_full()
                         .h(px(63.))
                         .overflow_hidden()
                         .line_height(px(21.))
-                        .child(body(text))
+                        .child(body(text).w_full().line_clamp(3).text_ellipsis())
                 }))
                 .child(small(card.how.clone())),
         )

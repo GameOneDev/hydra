@@ -550,10 +550,13 @@ fn card_face(card: &Card, state: &Come2play) -> impl IntoElement + use<> {
         .children(need.map(|tag| typography(Text::Body, tag).text_color(theme::alert())))
         .children(card.text.clone().map(|text| {
             // one height for every card, so the buttons stay put
-            div()
-                .h(px(66.))
-                .overflow_hidden()
-                .child(typography(Text::Body, text).line_height(px(22.)))
+            div().h(px(66.)).overflow_hidden().child(
+                typography(Text::Body, text)
+                    .w_full()
+                    .line_height(px(22.))
+                    .line_clamp(3)
+                    .text_ellipsis(),
+            )
         }))
 }
 
