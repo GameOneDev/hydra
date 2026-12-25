@@ -12,3 +12,4 @@ pub mod profile;
 pub mod recompilation;
 pub mod settings;
 pub mod shop;
+pub mod squad; // fork

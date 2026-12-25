@@ -435,6 +435,7 @@ pub fn reload_user_then(cx: &mut App, done: impl FnOnce(&mut App) + 'static) {
             };
             cx.notify();
         });
+        crate::services::come2play::on_session(cx); // fork
         return;
     }
     session(cx).update(cx, |s, cx| {
@@ -529,6 +530,8 @@ fn apply_user(user: &Value, cx: &mut App) {
         }
         cx.notify();
     });
+    // fork: each Hydra account has its own Come2play connection
+    crate::services::come2play::on_session(cx);
     // fork: the account's souvenir visibility to the self-hosted server
     if api().is_logged_in() {
         hydra_core::self_hosted::souvenirs::mirror_visibility(api(), user);

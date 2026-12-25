@@ -150,6 +150,14 @@ fn routes() -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
             "gear",
         ),
     ];
+    // fork: couch mode, in a build with Come2play
+    if crate::services::come2play::enabled() {
+        let before_settings = routes.len() - 1;
+        routes.insert(
+            before_settings,
+            (ids::sidebar_item_ids::SQUAD, "Squad", "/squad", "users"),
+        );
+    }
     if super::IS_DEV {
         routes.push((
             ids::sidebar_item_ids::COMPONENT_LAB,

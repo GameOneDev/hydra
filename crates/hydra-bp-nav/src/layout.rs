@@ -16,6 +16,7 @@ pub mod sidebar_item_ids {
     pub const LIBRARY: &str = "big-picture-sidebar-library";
     pub const DOWNLOADS: &str = "big-picture-sidebar-downloads";
     pub const SETTINGS: &str = "big-picture-sidebar-settings";
+    pub const SQUAD: &str = "big-picture-sidebar-squad"; // fork
     pub const COMPONENT_LAB: &str = "big-picture-sidebar-component-lab";
 }
 
@@ -42,6 +43,7 @@ pub const DOWNLOADS_PAGE_REGION_ID: &str = "downloads-page";
 pub const SETTINGS_PAGE_REGION_ID: &str = "settings-page";
 pub const PROFILE_PAGE_REGION_ID: &str = "profile-page";
 pub const GAME_PAGE_REGION_ID: &str = "game-page";
+pub const SQUAD_PAGE_REGION_ID: &str = "squad-page"; // fork
 
 /// The shop and object id of a game route.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -167,6 +169,10 @@ pub fn get_big_picture_sidebar_item_id_from_pathname(
         return Some(sidebar_item_ids::SETTINGS);
     }
 
+    if normalized_pathname.starts_with("/squad") {
+        return Some(sidebar_item_ids::SQUAD);
+    }
+
     if normalized_pathname.starts_with("/profile") {
         return Some(BIG_PICTURE_SIDEBAR_PROFILE_ID);
     }
@@ -202,6 +208,10 @@ pub fn get_big_picture_content_entry_region_id_from_pathname(
 
     if normalized_pathname.starts_with("/settings") {
         return Some(SETTINGS_PAGE_REGION_ID);
+    }
+
+    if normalized_pathname.starts_with("/squad") {
+        return Some(SQUAD_PAGE_REGION_ID);
     }
 
     if normalized_pathname.starts_with("/profile") {

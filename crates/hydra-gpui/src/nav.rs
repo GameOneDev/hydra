@@ -65,6 +65,7 @@ impl Location {
             "notifications" => RouteName::Notifications,
             "shop" => RouteName::Shop,
             "leaderboards" => RouteName::Leaderboards,
+            "squad" => RouteName::Squad, // fork
             _ => RouteName::Home,
         }
     }
@@ -123,6 +124,7 @@ pub enum RouteName {
     Notifications,
     Shop,
     Leaderboards,
+    Squad,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

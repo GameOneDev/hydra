@@ -17,6 +17,7 @@ pub(in crate::big_picture) mod library;
 mod profile;
 pub(in crate::big_picture) mod screenshots;
 pub(in crate::big_picture) mod settings;
+pub(in crate::big_picture) mod squad; // fork
 pub(in crate::big_picture) use game::assets_record as game_assets_record;
 
 use super::app::BigPicture;
@@ -36,6 +37,7 @@ pub struct Pages {
     settings: settings::SettingsPage,
     pub(in crate::big_picture) profile: profile::ProfilePage,
     catalogue: catalogue::CataloguePage,
+    pub(in crate::big_picture) squad: squad::SquadPage,
 }
 
 impl Pages {
@@ -67,6 +69,7 @@ impl Pages {
             settings: settings::SettingsPage::new(root.clone()),
             profile: profile::ProfilePage::new(root.clone()),
             catalogue: catalogue::CataloguePage::new(root.clone()),
+            squad: squad::SquadPage::default(),
             root,
         }
     }
@@ -121,6 +124,9 @@ impl Pages {
             });
         }
         // a page that isn't routed any more unmounts
+        if location.route() != Route::Squad {
+            self.squad.unmount(cx);
+        }
         if location.route() != Route::Home {
             self.home.unmount();
         }
@@ -150,6 +156,7 @@ impl Pages {
             Route::Downloads => return Some(self.downloads.render(window, cx)),
             Route::Settings => return Some(self.settings.render(window, cx)),
             Route::Library => return Some(self.library.render(window, cx)),
+            Route::Squad => return Some(self.squad.render(window, cx)),
             Route::Profile { user_id } => {
                 return Some(self.profile.render(user_id.as_deref(), window, cx));
             }

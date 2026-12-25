@@ -64,6 +64,7 @@ mod sidebar;
 mod sidebar_running; // fork
 mod souvenir_capture;
 mod souvenir_sync;
+mod squad_panel; // fork
 mod startup;
 mod steam_import_button; // fork
 mod theme;
@@ -377,6 +378,7 @@ fn main() {
             components::dropdown::install(cx);
             update_callout::install(cx);
             self_hosted_callout::install(cx); // fork
+            squad_panel::install(cx); // fork
             components::context_menu::install(cx);
             components::prompt::install(cx);
             library_modals::install(cx);
@@ -424,6 +426,7 @@ fn main() {
             services::collections::install(cx);
             services::game_menu::init(cx);
             services::features::load(cx);
+            services::come2play::install(cx); // fork
             app::start_session(cx);
             services::gamification::install(cx);
             components::gamification::level_up::install(cx);

@@ -1049,6 +1049,7 @@ pub fn route(route: crate::nav::RouteName) -> &'static str {
         RouteName::Notifications => "notifications",
         RouteName::Shop => "shop",
         RouteName::Leaderboards => "leaderboards",
+        RouteName::Squad => "squad",
     }
 }
 
@@ -1080,6 +1081,7 @@ pub fn big_picture_route(route: &crate::big_picture::router::Route) -> &'static 
         Route::Downloads => "bp.downloads",
         Route::Settings => "bp.settings",
         Route::Library => "bp.library",
+        Route::Squad => "bp.squad",
         Route::Profile { .. } => "bp.profile",
         Route::Game { .. } => "bp.game",
         Route::GameAchievements { .. } => "bp.achievements",

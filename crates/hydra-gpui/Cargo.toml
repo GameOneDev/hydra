@@ -42,6 +42,7 @@ pulldown-cmark.workspace = true
 tl = "0.7"
 hydra-launch = { path = "../hydra-launch" }
 hydra-emulators = { path = "../hydra-emulators" }
+hydra-safe-storage = { path = "../hydra-safe-storage" } # fork: Come2play's token
 hydra-cloud-save = { path = "../hydra-cloud-save" }
 # the save stats parsers, a library loaded at run time
 libloading = "0.8"

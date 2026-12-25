@@ -185,6 +185,20 @@ impl TitleBar {
         if let Some(friends) = crate::services::online_friends::entity(cx) {
             subs.push(cx.observe(&friends, |_, _, cx| cx.notify()));
         }
+        // fork: the squad's pill follows the squad and its panel
+        if let Some(squad) = crate::services::come2play::entity(cx) {
+            subs.push(cx.observe(&squad, |_, _, cx| cx.notify()));
+        }
+        if let Some(panel) = crate::squad_panel::entity(cx) {
+            subs.push(cx.observe(&panel, |_, _, cx| cx.notify()));
+        }
+        // fork: back in Hydra, the squad is asked at once, not at the slow
+        // pace it has behind a game
+        subs.push(cx.observe_window_activation(window, |_, window, cx| {
+            if window.is_window_active() {
+                crate::services::come2play::refresh(cx);
+            }
+        }));
         // Only a size or maximize change redraws the bar. Moves fire this
         // too, and a redraw per move made dragging the window lag.
         subs.push(cx.observe_window_bounds(window, |this, window, cx| {
@@ -926,6 +940,7 @@ impl Render for TitleBar {
                     .child(field),
             )
             .children(friends_bar) // fork
+            .children(crate::squad_panel::pill(window, cx)) // fork
             .children(self_hosted_pill(cx))
             .when(self.signed_in, |bar| {
                 let route = self.route.clone();

@@ -213,6 +213,15 @@ pub fn handle(uri: &str, cx: &mut App) {
             }
             crate::pages::settings::integrations::on_steam_openid_return(result, cx);
         }
+        // fork: a Come2play squad, and the answer of its connect page
+        "squad" => super::come2play::on_squad_link(
+            param("code").as_deref(),
+            param("ticket").as_deref(),
+            cx,
+        ),
+        "come2play" => {
+            super::come2play::on_connect_code(&param("code").unwrap_or_default(), cx);
+        }
         other => log::warn!("deep link: unknown host {other:?}"),
     }
 }

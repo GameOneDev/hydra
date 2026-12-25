@@ -67,6 +67,7 @@ pub struct Shell {
     achievements: Option<Entity<crate::pages::achievements::AchievementsPage>>,
     recompilation: Option<Entity<crate::pages::recompilation::RecompilationPage>>,
     leaderboards: Option<Entity<crate::pages::leaderboards::LeaderboardsPage>>,
+    squad: Option<Entity<crate::pages::squad::SquadPage>>, // fork
     profile: Option<Entity<crate::pages::profile::ProfilePage>>,
     web_profile: Option<Entity<crate::web_profile::WebProfilePage>>,
     /// The account whose profile and leaderboards were loaded ahead.
@@ -559,6 +560,7 @@ impl Shell {
             achievements: None,
             recompilation: None,
             leaderboards: None,
+            squad: None,
             profile: None,
             web_profile: None,
             warmed_user: None,
@@ -981,6 +983,21 @@ impl Shell {
             let params = location.query.clone();
             page.update(cx, |p, cx| p.open(&params, cx));
         }
+        // fork: the Come2play squad
+        if route == RouteName::Squad {
+            let page = match &self.squad {
+                Some(page) => page.clone(),
+                None => {
+                    let page = cx.new(crate::pages::squad::SquadPage::new);
+                    self.squad = Some(page.clone());
+                    page
+                }
+            };
+            let code = location.param("code").map(str::to_string);
+            page.update(cx, |p, cx| p.open(code.as_deref(), window, cx));
+        } else {
+            crate::services::come2play::show_images("page", &[], cx);
+        }
         if route != RouteName::Recompilation
             && let Some(page) = &self.recompilation
         {
@@ -1356,6 +1373,9 @@ impl Render for Shell {
             (RouteName::Leaderboards, _) if self.leaderboards.is_some() => {
                 self.leaderboards.clone().unwrap().into_any_element()
             }
+            (RouteName::Squad, _) if self.squad.is_some() => {
+                self.squad.clone().unwrap().into_any_element()
+            }
             (RouteName::Recompilation, _) if self.recompilation.is_some() => {
                 self.recompilation.clone().unwrap().into_any_element()
             }
@@ -1627,6 +1647,14 @@ impl Render for Shell {
                     window,
                     crate::overlay::priority::UPDATE_CALLOUT,
                     callout,
+                )
+            }))
+            // fork: the squad's panel under the title bar's pill
+            .children(crate::squad_panel::entity(cx).map(|panel| {
+                crate::overlay::window_layer(
+                    window,
+                    crate::overlay::priority::UPDATE_CALLOUT,
+                    panel,
                 )
             }))
             // fork: the outdated self-hosted server's callout

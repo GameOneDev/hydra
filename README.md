@@ -38,6 +38,12 @@ Upstream rewrote the launcher in Rust for 5.0 ("Hydra Neo"), replacing the Elect
 
 ## Download
 
+### Come2play squads
+
+Fork 5.x builds work with Come2play, which finds games a group of friends can play together. **Play together** in the title bar starts or joins a squad: everyone swipes through games that fit the whole group, and the game you all like opens in Hydra. Big Picture has a couch mode for one screen and one controller. No account is needed; connecting your Come2play account adds your friends' invitations and your crews.
+
+Come2play sees the name you join with, your votes and, only after you allow it, that you have the chosen game installed. It never gets your library or your Hydra account.
+
 Fork builds: [GameOneDev/hydra releases](https://github.com/GameOneDev/hydra/releases). Official Hydra for Windows and Linux: [hydralauncher.gg](https://hydralauncher.gg).
 
 ## Features

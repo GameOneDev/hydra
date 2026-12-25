@@ -26,6 +26,8 @@ pub const SEARCH_ROOM: f32 = 260.;
 /// What the title bar's right side takes at most (the self-hosted pill,
 /// feedback, Big Picture, the window buttons, margins): an estimate.
 const RIGHT_SIDE: f32 = 440.;
+/// The squad's pill at its widest, in a build with Come2play.
+const SQUAD_PILL: f32 = 180.;
 /// Less room than this and the bar isn't drawn.
 const MIN_ROOM: f32 = 60.;
 
@@ -95,7 +97,11 @@ pub fn render(
     if !signed_in {
         return None;
     }
-    let max_width = max_width(f32::from(window.viewport_size().width), brand_width)?;
+    let mut room = f32::from(window.viewport_size().width);
+    if crate::services::come2play::enabled() {
+        room -= SQUAD_PILL;
+    }
+    let max_width = max_width(room, brand_width)?;
     let state = online_friends::entity(cx)?;
     let state = state.read(cx);
     let friends = state.shown(crate::app::api().auth_generation());

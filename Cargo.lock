@@ -3924,6 +3924,7 @@ dependencies = [
  "hydra-i18n",
  "hydra-launch",
  "hydra-media",
+ "hydra-safe-storage",
  "hydra-store",
  "hydra-theme",
  "hydra-torrent",

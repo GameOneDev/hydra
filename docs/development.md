@@ -274,6 +274,20 @@ Where the `release` environment has required reviewers, a release waits
 for approval before signing and before publishing (**Review deployments**
 in the run). Per-commit packages stay unsigned.
 
+## Come2play (fork)
+
+`MAIN_VITE_COME2PLAY_API_URL` is the site's address, without a trailing path.
+CI takes it from the repository secret of the same name; a build without it
+has no squads at all. It is not hidden from users: the built app contains it.
+For local work, run the site (`pnpm dev`) and start Hydra with
+`MAIN_VITE_COME2PLAY_API_URL=http://localhost:3000`: the variable also works at
+run time, and plain `http` is accepted for this computer only. In test mode
+Hydra talks to no other address, because a real squad has other people in it.
+
+- `hydra-core/src/come2play.rs`: the client of the site's `/api/v1`
+- `hydra-gpui/src/services/come2play.rs`: the one squad and account, polling
+- `squad_panel.rs`, `pages/squad.rs`, `big_picture/pages/squad.rs`: the UI
+
 ## Validating work
 
 1. **Never drive a visible window with real input** on a machine someone is

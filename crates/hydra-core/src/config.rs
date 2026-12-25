@@ -109,6 +109,14 @@ pub fn web_url() -> String {
     .to_string()
 }
 
+/// Fork: Come2play's address (`come2play`); empty in a build without it.
+pub fn come2play_api_url() -> String {
+    runtime_or(
+        "MAIN_VITE_COME2PLAY_API_URL",
+        env!("HYDRA_BUILD_MAIN_VITE_COME2PLAY_API_URL"),
+    )
+}
+
 pub fn app_version() -> &'static str {
     env!("HYDRA_APP_VERSION")
 }
