@@ -16,7 +16,7 @@ use hydra_core::download_sources;
 use hydra_i18n::Arg;
 use serde_json::Value;
 
-use super::section::{CheckItem, checkbox_list, header_return, settings_section, text};
+use super::section::{CheckItem, checkbox_list, checkbox_list_with, header_return, settings_section, text};
 use crate::big_picture::components::button::{Button, Size, Variant};
 use crate::big_picture::components::download_source_card::{DownloadSourceCard, StatusTone};
 use crate::big_picture::components::modal::ModalMotion;
@@ -30,6 +30,8 @@ const EXTRACT_FILES_BY_DEFAULT: &str = "extract-files-by-default";
 const SHOW_SPEED_IN_MEGABYTES: &str = "show-download-speed-in-megabytes";
 const DELETE_ARCHIVES: &str = "delete-archive-files-after-extraction-by-default";
 const CREATE_START_MENU_SHORTCUT: &str = "create-start-menu-shortcut";
+/// How many torrents download at once (1..=10, default 2).
+pub const MAX_ACTIVE_TORRENTS: &str = "max-active-torrents";
 const BEHAVIOR_REGION_ID: &str = "downloads-behavior-section-region";
 const SOURCES_REGION_ID: &str = "downloads-sources-section-region";
 const ACTIONS_REGION_ID: &str = "downloads-sources-actions-region";
@@ -414,14 +416,27 @@ fn behavior_section() -> AnyElement {
         initial_focus_id: None,
         prefer_remembered_focus: Some(false),
     };
+    let cap = prefs
+        .get(MAX_ACTIVE_TORRENTS)
+        .and_then(Value::as_f64)
+        .unwrap_or(2.0);
+    let info: AnyElement = div()
+        .flex()
+        .flex_col()
+        .gap(px(theme::SPACING_UNIT))
+        .child(text("Concurrent torrents"))
+        .child(text(&format!("{cap:.0} at once (default 2)")))
+        .text_color(theme::text_secondary())
+        .into_any_element();
     settings_section(
         "Behavior",
         text("Control how downloads behave by default."),
-        Some(checkbox_list(
+        Some(checkbox_list_with(
             BEHAVIOR_REGION_ID,
             items,
             header_return(),
             down,
+            move |()| Some(info),
         )),
     )
 }
