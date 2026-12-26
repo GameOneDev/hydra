@@ -552,14 +552,16 @@ impl Manager {
     }
 
     /// The cap for concurrent torrents (from user preferences, falling back to
-    /// the engine default of 3). Setting it to 1 disables parallel downloads.
+    /// the engine default of 3). Setting `parallelDownloads` to false or
+    /// `max-active-torrents` to 1 disables parallel downloads.
     fn max_active_torrents(&self) -> usize {
-        if let Some(pref) = self
-            .db
-            .get::<Value>(keys::USER_PREFERENCES)
-            .and_then(|p| p.get("max-active-torrents").and_then(Value::as_u64))
-        {
-            return (pref as usize).clamp(1, 10);
+        if let Some(prefs) = self.db.get::<Value>(keys::USER_PREFERENCES) {
+            if prefs.get("parallelDownloads").and_then(Value::as_bool) == Some(false) {
+                return 1;
+            }
+            if let Some(pref) = prefs.get("max-active-torrents").and_then(Value::as_u64) {
+                return (pref as usize).clamp(1, 10);
+            }
         }
         // 0 (Default) means the engine default of 3.
         self.core().max_active_torrents.max(3)

@@ -1386,6 +1386,15 @@ impl SettingsPage {
                         cx,
                     ))
                     .child(self.check(
+                        "parallelDownloads",
+                        "Enable parallel downloads (max 3 torrents or 1 HTTP + 2 torrents)".into(),
+                        p.get("parallelDownloads")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(true),
+                        true,
+                        cx,
+                    ))
+                    .child(self.check(
                         "extractFilesByDefault",
                         tr("settings.extract_files_by_default"),
                         pref_bool(&p, "extractFilesByDefault"),
