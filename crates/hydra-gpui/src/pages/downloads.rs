@@ -1410,9 +1410,10 @@ impl DownloadsPage {
     ) -> AnyElement {
         let download = &entry.download;
         let game = &entry.game;
-        let progress = download
-            .get("progress")
-            .and_then(Value::as_f64)
+        let live = state.active_packets.get(&entry.id);
+        let progress = live
+            .map(|p| p.progress)
+            .or_else(|| download.get("progress").and_then(Value::as_f64))
             .unwrap_or(0.0);
         let downloader = download
             .get("downloader")
@@ -1434,7 +1435,22 @@ impl DownloadsPage {
                 extracting_label(&entry.id, None),
                 (p * 100.0).round() as i64
             ),
-            None => final_size(download, None),
+            None => {
+                let base = final_size(download, None);
+                if let Some(p) = live {
+                    let pct = (p.progress * 100.0).clamp(0.0, 100.0);
+                    if p.is_checking_files {
+                        format!("{base} · Checking files · {pct:.2}%")
+                    } else if p.is_downloading_metadata {
+                        format!("{base} · Fetching metadata")
+                    } else {
+                        let speed = format_speed(p.download_speed, app::preference("showDownloadSpeedInMegabytes"));
+                        format!("{base} · {speed} · {pct:.2}%")
+                    }
+                } else {
+                    base
+                }
+            }
         };
         // seeding: the engine seeds it, or the record says so
         let seeding = state.seeding.contains(&entry.id) || (progress == 1.0 && status == "seeding");
@@ -1612,7 +1628,7 @@ impl DownloadsPage {
                             }),
                     ),
             );
-        let progress_col = queued_group.then(|| {
+        let progress_col = (queued_group || live.is_some()).then(|| {
             div()
                 .w(px(200.))
                 .flex_none()

@@ -30,7 +30,7 @@ const EXTRACT_FILES_BY_DEFAULT: &str = "extract-files-by-default";
 const SHOW_SPEED_IN_MEGABYTES: &str = "show-download-speed-in-megabytes";
 const DELETE_ARCHIVES: &str = "delete-archive-files-after-extraction-by-default";
 const CREATE_START_MENU_SHORTCUT: &str = "create-start-menu-shortcut";
-/// How many torrents download at once (1..=10, default 2).
+/// How many torrents download at once (1..=10, default 3). Set to 1 to disable parallel downloads.
 pub const MAX_ACTIVE_TORRENTS: &str = "max-active-torrents";
 const BEHAVIOR_REGION_ID: &str = "downloads-behavior-section-region";
 const SOURCES_REGION_ID: &str = "downloads-sources-section-region";
@@ -419,13 +419,13 @@ fn behavior_section() -> AnyElement {
     let cap = prefs
         .get(MAX_ACTIVE_TORRENTS)
         .and_then(Value::as_f64)
-        .unwrap_or(2.0);
+        .unwrap_or(3.0);
     let info: AnyElement = div()
         .flex()
         .flex_col()
         .gap(px(theme::SPACING_UNIT))
         .child(text("Concurrent torrents"))
-        .child(text(&format!("{cap:.0} at once (default 2)")))
+        .child(text(&format!("{cap:.0} at once (default 3; set 1 to disable)")))
         .text_color(theme::text_secondary())
         .into_any_element();
     settings_section(
