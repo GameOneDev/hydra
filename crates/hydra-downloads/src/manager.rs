@@ -609,6 +609,13 @@ impl Manager {
             if hold && self.should_hold_queued(&next) {
                 return Ok(());
             }
+            // Only another torrent may join an active torrent; HTTP/Epic stays
+            // single-slot and waits until active torrents finish.
+            if self.active_torrent_count(&downloads) > 0
+                && downloader_of(&next) != Some(Downloader::Torrent)
+            {
+                return Ok(());
+            }
             self.release_disk_hold();
             let id = layout::id(&next);
             let downloader = downloader_of(&next);
@@ -1080,7 +1087,16 @@ impl Manager {
             self.emit(Event::Updated);
             return result.map(|()| true);
         }
-        if let Some(active) = active.clone() {
+        // Only interrupt the active download if we can't run both torrents
+        // concurrently under the cap.
+        let join_torrent = downloader_of(&ready) == Some(Downloader::Torrent)
+            && active
+                .as_ref()
+                .is_some_and(|a| downloader_of(a) == Some(Downloader::Torrent))
+            && self.torrent_slot_free(&downloads);
+        if let Some(active) = active.clone()
+            && !join_torrent
+        {
             self.pause_download(active, "paused", false);
         }
         if self.activate_download_checked(ready)?.is_none() {
@@ -1284,6 +1300,7 @@ impl Manager {
         }
         if torrent {
             self.watch_torrent(&id, download, game, generation);
+            self.retry_pending_advance();
             return;
         }
         if preparing {
@@ -1355,11 +1372,18 @@ impl Manager {
     }
 
     fn retry_pending_advance(self: &Arc<Self>) {
-        {
-            let core = self.core();
-            if !core.advance_pending || core.downloading_id.is_some() || core.preparing {
-                return;
-            }
+        // An HTTP download owns the single slot and must finish/wait; a torrent
+        // may be topped up under the concurrency cap, so a torrent download must
+        // not block the queue by itself (only the single slot does that).
+        let (http_active, torrents_active) = {
+            let downloads = layout::all(&self.db);
+            (
+                self.has_active_download() && !self.core().torrent,
+                self.active_torrent_count(&downloads),
+            )
+        };
+        if http_active {
+            return;
         }
         if self.queue_held_for_disk() {
             return;
@@ -1367,13 +1391,19 @@ impl Manager {
         let Ok(_activation) = self.activation.try_lock() else {
             return;
         };
-        let stale = layout::all(&self.db)
-            .iter()
-            .find(|d| {
-                layout::status(d) == "active"
-                    && d.get("awaitingDebrid").and_then(Value::as_bool) != Some(true)
-            })
-            .map(layout::id);
+        // Only re-queue a stalled torrent when the cap is reached (so we don't
+        // mistake the actively-downloading torrent for stale and stall the queue).
+        let stale = if torrents_active < self.max_active_torrents() {
+            None
+        } else {
+            layout::all(&self.db)
+                .iter()
+                .find(|d| {
+                    layout::status(d) == "active"
+                        && d.get("awaitingDebrid").and_then(Value::as_bool) != Some(true)
+                })
+                .map(layout::id)
+        };
         if let Some(stale) = stale {
             let confirmed = {
                 let mut core = self.core();
