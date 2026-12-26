@@ -553,8 +553,8 @@ impl Manager {
 
     /// The cap for concurrent torrents (the engine's own limit; keep them equal).
     fn max_active_torrents(&self) -> usize {
-        // 0 (Default) means the engine default of 2.
-        self.core().max_active_torrents.max(2)
+        // 0 (Default) means the engine default of 3.
+        self.core().max_active_torrents.max(3)
     }
 
     /// Whether the queue may start another torrent now: no HTTP download owns
@@ -1270,7 +1270,7 @@ impl Manager {
     // ---- watching the downloads (every 2 seconds)
 
     pub fn watch(self: &Arc<Self>) {
-        let (id, http, preparing, epic, torrent, generation) = {
+        let (id, http, preparing, epic, torrent, generation, active_torrents) = {
             let core = self.core();
             (
                 core.downloading_id.clone(),
@@ -1279,6 +1279,7 @@ impl Manager {
                 core.epic,
                 core.torrent,
                 core.generation,
+                core.active_torrents.clone(),
             )
         };
         self.retry_queue_held();
@@ -1299,7 +1300,17 @@ impl Manager {
             return;
         }
         if torrent {
-            self.watch_torrent(&id, download, game, generation);
+            let ids = if active_torrents.is_empty() {
+                vec![id.clone()]
+            } else {
+                active_torrents
+            };
+            for tid in ids {
+                if let Some(d) = layout::get(&self.db, &tid) {
+                    let g: Option<Value> = self.db.get_in(keys::GAMES, &tid);
+                    self.watch_torrent(&tid, d, g, generation);
+                }
+            }
             self.retry_pending_advance();
             return;
         }

@@ -182,7 +182,7 @@ impl Default for Options {
             port: 0,
             state_dir: None,
             settings: String::new(),
-            max_active_torrents: 2,
+            max_active_torrents: 3,
         }
     }
 }

@@ -426,7 +426,7 @@ if !core.active_torrents.contains(&id.to_string()) {
         // manager (it re-locks `core`), or the start would deadlock.
         let (cap, limit) = {
             let core = self.core();
-            (core.max_active_torrents.max(2), core.speed_limit)
+            (core.max_active_torrents.max(3), core.speed_limit)
         };
         // Keep the engine's concurrency cap in step with the queue gate.
         self.set_torrent_max_active(cap);
@@ -463,7 +463,9 @@ if !core.active_torrents.contains(&id.to_string()) {
         let status = torrent_progress(&response, &download);
         if let Some(updated) = status.updated.as_ref() {
             let core = self.core();
-            if core.generation != generation || core.downloading_id.as_deref() != Some(id) {
+            let is_active = core.downloading_id.as_deref() == Some(id)
+                || core.active_torrents.iter().any(|t| t == id);
+            if core.generation != generation || !is_active {
                 return;
             }
             layout::put(&self.db, updated);
@@ -518,15 +520,22 @@ if !core.active_torrents.contains(&id.to_string()) {
         let id = layout::id(&download);
         {
             let mut core = self.core();
-            if core.generation != generation || core.downloading_id.as_deref() != Some(id.as_str())
-            {
+            let is_active = core.downloading_id.as_deref() == Some(id.as_str())
+                || core.active_torrents.iter().any(|t| t == &id);
+            if core.generation != generation || !is_active {
                 return;
             }
-            // the slot is free; a seeding torrent stays in the engine
-core.downloading_id = None;
-core.preparing = false;
-core.torrent = false;
-core.active_torrents.retain(|x| *x != id);
+            // Remove the finished torrent; promote any remaining active torrent
+            // so watch() keeps reporting progress for it.
+            core.active_torrents.retain(|x| *x != id);
+            core.preparing = false;
+            if let Some(next_id) = core.active_torrents.first().cloned() {
+                core.downloading_id = Some(next_id);
+                core.torrent = true;
+            } else {
+                core.downloading_id = None;
+                core.torrent = false;
+            }
         }
         let title = game
             .as_ref()
@@ -590,6 +599,7 @@ core.active_torrents.retain(|x| *x != id);
             });
         }
         let _activation = self.activation.lock().unwrap_or_else(|e| e.into_inner());
+        self.core().advance_pending = true;
         self.activate_next_queued();
     }
 
