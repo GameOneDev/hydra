@@ -811,6 +811,26 @@ impl Engine {
                     self.interface = request.params["interface"].clone();
                     self.listen();
                 }
+                "set_torrent_limits" => {
+                    // Per-torrent rate limits; 0 falls back to the session limit.
+                    let download = self
+                        .downloads
+                        .get_mut(&game)
+                        .ok_or("unknown_download")?;
+                    let max_download =
+                        validation::integer(&request.params["max_download_speed"])
+                            .unwrap_or(0)
+                            .clamp(0, i32::MAX as i64) as i32;
+                    let max_upload =
+                        validation::integer(&request.params["max_upload_speed"])
+                            .unwrap_or(0)
+                            .clamp(0, i32::MAX as i64) as i32;
+                    let max_connections =
+                        validation::integer(&request.params["max_connections"])
+                            .unwrap_or(0)
+                            .clamp(0, i32::MAX as i64) as i32;
+                    download.handle.limits(max_download, max_upload, max_connections)?;
+                }
                 _ => return Err("invalid_action".into()),
             }
             Ok(())

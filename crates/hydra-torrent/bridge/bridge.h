@@ -50,6 +50,9 @@ HT_API int ht_remove(ht_session*, ht_handle*, int delete_partfile);
 HT_API int ht_pause(ht_handle*);
 HT_API int ht_resume(ht_handle*);
 HT_API int ht_download_mode(ht_handle*, int selective);
+// Per-torrent rate limits (B/s); 0 means "unlimited / session default".
+// `max_connections` is libtorrent's per-torrent count (-1/0 = unlimited).
+HT_API int ht_torrent_limits(ht_handle*, int32_t max_download_speed, int32_t max_upload_speed, int32_t max_connections);
 HT_API int ht_add_tracker(ht_handle*, const char*);
 HT_API int ht_dht_announce(ht_handle*);
 HT_API int ht_get_status(ht_handle*, ht_status*);

@@ -176,6 +176,13 @@ int ht_download_mode(ht_handle* h, int selective) { return protect([&] {
   if (selective) h->value.set_flags(lt::torrent_flags::default_dont_download);
   else h->value.unset_flags(lt::torrent_flags::default_dont_download);
 }); }
+int ht_torrent_limits(ht_handle* h, int32_t max_download_speed, int32_t max_upload_speed, int32_t max_connections) { return protect([&] {
+  // A torrent-level rate limit replaces the session-wide one for this torrent
+  // only; libtorrent treats 0 as unlimited. -1 connections = unlimited.
+  h->value.set_download_limit(max_download_speed);
+  h->value.set_upload_limit(max_upload_speed);
+  h->value.set_max_connections(max_connections == 0 ? -1 : max_connections);
+}); }
 int ht_add_tracker(ht_handle* h, const char* url) { return protect([&] {
   for (auto const& tracker : h->value.trackers()) if (tracker.url == url) return;
   h->value.add_tracker(lt::announce_entry(url));

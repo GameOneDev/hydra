@@ -47,6 +47,14 @@ pub trait TorrentBridge: Send + Sync {
     /// The engine's result for `method`, or its error code (`torrent_timeout`,
     /// `torrent_shutdown`, …).
     fn request(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, String>;
+    /// Sets per-torrent rate limits (B/s; 0 = session default).
+    fn torrent_limits(
+        &self,
+        game_id: &str,
+        max_download: u64,
+        max_upload: u64,
+        max_connections: u64,
+    ) -> Result<(), String>;
     /// Stops the session (before quitting).
     fn shutdown(&self);
 }
@@ -316,6 +324,23 @@ impl Manager {
         }
     }
 
+    /// Per-torrent rate limits (B/s; 0 = the session default). 0 connections keeps
+    /// libtorrent's session count (2.x has no per-torrent connection limit).
+    pub(crate) fn apply_torrent_limits(
+        &self,
+        game_id: &str,
+        max_download: Option<u64>,
+        max_upload: Option<u64>,
+        max_connections: Option<u64>,
+    ) -> Result<(), String> {
+        let (max_download, max_upload, max_connections) =
+            torrent_limit_values(max_download, max_upload, max_connections);
+        let Some(bridge) = self.torrent_bridge() else {
+            return Ok(());
+        };
+        bridge.torrent_limits(game_id, max_download, max_upload, max_connections)
+    }
+
     /// The resolved binding ("" for any interface, else the interface's
     /// addresses joined by commas, or its name).
     pub fn set_network_interface(&self, binding: String) {
@@ -362,6 +387,12 @@ if !core.active_torrents.contains(&id.to_string()) {
         match result {
             Ok(_) if current => {
                 core.preparing = false;
+                // Cap this torrent at the user's global limit (0 = unlimited),
+                // so a torrent never exceeds the session setting on its own.
+                let limit = self.core().speed_limit;
+                if let Err(error) = self.apply_torrent_limits(id, limit, None, None) {
+                    log::warn!("[DownloadManager] Could not apply torrent limit to {id}: {error}");
+                }
                 Ok(())
             }
             Ok(_) => {
@@ -796,4 +827,39 @@ fn parse_torrent_files(value: &Value) -> Option<super::TorrentFiles> {
             .unwrap_or(false),
         files,
     })
+}
+
+/// Maps the optional per-torrent limits to the engine's `u64` values,
+/// where 0 means "unlimited / session default".
+fn torrent_limit_values(
+    max_download: Option<u64>,
+    max_upload: Option<u64>,
+    max_connections: Option<u64>,
+) -> (u64, u64, u64) {
+    (
+        max_download.unwrap_or(0),
+        max_upload.unwrap_or(0),
+        max_connections.unwrap_or(0),
+    )
+}
+
+#[cfg(test)]
+mod limits_tests {
+    use super::*;
+
+    #[test]
+    fn limits_forward_the_values() {
+        assert_eq!(torrent_limit_values(Some(1000), Some(2000), Some(8)), (1000, 2000, 8));
+    }
+
+    #[test]
+    fn limits_zero_means_unlimited() {
+        assert_eq!(torrent_limit_values(None, None, None), (0, 0, 0));
+        assert_eq!(torrent_limit_values(Some(0), Some(0), Some(0)), (0, 0, 0));
+    }
+
+    #[test]
+    fn limits_partial() {
+        assert_eq!(torrent_limit_values(Some(500), None, None), (500, 0, 0));
+    }
 }
