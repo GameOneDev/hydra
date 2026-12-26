@@ -47,6 +47,8 @@ pub trait TorrentBridge: Send + Sync {
     /// The engine's result for `method`, or its error code (`torrent_timeout`,
     /// `torrent_shutdown`, …).
     fn request(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, String>;
+    /// Sets how many torrents the engine downloads at once.
+    fn set_max_active_torrents(&self, max: usize) -> Result<(), String>;
     /// Sets per-torrent rate limits (B/s; 0 = session default).
     fn torrent_limits(
         &self,
@@ -324,6 +326,16 @@ impl Manager {
         }
     }
 
+    /// Sets how many torrents download at once (queue gate + engine).
+    pub(crate) fn set_torrent_max_active(&self, max: usize) {
+        self.core().max_active_torrents = max.max(1);
+        if let Some(bridge) = self.torrent_bridge() {
+            if let Err(error) = bridge.set_max_active_torrents(max.max(1)) {
+                log::warn!("[DownloadManager] Could not set torrent concurrency: {error}");
+            }
+        }
+    }
+
     /// Per-torrent rate limits (B/s; 0 = the session default). 0 connections keeps
     /// libtorrent's session count (2.x has no per-torrent connection limit).
     pub(crate) fn apply_torrent_limits(
@@ -387,9 +399,12 @@ if !core.active_torrents.contains(&id.to_string()) {
         match result {
             Ok(_) if current => {
                 core.preparing = false;
+                // Keep the engine's concurrency cap in step with the queue gate.
+                let cap = core.max_active_torrents.max(2);
+                self.set_torrent_max_active(cap);
                 // Cap this torrent at the user's global limit (0 = unlimited),
                 // so a torrent never exceeds the session setting on its own.
-                let limit = self.core().speed_limit;
+                let limit = core.speed_limit;
                 if let Err(error) = self.apply_torrent_limits(id, limit, None, None) {
                     log::warn!("[DownloadManager] Could not apply torrent limit to {id}: {error}");
                 }
@@ -428,7 +443,10 @@ if !core.active_torrents.contains(&id.to_string()) {
         game: Option<Value>,
         generation: u64,
     ) {
-        let response = match self.torrent_call_if_started("status", Value::Null) {
+        let response = match self.torrent_call_if_started(
+            "status",
+            json!({ "game_id": id }),
+        ) {
             None => return,
             Some(Ok(response)) => response,
             Some(Err(error)) => {

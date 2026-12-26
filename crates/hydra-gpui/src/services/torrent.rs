@@ -92,6 +92,15 @@ impl TorrentBridge for Engine {
         Ok(())
     }
 
+    fn set_max_active_torrents(&self, max: usize) -> Result<(), String> {
+        self.engine()?
+            .request(
+                "action",
+                json!({ "action": "set_max_active_torrents", "max_active_torrents": max }),
+            )
+            .map(|_| ())
+    }
+
     fn shutdown(&self) {
         let engine = self
             .torrent
@@ -146,6 +155,11 @@ impl TorrentBridge for DryRun {
         eprintln!(
             "[torrent] dry run: set_torrent_limits {game_id} {max_download} {max_upload} {max_connections}"
         );
+        Ok(())
+    }
+
+    fn set_max_active_torrents(&self, max: usize) -> Result<(), String> {
+        eprintln!("[torrent] dry run: set_max_active_torrents {max}");
         Ok(())
     }
 

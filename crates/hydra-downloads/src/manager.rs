@@ -171,6 +171,8 @@ struct Core {
     preparing: bool,
     http: Option<Transfer>,
     speed_limit: Option<u64>,
+    /// How many torrents download at once (engine cap and queue gate).
+    max_active_torrents: usize,
     /// The multi-file download in progress.
     batch: Option<batches::Batch>,
     /// Cancels the link resolution of the start.
@@ -540,6 +542,33 @@ impl Manager {
         self.has_active_download() || downloads.iter().any(|d| layout::status(d) == "active")
     }
 
+    /// How many torrent downloads are active. libtorrent runs up to
+    /// `max_active_torrents` at once; HTTP stays single-slot (see `activate_next`).
+    fn active_torrent_count(&self, downloads: &[Download]) -> usize {
+        downloads
+            .iter()
+            .filter(|d| layout::status(d) == "active" && downloader_of(d) == Some(Downloader::Torrent))
+            .count()
+    }
+
+    /// The cap for concurrent torrents (the engine's own limit; keep them equal).
+    fn max_active_torrents(&self) -> usize {
+        // 0 (Default) means the engine default of 2.
+        self.core().max_active_torrents.max(2)
+    }
+
+    /// Whether the queue may start another torrent now: no HTTP download owns
+    /// the slot and the torrent cap isn't reached.
+    fn torrent_slot_free(&self, downloads: &[Download]) -> bool {
+        let http_active = self.has_active_download() && !self.core().torrent;
+        torrent_gate(http_active, self.active_torrent_count(downloads), self.max_active_torrents())
+    }
+
+    /// Sets how many torrents download at once (engine cap and queue gate).
+    pub fn set_max_active_torrents(&self, max: usize) {
+        self.set_torrent_max_active(max.max(1));
+    }
+
     /// After a completion, a failure or a full disk: the queue waits while the
     /// next download's drive is too full; a start that fails parks that
     /// download and the next one is tried.
@@ -564,7 +593,7 @@ impl Manager {
     fn activate_next(self: &Arc<Self>, stop_on_error: bool, hold: bool) -> Result<(), DlError> {
         loop {
             let downloads = layout::all(&self.db);
-            if self.has_active_transfer(&downloads) {
+            if !self.torrent_slot_free(&downloads) {
                 if self.has_active_download() {
                     self.core().advance_pending = false;
                 }
@@ -1600,6 +1629,12 @@ impl Manager {
     }
 }
 
+/// Whether the queue may start another torrent now, given whether an HTTP
+/// download owns the slot and how many torrents are active vs the cap.
+fn torrent_gate(http_active: bool, torrents_active: usize, cap: usize) -> bool {
+    !http_active && torrents_active < cap
+}
+
 /// A download that waited for its debrid service resumes waiting only
 /// inside its preparation window.
 fn normalize_awaiting_startup(download: &mut Download) {
@@ -1631,5 +1666,34 @@ fn normalize_awaiting_startup(download: &mut Download) {
         && deadline.is_none_or(|d| d <= now_ms())
     {
         clear(download);
+    }
+}
+
+#[cfg(test)]
+mod concurrency_tests {
+    use super::torrent_gate;
+
+    #[test]
+    fn a_torrent_starts_when_free() {
+        assert!(torrent_gate(false, 0, 2));
+        assert!(torrent_gate(false, 1, 2));
+    }
+
+    #[test]
+    fn a_torrent_starts_up_to_the_cap() {
+        assert!(torrent_gate(false, 2, 3));
+        assert!(!torrent_gate(false, 3, 3));
+    }
+
+    #[test]
+    fn an_http_download_blocks_torrents() {
+        assert!(!torrent_gate(true, 0, 2));
+        assert!(!torrent_gate(true, 1, 5));
+    }
+
+    #[test]
+    fn cap_one_allows_only_one_torrent() {
+        assert!(torrent_gate(false, 0, 1));
+        assert!(!torrent_gate(false, 1, 1));
     }
 }
