@@ -30,3 +30,6 @@ TO-DO.md
 # Node dependencies and package output
 node_modules/
 /dist/
+.work/
+
+# Local dev-only patches / scratch (FFmpeg master workaround in .work/patched).

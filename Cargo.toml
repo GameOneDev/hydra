@@ -118,7 +118,12 @@ debug = 0
 # gpui-ce/HYDRA-PATCHES.md says what changed). A git dependency rather than a
 # folder here, so Cargo and CI's caches treat it like any other dependency;
 # to change a patch, commit there and bump `rev` here.
+# Local dev only: the prebuilt FFmpeg master (avcodec-63) added
+# AV_CODEC_ID_PCM_PAMF, which ffmpeg-next 9.1.0's From<AVCodecID> match lacks.
+# CI builds release FFmpeg (vcpkg / pinned 8.0.1) and does not need this; the
+# path is ignored in .gitignore so it is not committed.
 [patch.crates-io]
+ffmpeg-next = { path = ".work/patched/crates/ffmpeg-next" }
 gpui-ce = { git = "https://github.com/hydralauncher/gpui-ce", rev = "7600477a345018c2d60398087b76601ca559a944" }
 gpui_ce_elements = { git = "https://github.com/hydralauncher/gpui-ce", rev = "7600477a345018c2d60398087b76601ca559a944" }
 gpui_ce_parley = { git = "https://github.com/hydralauncher/gpui-ce", rev = "7600477a345018c2d60398087b76601ca559a944" }
