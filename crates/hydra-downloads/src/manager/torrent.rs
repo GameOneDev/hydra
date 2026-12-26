@@ -394,45 +394,48 @@ if !core.active_torrents.contains(&id.to_string()) {
             (core.generation, previous)
         };
         let result = self.torrent_call("action", payload, timeout);
-        let mut core = self.core();
-        let current = core.generation == generation && core.downloading_id.as_deref() == Some(id);
-        match result {
-            Ok(_) if current => {
-                core.preparing = false;
-                // Keep the engine's concurrency cap in step with the queue gate.
-                let cap = core.max_active_torrents.max(2);
-                self.set_torrent_max_active(cap);
-                // Cap this torrent at the user's global limit (0 = unlimited),
-                // so a torrent never exceeds the session setting on its own.
-                let limit = core.speed_limit;
-                if let Err(error) = self.apply_torrent_limits(id, limit, None, None) {
-                    log::warn!("[DownloadManager] Could not apply torrent limit to {id}: {error}");
-                }
-                Ok(())
+        let (current, replaced_by_same_game) = {
+            let core = self.core();
+            (
+                core.generation == generation && core.downloading_id.as_deref() == Some(id),
+                core.downloading_id.as_deref() == Some(id),
+            )
+        };
+        if let Err(code) = result {
+            if current {
+                // restore the previous slot for the failed start
+                let mut core = self.core();
+                (core.downloading_id, core.preparing, core.torrent) = previous;
             }
-            Ok(_) => {
-                // paused, cancelled or replaced meanwhile
-                let replaced_by_same_game = core.downloading_id.as_deref() == Some(id);
-                drop(core);
-                if !replaced_by_same_game
-                    && let Some(Err(error)) = self.torrent_call_if_started(
-                        "action",
-                        json!({ "action": "cancel", "game_id": id }),
-                    )
+            return Err(DlError::msg(code));
+        }
+        if !current {
+            // paused, cancelled or replaced meanwhile: cancel the stale torrent
+            if !replaced_by_same_game {
+                if let Some(Err(error)) =
+                    self.torrent_call_if_started("action", json!({ "action": "cancel", "game_id": id }))
                 {
                     log::error!(
                         "[DownloadManager] Failed to cancel stale torrent download: {error}"
                     );
                 }
-                Ok(())
             }
-            Err(code) => {
-                if current {
-                    (core.downloading_id, core.preparing, core.torrent) = previous;
-                }
-                Err(DlError::msg(code))
-            }
+            return Ok(());
         }
+        // Success and current. Drop any lock before calling back into the
+        // manager (it re-locks `core`), or the start would deadlock.
+        let (cap, limit) = {
+            let core = self.core();
+            (core.max_active_torrents.max(2), core.speed_limit)
+        };
+        // Keep the engine's concurrency cap in step with the queue gate.
+        self.set_torrent_max_active(cap);
+        // Cap this torrent at the user's global limit (0 = unlimited),
+        // so a torrent never exceeds the session setting on its own.
+        if let Err(error) = self.apply_torrent_limits(id, limit, None, None) {
+            log::warn!("[DownloadManager] Could not apply torrent limit to {id}: {error}");
+        }
+        Ok(())
     }
 
     /// Polls the torrent's status.
