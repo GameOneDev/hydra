@@ -179,6 +179,8 @@ struct Core {
     epic: bool,
     /// The slot belongs to a torrent.
     torrent: bool,
+    /// Torrents currently active in the engine (POC for multi-torrent).
+    active_torrents: Vec<String>,
     advance_pending: bool,
     stale_active: Option<String>,
 }

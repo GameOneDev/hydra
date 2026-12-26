@@ -345,12 +345,15 @@ impl Manager {
                 preparation.cancel();
             }
             let previous = (core.downloading_id.clone(), core.preparing, core.torrent);
-            core.downloading_id = Some(id.to_string());
-            core.preparing = true;
-            core.torrent = true;
-            core.http = None;
-            core.batch = None;
-            core.epic = false;
+core.downloading_id = Some(id.to_string());
+core.preparing = true;
+core.torrent = true;
+core.http = None;
+core.batch = None;
+core.epic = false;
+if !core.active_torrents.contains(&id.to_string()) {
+    core.active_torrents.push(id.to_string());
+}
             (core.generation, previous)
         };
         let result = self.torrent_call("action", payload, timeout);
@@ -468,9 +471,10 @@ impl Manager {
                 return;
             }
             // the slot is free; a seeding torrent stays in the engine
-            core.downloading_id = None;
-            core.preparing = false;
-            core.torrent = false;
+core.downloading_id = None;
+core.preparing = false;
+core.torrent = false;
+core.active_torrents.retain(|x| *x != id);
         }
         let title = game
             .as_ref()
