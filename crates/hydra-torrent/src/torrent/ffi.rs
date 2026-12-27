@@ -218,7 +218,14 @@ impl Handle {
     /// `max_connections` is accepted for API symmetry but libtorrent 2.x has no
     /// per-torrent connection count.
     pub fn limits(&self, max_download: i32, max_upload: i32, max_connections: i32) -> Result<()> {
-        unsafe { check(ht_torrent_limits(self.0, max_download, max_upload, max_connections)) }
+        unsafe {
+            check(ht_torrent_limits(
+                self.0,
+                max_download,
+                max_upload,
+                max_connections,
+            ))
+        }
     }
     pub fn same(&self, other: &Self) -> Result<bool> {
         let mut equal = 0;

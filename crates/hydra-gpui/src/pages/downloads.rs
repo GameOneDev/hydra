@@ -1444,7 +1444,10 @@ impl DownloadsPage {
                     } else if p.is_downloading_metadata {
                         format!("{base} · Fetching metadata")
                     } else {
-                        let speed = format_speed(p.download_speed, app::preference("showDownloadSpeedInMegabytes"));
+                        let speed = format_speed(
+                            p.download_speed,
+                            app::preference("showDownloadSpeedInMegabytes"),
+                        );
                         format!("{base} · {speed} · {pct:.2}%")
                     }
                 } else {

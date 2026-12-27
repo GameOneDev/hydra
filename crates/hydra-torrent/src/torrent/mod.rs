@@ -656,17 +656,17 @@ impl Engine {
     fn dispatch(&mut self, request: Request) {
         let result = match request.method.as_str() {
             "status" => {
-            // `game_id` (optional): that torrent's status; otherwise the first
-            // active one (the single-active behaviour before concurrency).
-            let requested = request.params["game_id"].as_str();
-            let id: Option<String> = match requested {
-                Some(id) => Some(id.to_string()),
-                None => self.active.first().cloned(),
-            };
-            id.and_then(|id| self.downloads.get(&id))
-                .and_then(|d| Self::status(d).ok())
-                .unwrap_or(Value::Null)
-        }
+                // `game_id` (optional): that torrent's status; otherwise the first
+                // active one (the single-active behaviour before concurrency).
+                let requested = request.params["game_id"].as_str();
+                let id: Option<String> = match requested {
+                    Some(id) => Some(id.to_string()),
+                    None => self.active.first().cloned(),
+                };
+                id.and_then(|id| self.downloads.get(&id))
+                    .and_then(|d| Self::status(d).ok())
+                    .unwrap_or(Value::Null)
+            }
             "seed_status" => Value::Array(
                 self.downloads
                     .iter()
@@ -834,23 +834,19 @@ impl Engine {
                 }
                 "set_torrent_limits" => {
                     // Per-torrent rate limits; 0 falls back to the session limit.
-                    let download = self
-                        .downloads
-                        .get_mut(&game)
-                        .ok_or("unknown_download")?;
-                    let max_download =
-                        validation::integer(&request.params["max_download_speed"])
-                            .unwrap_or(0)
-                            .clamp(0, i32::MAX as i64) as i32;
-                    let max_upload =
-                        validation::integer(&request.params["max_upload_speed"])
-                            .unwrap_or(0)
-                            .clamp(0, i32::MAX as i64) as i32;
-                    let max_connections =
-                        validation::integer(&request.params["max_connections"])
-                            .unwrap_or(0)
-                            .clamp(0, i32::MAX as i64) as i32;
-                    download.handle.limits(max_download, max_upload, max_connections)?;
+                    let download = self.downloads.get_mut(&game).ok_or("unknown_download")?;
+                    let max_download = validation::integer(&request.params["max_download_speed"])
+                        .unwrap_or(0)
+                        .clamp(0, i32::MAX as i64) as i32;
+                    let max_upload = validation::integer(&request.params["max_upload_speed"])
+                        .unwrap_or(0)
+                        .clamp(0, i32::MAX as i64) as i32;
+                    let max_connections = validation::integer(&request.params["max_connections"])
+                        .unwrap_or(0)
+                        .clamp(0, i32::MAX as i64) as i32;
+                    download
+                        .handle
+                        .limits(max_download, max_upload, max_connections)?;
                 }
                 "set_max_active_torrents" => {
                     self.max_active_torrents =

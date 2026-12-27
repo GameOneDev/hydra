@@ -382,15 +382,15 @@ impl Manager {
                 preparation.cancel();
             }
             let previous = (core.downloading_id.clone(), core.preparing, core.torrent);
-core.downloading_id = Some(id.to_string());
-core.preparing = true;
-core.torrent = true;
-core.http = None;
-core.batch = None;
-core.epic = false;
-if !core.active_torrents.contains(&id.to_string()) {
-    core.active_torrents.push(id.to_string());
-}
+            core.downloading_id = Some(id.to_string());
+            core.preparing = true;
+            core.torrent = true;
+            core.http = None;
+            core.batch = None;
+            core.epic = false;
+            if !core.active_torrents.contains(&id.to_string()) {
+                core.active_torrents.push(id.to_string());
+            }
             (core.generation, previous)
         };
         let result = self.torrent_call("action", payload, timeout);
@@ -412,8 +412,8 @@ if !core.active_torrents.contains(&id.to_string()) {
         if !current {
             // paused, cancelled or replaced meanwhile: cancel the stale torrent
             if !replaced_by_same_game {
-                if let Some(Err(error)) =
-                    self.torrent_call_if_started("action", json!({ "action": "cancel", "game_id": id }))
+                if let Some(Err(error)) = self
+                    .torrent_call_if_started("action", json!({ "action": "cancel", "game_id": id }))
                 {
                     log::error!(
                         "[DownloadManager] Failed to cancel stale torrent download: {error}"
@@ -446,10 +446,7 @@ if !core.active_torrents.contains(&id.to_string()) {
         game: Option<Value>,
         generation: u64,
     ) {
-        let response = match self.torrent_call_if_started(
-            "status",
-            json!({ "game_id": id }),
-        ) {
+        let response = match self.torrent_call_if_started("status", json!({ "game_id": id })) {
             None => return,
             Some(Ok(response)) => response,
             Some(Err(error)) => {
@@ -880,7 +877,10 @@ mod limits_tests {
 
     #[test]
     fn limits_forward_the_values() {
-        assert_eq!(torrent_limit_values(Some(1000), Some(2000), Some(8)), (1000, 2000, 8));
+        assert_eq!(
+            torrent_limit_values(Some(1000), Some(2000), Some(8)),
+            (1000, 2000, 8)
+        );
     }
 
     #[test]

@@ -547,7 +547,9 @@ impl Manager {
     fn active_torrent_count(&self, downloads: &[Download]) -> usize {
         downloads
             .iter()
-            .filter(|d| layout::status(d) == "active" && downloader_of(d) == Some(Downloader::Torrent))
+            .filter(|d| {
+                layout::status(d) == "active" && downloader_of(d) == Some(Downloader::Torrent)
+            })
             .count()
     }
 
@@ -571,7 +573,11 @@ impl Manager {
     /// the slot and the torrent cap isn't reached.
     fn torrent_slot_free(&self, downloads: &[Download]) -> bool {
         let http_active = self.has_active_download() && !self.core().torrent;
-        torrent_gate(http_active, self.active_torrent_count(downloads), self.max_active_torrents())
+        torrent_gate(
+            http_active,
+            self.active_torrent_count(downloads),
+            self.max_active_torrents(),
+        )
     }
 
     /// Sets how many torrents download at once (engine cap and queue gate).

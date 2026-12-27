@@ -16,7 +16,9 @@ use hydra_core::download_sources;
 use hydra_i18n::Arg;
 use serde_json::Value;
 
-use super::section::{CheckItem, checkbox_list, checkbox_list_with, header_return, settings_section, text};
+use super::section::{
+    CheckItem, checkbox_list, checkbox_list_with, header_return, settings_section, text,
+};
 use crate::big_picture::components::button::{Button, Size, Variant};
 use crate::big_picture::components::download_source_card::{DownloadSourceCard, StatusTone};
 use crate::big_picture::components::modal::ModalMotion;
@@ -425,7 +427,9 @@ fn behavior_section() -> AnyElement {
         .flex_col()
         .gap(px(theme::SPACING_UNIT))
         .child(text("Concurrent torrents"))
-        .child(text(&format!("{cap:.0} at once (default 3; set 1 to disable)")))
+        .child(text(&format!(
+            "{cap:.0} at once (default 3; set 1 to disable)"
+        )))
         .text_color(theme::text_secondary())
         .into_any_element();
     settings_section(
