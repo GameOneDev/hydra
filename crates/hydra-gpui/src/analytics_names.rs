@@ -714,6 +714,7 @@ fn exact(id: &str) -> Option<&'static str> {
         "add-source-submit" => "source_add_confirm",
         "add-source-cancel" => "source_add_cancel",
         "themes-web-store" => "theme_store",
+        "themes-import-file" => "theme_import",
         "theme-set" | "theme-unset" => "theme_set",
         "themes-clear" | "theme-delete" => "theme_delete",
         "theme-author" => "theme_author",
