@@ -153,6 +153,26 @@ pub fn new_custom_theme(name: &str, author: Option<&str>, author_name: Option<&s
     }
 }
 
+/// A new custom theme from a CSS file on this computer: its text is the
+/// theme's code and its file name, without the extension, the theme's name.
+/// Fails when the file can't be read as text or has no CSS in it.
+pub fn new_theme_from_file(path: &Path) -> Result<Theme, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    // Windows editors may save a byte order mark, which isn't CSS
+    let code = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    if code.trim().is_empty() {
+        return Err(format!("{}: the file is empty", path.display()));
+    }
+    let name = path
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().trim().to_string())
+        .filter(|stem| !stem.is_empty())
+        .unwrap_or_else(|| "theme".to_string());
+    let mut theme = new_custom_theme(&name, None, None);
+    theme.code = code.to_string();
+    Ok(theme)
+}
+
 /// The starter CSS of a new custom theme.
 pub const DEFAULT_THEME_CODE: &str = r#"/*
   Here you can edit CSS for your theme and apply it on Hydra.
@@ -239,4 +259,48 @@ pub fn sound_path(roots: &[PathBuf], theme: &Theme) -> Option<PathBuf> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A file in a folder of its own, removed when it goes out of scope.
+    struct TempFile(PathBuf);
+
+    impl TempFile {
+        fn new(name: &str, bytes: &[u8]) -> TempFile {
+            let dir = std::env::temp_dir().join(format!("hydra-theme-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = dir.join(name);
+            std::fs::write(&path, bytes).unwrap();
+            TempFile(path)
+        }
+    }
+
+    impl Drop for TempFile {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(self.0.parent().unwrap());
+        }
+    }
+
+    #[test]
+    fn a_css_file_becomes_a_custom_theme() {
+        let file = TempFile::new("My Theme.css", b"\xef\xbb\xbf.sidebar { color: red; }");
+        let theme = new_theme_from_file(&file.0).unwrap();
+        assert_eq!(theme.name, "My Theme");
+        assert_eq!(theme.code, ".sidebar { color: red; }");
+        assert!(!theme.is_store());
+        assert!(!theme.is_active);
+        assert_eq!(theme.author_name, None);
+    }
+
+    #[test]
+    fn files_without_css_are_refused() {
+        let empty = TempFile::new("empty.css", b" \n");
+        assert!(new_theme_from_file(&empty.0).is_err());
+        let binary = TempFile::new("binary.css", &[0xff, 0xfe, 0x00, 0x81]);
+        assert!(new_theme_from_file(&binary.0).is_err());
+        assert!(new_theme_from_file(&empty.0.with_file_name("missing.css")).is_err());
+    }
 }

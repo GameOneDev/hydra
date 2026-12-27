@@ -1,8 +1,9 @@
 //! The General category's Appearance group: the theme actions, the theme
 //! cards, the placeholder and the import, delete and delete-all modals.
 //! Themes are the Electron app's `themes` sublevel (`hydra_theme::store`):
-//! the store's themes come in through the `install-theme` deep link, and
-//! each one can be set, unset and deleted (or all of them at once).
+//! the store's themes come in through the `install-theme` deep link, a CSS
+//! file on this computer through the Import button, and each one can be
+//! set, unset and deleted (or all of them at once).
 //! Creating a theme and the theme editor are not supported yet, so the
 //! Create and edit buttons aren't drawn.
 
@@ -196,6 +197,14 @@ impl SettingsPage {
                         }),
                 )
                 .child(
+                    button("themes-import-file", ButtonTheme::Outline)
+                        .glyph("upload", 16.)
+                        .label(tr("settings.import_theme"))
+                        .on_click(cx.listener(|_: &mut SettingsPage, _, _, cx| {
+                            import_theme_file(cx.entity().downgrade())
+                        })),
+                )
+                .child(
                     button("themes-clear", ButtonTheme::Danger)
                         .disabled(empty)
                         .glyph("trash", 16.)
@@ -386,6 +395,49 @@ fn placeholder() -> AnyElement {
                 .child(tr("settings.no_themes")),
         )
         .into_any_element()
+}
+
+/// The Import button: a CSS file picked on this computer, saved as a custom
+/// theme (its text is kept, so the file can move or go), then it replaces
+/// the active theme.
+fn import_theme_file(page: gpui::WeakEntity<SettingsPage>) {
+    crate::ui_thread::spawn(
+        "theme-import-file",
+        || {
+            // HYDRA_DEV_PICK_FILE answers the dialog in scripted runs
+            let path = match std::env::var_os("HYDRA_DEV_PICK_FILE") {
+                Some(path) => std::path::PathBuf::from(path),
+                None => crate::services::file_dialog::FileDialog::new()
+                    .add_filter("CSS", &["css"])
+                    .pick_file()?,
+            };
+            Some(store::new_theme_from_file(&path))
+        },
+        move |picked, cx| {
+            let Some(theme) = picked else { return };
+            let db = app::db();
+            let saved = theme.and_then(|theme| {
+                store::put(&db, &theme)
+                    .and_then(|_| store::activate(&db, &theme.id))
+                    .map(|_| theme.id)
+                    .map_err(|e| e.to_string())
+            });
+            match saved {
+                Ok(id) => {
+                    custom::apply_theme(store::get(&db, &id), cx);
+                    toast::success(tr("settings.theme_imported"), cx);
+                }
+                Err(error) => {
+                    log_error("Failed to import the theme file", error);
+                    toast::error(tr("settings.error_importing_theme"), cx);
+                }
+            }
+            let _ = page.update(cx, |page, cx| {
+                page.refresh_themes();
+                cx.notify();
+            });
+        },
+    );
 }
 
 /// The import: the store theme saved, its CSS and achievement sound fetched
