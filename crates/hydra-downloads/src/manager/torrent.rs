@@ -405,6 +405,7 @@ impl Manager {
             if current {
                 // restore the previous slot for the failed start
                 let mut core = self.core();
+                core.active_torrents.retain(|x| x != id);
                 (core.downloading_id, core.preparing, core.torrent) = previous;
             }
             return Err(DlError::msg(code));
@@ -426,7 +427,7 @@ impl Manager {
         // manager (it re-locks `core`), or the start would deadlock.
         let (cap, limit) = {
             let core = self.core();
-            (core.max_active_torrents.max(3), core.speed_limit)
+            (core.max_active_torrents.max(1), core.speed_limit)
         };
         // Keep the engine's concurrency cap in step with the queue gate.
         self.set_torrent_max_active(cap);
@@ -564,7 +565,10 @@ impl Manager {
         done.insert("pinnedToHero".into(), json!(false));
         done.insert("extracting".into(), json!(extract));
         layout::put(&self.db, &done);
-        self.emit(Event::Progress(None));
+        let has_remaining_active = !self.core().active_torrents.is_empty();
+        if !has_remaining_active {
+            self.emit(Event::Progress(None));
+        }
         self.emit(Event::Updated);
         if !seed {
             // the engine lets go of it (files stay)

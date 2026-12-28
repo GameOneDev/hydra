@@ -33,3 +33,4 @@ node_modules/
 .work/
 
 # Local dev-only patches / scratch (FFmpeg master workaround in .work/patched).
+*.dev.md

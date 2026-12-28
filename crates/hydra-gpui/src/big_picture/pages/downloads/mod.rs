@@ -481,6 +481,15 @@ impl DownloadsPage {
             Group::vertical(PAGE_REGION_ID).scope(|| {
                 let hero = self.render_hero(games.active.as_ref(), window);
                 let stats = self.render_stats(games.active.as_ref());
+                let active_rest = (!games.active_rest.is_empty()).then(|| {
+                    self.render_section(
+                        "Active Downloads",
+                        &games.active_rest,
+                        Variant2::Queued,
+                        "",
+                        window,
+                    )
+                });
                 let queued = self.render_section(
                     "Queued",
                     &games.queued,
@@ -514,6 +523,7 @@ impl DownloadsPage {
                     .child(nav::elements::region_probe(PAGE_REGION_ID))
                     .child(hero)
                     .child(stats)
+                    .children(active_rest)
                     .child(queued)
                     .child(paused)
                     .children(completed)

@@ -133,6 +133,7 @@ pub fn layout_on_event(event: &DataEvent) -> bool {
 #[derive(Clone, Debug, Default)]
 pub struct DownloadsPageGames {
     pub active: Option<LibraryGame>,
+    pub active_rest: Vec<LibraryGame>,
     pub queued: Vec<LibraryGame>,
     pub paused: Vec<LibraryGame>,
     pub completed: Vec<LibraryGame>,
@@ -142,6 +143,7 @@ pub struct DownloadsPageGames {
 impl DownloadsPageGames {
     pub fn has_downloads(&self) -> bool {
         self.active.is_some()
+            || !self.active_rest.is_empty()
             || !self.queued.is_empty()
             || !self.paused.is_empty()
             || !self.completed.is_empty()
@@ -173,8 +175,17 @@ pub fn downloads_page_games(
             .find(|game| game.id() == id)
             .map(|game| (*game).clone())
     };
+    let active_rest: Vec<LibraryGame> = with_download
+        .iter()
+        .filter(|game| {
+            Some(game.id()) != view.hero_id.as_deref()
+                && game.download().is_some_and(layout::is_active_like)
+        })
+        .map(|game| (*game).clone())
+        .collect();
     DownloadsPageGames {
         active: view.hero_id.as_ref().and_then(by_id),
+        active_rest,
         queued: view.queue_ids.iter().filter_map(by_id).collect(),
         paused: view.paused_ids.iter().filter_map(by_id).collect(),
         completed: view.completed_ids.iter().filter_map(by_id).collect(),

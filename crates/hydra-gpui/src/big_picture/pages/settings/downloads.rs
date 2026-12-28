@@ -418,18 +418,26 @@ fn behavior_section() -> AnyElement {
         initial_focus_id: None,
         prefer_remembered_focus: Some(false),
     };
+    let parallel = prefs
+        .get("parallelDownloads")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
     let cap = prefs
         .get(MAX_ACTIVE_TORRENTS)
         .and_then(Value::as_f64)
-        .unwrap_or(3.0);
+        .unwrap_or(3.0)
+        .clamp(1.0, 10.0);
+    let detail = if !parallel {
+        "1 at once (parallel downloads disabled)".to_string()
+    } else {
+        format!("{cap:.0} at once (default 3; range 1–10)")
+    };
     let info: AnyElement = div()
         .flex()
         .flex_col()
         .gap(px(theme::SPACING_UNIT))
         .child(text("Concurrent torrents"))
-        .child(text(&format!(
-            "{cap:.0} at once (default 3; set 1 to disable)"
-        )))
+        .child(text(&detail))
         .text_color(theme::text_secondary())
         .into_any_element();
     settings_section(

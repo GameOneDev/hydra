@@ -565,8 +565,8 @@ impl Manager {
                 return (pref as usize).clamp(1, 10);
             }
         }
-        // 0 (Default) means the engine default of 3.
-        self.core().max_active_torrents.max(3)
+        // Fall back to the configured cap (at least 1).
+        self.core().max_active_torrents.max(1)
     }
 
     /// Whether the queue may start another torrent now: no HTTP download owns
@@ -643,9 +643,12 @@ impl Manager {
             let downloader = downloader_of(&next);
             match self.activate_download_checked(next) {
                 Ok(Some(_)) => {
-                    self.core().advance_pending = false;
                     self.emit(Event::Updated);
-                    return Ok(());
+                    if !is_torrent {
+                        self.core().advance_pending = false;
+                        return Ok(());
+                    }
+                    // Continue filling remaining concurrent torrent slots.
                 }
                 Ok(None) => {}
                 Err(error) if stop_on_error => return Err(error),

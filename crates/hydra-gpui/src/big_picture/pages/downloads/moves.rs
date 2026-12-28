@@ -140,13 +140,26 @@ impl DownloadsPage {
             self.actual
                 .active
                 .iter()
+                .chain(&self.actual.active_rest)
                 .chain(&self.actual.queued)
                 .chain(&self.actual.paused)
                 .find(|g| g.id() == id)
                 .cloned()
         };
+        let active_rest = self
+            .actual
+            .active_rest
+            .iter()
+            .filter(|g| {
+                layout.hero.as_deref() != Some(g.id())
+                    && !layout.queue.iter().any(|id| id == g.id())
+                    && !layout.paused.iter().any(|id| id == g.id())
+            })
+            .cloned()
+            .collect();
         DownloadsPageGames {
             active: layout.hero.as_ref().and_then(find),
+            active_rest,
             queued: layout.queue.iter().filter_map(find).collect(),
             paused: layout.paused.iter().filter_map(find).collect(),
             completed: self.actual.completed.clone(),
@@ -328,6 +341,10 @@ impl DownloadsPage {
         if crate::services::downloads::requires_pause_confirmation(game.shop(), game.object_id()) {
             self.optimistic = None;
             self.open_pause_warning(game, super::PauseRequest::Move(index));
+            return;
+        }
+        if self.actual.active_rest.iter().any(|g| g.id() == game.id()) {
+            crate::services::downloads::pause(game.shop(), game.object_id(), true);
             return;
         }
         let index = index.unwrap_or(self.actual.paused.len());

@@ -1385,18 +1385,101 @@ impl SettingsPage {
                         true,
                         cx,
                     ))
-                    .child(
-                        self.check(
-                            "parallelDownloads",
-                            "Enable parallel downloads (max 3 torrents or 1 HTTP + 2 torrents)"
-                                .into(),
-                            p.get("parallelDownloads")
-                                .and_then(Value::as_bool)
-                                .unwrap_or(true),
-                            true,
-                            cx,
-                        ),
-                    )
+                    .child({
+                        let parallel = p
+                            .get("parallelDownloads")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(true);
+                        let cap = p
+                            .get("max-active-torrents")
+                            .and_then(Value::as_u64)
+                            .unwrap_or(3)
+                            .clamp(1, 10) as usize;
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(8.))
+                            .child(self.check(
+                                "parallelDownloads",
+                                "Enable parallel downloads".into(),
+                                parallel,
+                                true,
+                                cx,
+                            ))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .pl(px(24.))
+                                    .opacity(if parallel { 1.0 } else { 0.5 })
+                                    .child(
+                                        div()
+                                            .text_size(px(13.))
+                                            .text_color(hex(theme::MUTED))
+                                            .child("Max concurrent torrents"),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(8.))
+                                            .child(
+                                                div()
+                                                    .id("max-active-torrents-dec")
+                                                    .px(px(12.))
+                                                    .py(px(4.))
+                                                    .rounded(px(4.))
+                                                    .border_1()
+                                                    .border_color(theme::border())
+                                                    .text_color(hex(theme::BODY))
+                                                    .when(parallel && cap > 1, |d| {
+                                                        d.cursor_pointer().on_click(cx.listener(
+                                                            move |page: &mut SettingsPage, _, _, cx| {
+                                                                page.set_pref(
+                                                                    "max-active-torrents",
+                                                                    Value::from(cap.saturating_sub(1).max(1) as u64),
+                                                                    cx,
+                                                                );
+                                                            },
+                                                        ))
+                                                    })
+                                                    .child("-"),
+                                            )
+                                            .child(
+                                                div()
+                                                    .min_w(px(28.0))
+                                                    .flex()
+                                                    .justify_center()
+                                                    .text_size(px(13.))
+                                                    .text_color(hex(theme::BODY))
+                                                    .child(cap.to_string()),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id("max-active-torrents-inc")
+                                                    .px(px(12.))
+                                                    .py(px(4.))
+                                                    .rounded(px(4.))
+                                                    .border_1()
+                                                    .border_color(theme::border())
+                                                    .text_color(hex(theme::BODY))
+                                                    .when(parallel && cap < 10, |d| {
+                                                        d.cursor_pointer().on_click(cx.listener(
+                                                            move |page: &mut SettingsPage, _, _, cx| {
+                                                                page.set_pref(
+                                                                    "max-active-torrents",
+                                                                    Value::from((cap + 1).min(10) as u64),
+                                                                    cx,
+                                                                );
+                                                            },
+                                                        ))
+                                                    })
+                                                    .child("+"),
+                                            ),
+                                    ),
+                            )
+                    })
                     .child(self.check(
                         "extractFilesByDefault",
                         tr("settings.extract_files_by_default"),
