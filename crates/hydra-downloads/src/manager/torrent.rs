@@ -382,12 +382,15 @@ impl Manager {
                 preparation.cancel();
             }
             let previous = (core.downloading_id.clone(), core.preparing, core.torrent);
-            core.downloading_id = Some(id.to_string());
-            core.preparing = true;
+            let keep_http = core.http.is_some();
+            if !keep_http {
+                core.downloading_id = Some(id.to_string());
+                core.preparing = true;
+                core.http = None;
+                core.batch = None;
+                core.epic = false;
+            }
             core.torrent = true;
-            core.http = None;
-            core.batch = None;
-            core.epic = false;
             if !core.active_torrents.contains(&id.to_string()) {
                 core.active_torrents.push(id.to_string());
             }

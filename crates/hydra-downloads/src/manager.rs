@@ -1352,8 +1352,10 @@ impl Manager {
                     self.watch_torrent(&tid, d, g, generation);
                 }
             }
-            self.retry_pending_advance();
-            return;
+            if http.is_none() {
+                self.retry_pending_advance();
+                return;
+            }
         }
         if preparing {
             self.emit(Event::Progress(Some(Progress {
