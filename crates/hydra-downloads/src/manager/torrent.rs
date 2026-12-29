@@ -47,6 +47,16 @@ pub trait TorrentBridge: Send + Sync {
     /// The engine's result for `method`, or its error code (`torrent_timeout`,
     /// `torrent_shutdown`, …).
     fn request(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, String>;
+    /// Sets how many torrents the engine downloads at once.
+    fn set_max_active_torrents(&self, max: usize) -> Result<(), String>;
+    /// Sets per-torrent rate limits (B/s; 0 = session default).
+    fn torrent_limits(
+        &self,
+        game_id: &str,
+        max_download: u64,
+        max_upload: u64,
+        max_connections: u64,
+    ) -> Result<(), String>;
     /// Stops the session (before quitting).
     fn shutdown(&self);
 }
@@ -316,6 +326,33 @@ impl Manager {
         }
     }
 
+    /// Sets how many torrents download at once (queue gate + engine).
+    pub(crate) fn set_torrent_max_active(&self, max: usize) {
+        self.core().max_active_torrents = max.max(1);
+        if let Some(bridge) = self.torrent_bridge() {
+            if let Err(error) = bridge.set_max_active_torrents(max.max(1)) {
+                log::warn!("[DownloadManager] Could not set torrent concurrency: {error}");
+            }
+        }
+    }
+
+    /// Per-torrent rate limits (B/s; 0 = the session default). 0 connections keeps
+    /// libtorrent's session count (2.x has no per-torrent connection limit).
+    pub(crate) fn apply_torrent_limits(
+        &self,
+        game_id: &str,
+        max_download: Option<u64>,
+        max_upload: Option<u64>,
+        max_connections: Option<u64>,
+    ) -> Result<(), String> {
+        let (max_download, max_upload, max_connections) =
+            torrent_limit_values(max_download, max_upload, max_connections);
+        let Some(bridge) = self.torrent_bridge() else {
+            return Ok(());
+        };
+        bridge.torrent_limits(game_id, max_download, max_upload, max_connections)
+    }
+
     /// The resolved binding ("" for any interface, else the interface's
     /// addresses joined by commas, or its name).
     pub fn set_network_interface(&self, binding: String) {
@@ -345,45 +382,64 @@ impl Manager {
                 preparation.cancel();
             }
             let previous = (core.downloading_id.clone(), core.preparing, core.torrent);
-            core.downloading_id = Some(id.to_string());
-            core.preparing = true;
+            let keep_http = core.http.is_some();
+            if !keep_http {
+                core.downloading_id = Some(id.to_string());
+                core.preparing = true;
+                core.http = None;
+                core.batch = None;
+                core.epic = false;
+            }
             core.torrent = true;
-            core.http = None;
-            core.batch = None;
-            core.epic = false;
+            if !core.active_torrents.contains(&id.to_string()) {
+                core.active_torrents.push(id.to_string());
+            }
             (core.generation, previous)
         };
         let result = self.torrent_call("action", payload, timeout);
-        let mut core = self.core();
-        let current = core.generation == generation && core.downloading_id.as_deref() == Some(id);
-        match result {
-            Ok(_) if current => {
-                core.preparing = false;
-                Ok(())
+        let (current, replaced_by_same_game) = {
+            let core = self.core();
+            (
+                core.generation == generation && core.downloading_id.as_deref() == Some(id),
+                core.downloading_id.as_deref() == Some(id),
+            )
+        };
+        if let Err(code) = result {
+            if current {
+                // restore the previous slot for the failed start
+                let mut core = self.core();
+                core.active_torrents.retain(|x| x != id);
+                (core.downloading_id, core.preparing, core.torrent) = previous;
             }
-            Ok(_) => {
-                // paused, cancelled or replaced meanwhile
-                let replaced_by_same_game = core.downloading_id.as_deref() == Some(id);
-                drop(core);
-                if !replaced_by_same_game
-                    && let Some(Err(error)) = self.torrent_call_if_started(
-                        "action",
-                        json!({ "action": "cancel", "game_id": id }),
-                    )
+            return Err(DlError::msg(code));
+        }
+        if !current {
+            // paused, cancelled or replaced meanwhile: cancel the stale torrent
+            if !replaced_by_same_game {
+                if let Some(Err(error)) = self
+                    .torrent_call_if_started("action", json!({ "action": "cancel", "game_id": id }))
                 {
                     log::error!(
                         "[DownloadManager] Failed to cancel stale torrent download: {error}"
                     );
                 }
-                Ok(())
             }
-            Err(code) => {
-                if current {
-                    (core.downloading_id, core.preparing, core.torrent) = previous;
-                }
-                Err(DlError::msg(code))
-            }
+            return Ok(());
         }
+        // Success and current. Drop any lock before calling back into the
+        // manager (it re-locks `core`), or the start would deadlock.
+        let (cap, limit) = {
+            let core = self.core();
+            (core.max_active_torrents.max(1), core.speed_limit)
+        };
+        // Keep the engine's concurrency cap in step with the queue gate.
+        self.set_torrent_max_active(cap);
+        // Cap this torrent at the user's global limit (0 = unlimited),
+        // so a torrent never exceeds the session setting on its own.
+        if let Err(error) = self.apply_torrent_limits(id, limit, None, None) {
+            log::warn!("[DownloadManager] Could not apply torrent limit to {id}: {error}");
+        }
+        Ok(())
     }
 
     /// Polls the torrent's status.
@@ -394,7 +450,7 @@ impl Manager {
         game: Option<Value>,
         generation: u64,
     ) {
-        let response = match self.torrent_call_if_started("status", Value::Null) {
+        let response = match self.torrent_call_if_started("status", json!({ "game_id": id })) {
             None => return,
             Some(Ok(response)) => response,
             Some(Err(error)) => {
@@ -408,7 +464,9 @@ impl Manager {
         let status = torrent_progress(&response, &download);
         if let Some(updated) = status.updated.as_ref() {
             let core = self.core();
-            if core.generation != generation || core.downloading_id.as_deref() != Some(id) {
+            let is_active = core.downloading_id.as_deref() == Some(id)
+                || core.active_torrents.iter().any(|t| t == id);
+            if core.generation != generation || !is_active {
                 return;
             }
             layout::put(&self.db, updated);
@@ -463,14 +521,22 @@ impl Manager {
         let id = layout::id(&download);
         {
             let mut core = self.core();
-            if core.generation != generation || core.downloading_id.as_deref() != Some(id.as_str())
-            {
+            let is_active = core.downloading_id.as_deref() == Some(id.as_str())
+                || core.active_torrents.iter().any(|t| t == &id);
+            if core.generation != generation || !is_active {
                 return;
             }
-            // the slot is free; a seeding torrent stays in the engine
-            core.downloading_id = None;
+            // Remove the finished torrent; promote any remaining active torrent
+            // so watch() keeps reporting progress for it.
+            core.active_torrents.retain(|x| *x != id);
             core.preparing = false;
-            core.torrent = false;
+            if let Some(next_id) = core.active_torrents.first().cloned() {
+                core.downloading_id = Some(next_id);
+                core.torrent = true;
+            } else {
+                core.downloading_id = None;
+                core.torrent = false;
+            }
         }
         let title = game
             .as_ref()
@@ -502,7 +568,10 @@ impl Manager {
         done.insert("pinnedToHero".into(), json!(false));
         done.insert("extracting".into(), json!(extract));
         layout::put(&self.db, &done);
-        self.emit(Event::Progress(None));
+        let has_remaining_active = !self.core().active_torrents.is_empty();
+        if !has_remaining_active {
+            self.emit(Event::Progress(None));
+        }
         self.emit(Event::Updated);
         if !seed {
             // the engine lets go of it (files stay)
@@ -534,6 +603,7 @@ impl Manager {
             });
         }
         let _activation = self.activation.lock().unwrap_or_else(|e| e.into_inner());
+        self.core().advance_pending = true;
         self.activate_next_queued();
     }
 
@@ -792,4 +862,42 @@ fn parse_torrent_files(value: &Value) -> Option<super::TorrentFiles> {
             .unwrap_or(false),
         files,
     })
+}
+
+/// Maps the optional per-torrent limits to the engine's `u64` values,
+/// where 0 means "unlimited / session default".
+fn torrent_limit_values(
+    max_download: Option<u64>,
+    max_upload: Option<u64>,
+    max_connections: Option<u64>,
+) -> (u64, u64, u64) {
+    (
+        max_download.unwrap_or(0),
+        max_upload.unwrap_or(0),
+        max_connections.unwrap_or(0),
+    )
+}
+
+#[cfg(test)]
+mod limits_tests {
+    use super::*;
+
+    #[test]
+    fn limits_forward_the_values() {
+        assert_eq!(
+            torrent_limit_values(Some(1000), Some(2000), Some(8)),
+            (1000, 2000, 8)
+        );
+    }
+
+    #[test]
+    fn limits_zero_means_unlimited() {
+        assert_eq!(torrent_limit_values(None, None, None), (0, 0, 0));
+        assert_eq!(torrent_limit_values(Some(0), Some(0), Some(0)), (0, 0, 0));
+    }
+
+    #[test]
+    fn limits_partial() {
+        assert_eq!(torrent_limit_values(Some(500), None, None), (500, 0, 0));
+    }
 }

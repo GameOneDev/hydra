@@ -26,6 +26,8 @@ static MANAGER: OnceLock<Arc<Manager>> = OnceLock::new();
 pub struct Downloads {
     /// The last progress packet.
     pub last_packet: Option<Progress>,
+    /// Live progress packet for every active download (supports concurrent torrents).
+    pub active_packets: HashMap<String, Progress>,
     /// The extraction in progress: (the game's visible id, progress)
     pub extraction: Option<(String, f64)>,
     pub revision: u64,
@@ -294,6 +296,10 @@ fn on_event(event: Event, cx: &mut App) {
             update(cx, |d, _| {
                 if let Some(packet) = &packet {
                     d.resuming.remove(&packet.game_id);
+                    d.active_packets
+                        .insert(packet.game_id.clone(), packet.clone());
+                } else {
+                    d.active_packets.clear();
                 }
                 d.last_packet = packet;
             })

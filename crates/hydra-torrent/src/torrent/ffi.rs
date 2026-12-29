@@ -56,6 +56,7 @@ extern "C" {
     fn ht_pause(h: Raw) -> i32;
     fn ht_resume(h: Raw) -> i32;
     fn ht_download_mode(h: Raw, selective: i32) -> i32;
+    fn ht_torrent_limits(h: Raw, max_download: i32, max_upload: i32, max_connections: i32) -> i32;
     fn ht_add_tracker(h: Raw, url: *const c_char) -> i32;
     fn ht_dht_announce(h: Raw) -> i32;
     fn ht_get_status(h: Raw, out: *mut Status) -> i32;
@@ -212,6 +213,19 @@ impl Params {
 impl Handle {
     pub fn download_mode(&self, selective: bool) -> Result<()> {
         unsafe { check(ht_download_mode(self.0, selective as i32)) }
+    }
+    /// Per-torrent rate limits (B/s); 0 = use the session setting.
+    /// `max_connections` is accepted for API symmetry but libtorrent 2.x has no
+    /// per-torrent connection count.
+    pub fn limits(&self, max_download: i32, max_upload: i32, max_connections: i32) -> Result<()> {
+        unsafe {
+            check(ht_torrent_limits(
+                self.0,
+                max_download,
+                max_upload,
+                max_connections,
+            ))
+        }
     }
     pub fn same(&self, other: &Self) -> Result<bool> {
         let mut equal = 0;

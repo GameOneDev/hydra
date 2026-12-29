@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use hydra_downloads::manager::TorrentBridge;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 const DEFAULT_TORRENT_PORT: u16 = 5881;
 /// The shortest timeout a request gets.
@@ -70,6 +70,37 @@ impl TorrentBridge for Engine {
             })?
     }
 
+    fn torrent_limits(
+        &self,
+        game_id: &str,
+        max_download: u64,
+        max_upload: u64,
+        max_connections: u64,
+    ) -> Result<(), String> {
+        self.engine()?
+            .request(
+                "action",
+                json!({
+                    "action": "set_torrent_limits",
+                    "game_id": game_id,
+                    "max_download_speed": max_download,
+                    "max_upload_speed": max_upload,
+                    "max_connections": max_connections,
+                }),
+            )
+            .map(|_| ())?;
+        Ok(())
+    }
+
+    fn set_max_active_torrents(&self, max: usize) -> Result<(), String> {
+        self.engine()?
+            .request(
+                "action",
+                json!({ "action": "set_max_active_torrents", "max_active_torrents": max }),
+            )
+            .map(|_| ())
+    }
+
     fn shutdown(&self) {
         let engine = self
             .torrent
@@ -112,6 +143,24 @@ impl TorrentBridge for DryRun {
             "seed_status" => Value::Array(Vec::new()),
             _ => Value::Null,
         })
+    }
+
+    fn torrent_limits(
+        &self,
+        game_id: &str,
+        max_download: u64,
+        max_upload: u64,
+        max_connections: u64,
+    ) -> Result<(), String> {
+        eprintln!(
+            "[torrent] dry run: set_torrent_limits {game_id} {max_download} {max_upload} {max_connections}"
+        );
+        Ok(())
+    }
+
+    fn set_max_active_torrents(&self, max: usize) -> Result<(), String> {
+        eprintln!("[torrent] dry run: set_max_active_torrents {max}");
+        Ok(())
     }
 
     fn shutdown(&self) {}

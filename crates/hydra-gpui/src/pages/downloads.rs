@@ -710,7 +710,10 @@ impl DownloadsPage {
         let game = &entry.game;
         let download = &entry.download;
         let is_job = pkg_job.is_some();
-        let live = state.last_packet.as_ref().filter(|p| p.game_id == entry.id);
+        let live = state
+            .active_packets
+            .get(&entry.id)
+            .or_else(|| state.last_packet.as_ref().filter(|p| p.game_id == entry.id));
         let extraction = state.extraction.as_ref().filter(|(v, _)| *v == entry.id);
         let extracting = extraction.is_some();
         let downloading = live.is_some() && !extracting;
@@ -1407,9 +1410,10 @@ impl DownloadsPage {
     ) -> AnyElement {
         let download = &entry.download;
         let game = &entry.game;
-        let progress = download
-            .get("progress")
-            .and_then(Value::as_f64)
+        let live = state.active_packets.get(&entry.id);
+        let progress = live
+            .map(|p| p.progress)
+            .or_else(|| download.get("progress").and_then(Value::as_f64))
             .unwrap_or(0.0);
         let downloader = download
             .get("downloader")
@@ -1431,7 +1435,25 @@ impl DownloadsPage {
                 extracting_label(&entry.id, None),
                 (p * 100.0).round() as i64
             ),
-            None => final_size(download, None),
+            None => {
+                let base = final_size(download, None);
+                if let Some(p) = live {
+                    let pct = (p.progress * 100.0).clamp(0.0, 100.0);
+                    if p.is_checking_files {
+                        format!("{base} · Checking files · {pct:.2}%")
+                    } else if p.is_downloading_metadata {
+                        format!("{base} · Fetching metadata")
+                    } else {
+                        let speed = format_speed(
+                            p.download_speed,
+                            app::preference("showDownloadSpeedInMegabytes"),
+                        );
+                        format!("{base} · {speed} · {pct:.2}%")
+                    }
+                } else {
+                    base
+                }
+            }
         };
         // seeding: the engine seeds it, or the record says so
         let seeding = state.seeding.contains(&entry.id) || (progress == 1.0 && status == "seeding");
@@ -1609,7 +1631,7 @@ impl DownloadsPage {
                             }),
                     ),
             );
-        let progress_col = queued_group.then(|| {
+        let progress_col = (queued_group || live.is_some()).then(|| {
             div()
                 .w(px(200.))
                 .flex_none()
@@ -2196,6 +2218,7 @@ impl Render for DownloadsPage {
             let s = state_entity.read(cx);
             Downloads {
                 last_packet: s.last_packet.clone(),
+                active_packets: s.active_packets.clone(),
                 extraction: s.extraction.clone(),
                 revision: s.revision,
                 seeding: s.seeding.clone(),
@@ -2282,13 +2305,32 @@ impl Render for DownloadsPage {
             ),
             (job, hero) => job.or(hero),
         };
+        let active_rest: &[Entry] = if downloading.len() > 1 {
+            &downloading[1..]
+        } else {
+            &[]
+        };
+        let active_el = (!active_rest.is_empty()).then(|| {
+            self.group(
+                "Active downloads".into(),
+                active_rest,
+                false,
+                &state,
+                if has_hero { 32. } else { 24. },
+                cx,
+            )
+        });
         let queued_el = (!queued.is_empty()).then(|| {
             self.group(
                 tr("downloads.queued_downloads"),
                 &queued,
                 true,
                 &state,
-                if has_hero { 48. } else { 24. },
+                if !active_rest.is_empty() || has_hero {
+                    48.
+                } else {
+                    24.
+                },
                 cx,
             )
         });
@@ -2329,6 +2371,7 @@ impl Render for DownloadsPage {
             .flex_col()
             .pb(px(24.))
             .children(hero)
+            .children(active_el)
             .children(queued_el)
             .children(completed_el);
         let body = self.scroll.render(now, window, content);
