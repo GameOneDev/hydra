@@ -62,15 +62,16 @@ pub fn init_downloads_store() {
 
 /// The download service's progress packet, for Big Picture's store (the
 /// speed history and the peak per game).
-pub fn on_download_progress(packet: Option<&hydra_downloads::manager::Progress>) {
+pub fn on_download_progress(packet: &hydra_downloads::manager::Progress) {
     if !DOWNLOADS_LISTENING.with(|l| l.get()) {
         return;
     }
-    DOWNLOADS.with(|store| {
-        store
-            .borrow_mut()
-            .set_last_packet(packet.map(hydra_bp_data::downloads::ProgressPacket::from))
-    });
+    DOWNLOADS.with(|store| store.borrow_mut().set_packet(packet.into()));
+}
+
+/// The game's download stopped.
+pub fn on_download_ended(game_id: &str) {
+    DOWNLOADS.with(|store| store.borrow_mut().clear_packet(game_id));
 }
 
 /// Reads Big Picture's downloads store.

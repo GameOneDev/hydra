@@ -126,20 +126,36 @@ pub fn renderer_bucket(
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BigPictureView {
     pub hero_id: Option<String>,
+    /// The other running downloads.
+    pub active_ids: Vec<String>,
     pub queue_ids: Vec<String>,
     pub paused_ids: Vec<String>,
     pub completed_ids: Vec<String>,
 }
 
-/// The active download is the hero; with none, the first queued one (else
-/// the first paused one) takes its place and leaves its list. Queued and
-/// paused follow the saved order, the rest by timestamp.
+/// The running downloads in the order they started, then the extracting ones.
+pub fn by_start(downloads: &mut [&Download]) {
+    downloads.sort_by(|a, b| {
+        (status(a) != "active")
+            .cmp(&(status(b) != "active"))
+            .then(timestamp(a).total_cmp(&timestamp(b)))
+    });
+}
+
+/// The active download that started first is the hero; with none, the first
+/// queued one (else the first paused one) takes its place and leaves its
+/// list. Queued and paused follow the saved order, the rest by timestamp.
 pub fn big_picture_view(downloads: &[Download], layout: &Layout) -> BigPictureView {
     let visible: Vec<&Download> = downloads
         .iter()
         .filter(|d| placement(d) != Placement::Hidden)
         .collect();
-    let active = visible.iter().find(|d| is_active_like(d));
+    let mut active: Vec<&Download> = visible
+        .iter()
+        .copied()
+        .filter(|d| is_active_like(d))
+        .collect();
+    by_start(&mut active);
     let queued: Vec<&Download> = visible.iter().copied().filter(|d| is_queued(d)).collect();
     let paused: Vec<&Download> = visible.iter().copied().filter(|d| is_paused(d)).collect();
     let completed_ids = visible
@@ -150,9 +166,14 @@ pub fn big_picture_view(downloads: &[Download], layout: &Layout) -> BigPictureVi
     let queue_ids = merge_ids(&queued, &layout.queue_order);
     let paused_ids = merge_ids(&paused, &layout.paused_order);
 
-    if let Some(active) = active {
+    if let Some((hero, rest)) = active.split_first() {
         return BigPictureView {
-            hero_id: Some(id(active)),
+            hero_id: Some(id(hero)),
+            active_ids: rest
+                .iter()
+                .filter(|d| status(d) == "active")
+                .map(|d| id(d))
+                .collect(),
             queue_ids,
             paused_ids,
             completed_ids,
@@ -167,6 +188,7 @@ pub fn big_picture_view(downloads: &[Download], layout: &Layout) -> BigPictureVi
         queue_ids: without_hero(queue_ids),
         paused_ids: without_hero(paused_ids),
         hero_id,
+        active_ids: Vec::new(),
         completed_ids,
     }
 }

@@ -252,11 +252,7 @@ fn game_status(game: &LibraryGame, cx: &gpui::App) -> Option<SharedString> {
     let download = game.download()?;
     let live = crate::services::downloads::state(cx).map(|state| {
         let state = state.read(cx);
-        let packet = state
-            .last_packet
-            .as_ref()
-            .filter(|p| p.game_id == game.id())
-            .map(|p| p.progress);
+        let packet = state.packet(game.id()).map(|p| p.progress);
         let extraction = state
             .extraction
             .as_ref()

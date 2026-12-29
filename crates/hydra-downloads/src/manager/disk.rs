@@ -34,7 +34,8 @@ pub struct Live {
 
 #[derive(Default)]
 pub(crate) struct DiskState {
-    last_check: Option<(String, Instant)>,
+    /// The last check of each running download.
+    last_checks: HashMap<String, Instant>,
     /// The queue waits for disk space.
     held: bool,
     last_retry: Option<Instant>,
@@ -205,14 +206,12 @@ impl Manager {
         }
         {
             let mut disk = self.disk();
-            if disk
-                .last_check
-                .as_ref()
-                .is_some_and(|(key, at)| key == id && at.elapsed() < DISK_SPACE_CHECK_INTERVAL)
-            {
+            disk.last_checks
+                .retain(|_, at| at.elapsed() < DISK_SPACE_CHECK_INTERVAL);
+            if disk.last_checks.contains_key(id) {
                 return false;
             }
-            disk.last_check = Some((id.to_string(), Instant::now()));
+            disk.last_checks.insert(id.to_string(), Instant::now());
         }
         let Some(space) = self.disk_space(download, live) else {
             log::error!(
@@ -236,9 +235,9 @@ impl Manager {
             space.free,
             space.required
         );
-        self.disk().last_check = None;
+        self.disk().last_checks.remove(id);
         self.pause_runtime(id);
-        self.emit(Event::Progress(None));
+        self.emit_progress_ended(id);
         let mut halted = layout::get(&self.db, id).unwrap_or_else(|| download.clone());
         halted.insert("status".into(), json!("error"));
         halted.insert("queued".into(), json!(false));
@@ -262,8 +261,7 @@ impl Manager {
             title,
             game_id: id.to_string(),
         });
-        let _activation = self.activation.lock().unwrap_or_else(|e| e.into_inner());
-        self.activate_next_queued();
+        self.advance_in_background();
         true
     }
 
@@ -359,7 +357,6 @@ impl Manager {
             }
             disk.last_retry = Some(Instant::now());
         }
-        let _activation = self.activation.lock().unwrap_or_else(|e| e.into_inner());
-        self.activate_next_queued();
+        self.advance_in_background();
     }
 }

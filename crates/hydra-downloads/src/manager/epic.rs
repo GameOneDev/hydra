@@ -72,7 +72,6 @@ impl Manager {
             core.downloading_id = Some(id.to_string());
             core.preparing = true;
             core.epic = true;
-            core.torrent = false;
             core.http = None;
             core.batch = None;
             core.generation
@@ -161,7 +160,7 @@ impl Manager {
                 .get("progress")
                 .and_then(Value::as_f64)
                 .unwrap_or(0.0);
-            self.emit(Event::Progress(Some(Progress {
+            self.emit(Event::Progress(Progress {
                 download_speed: 0.0,
                 time_remaining: -1.0,
                 num_peers: 0,
@@ -175,7 +174,7 @@ impl Manager {
                 game_id: id.to_string(),
                 download,
                 game,
-            })));
+            }));
             return;
         };
         {
@@ -191,7 +190,7 @@ impl Manager {
         {
             return;
         }
-        self.emit(Event::Progress(Some(Progress {
+        self.emit(Event::Progress(Progress {
             download_speed: status.download_speed,
             time_remaining: status.time_remaining,
             num_peers: 0,
@@ -205,7 +204,7 @@ impl Manager {
             game_id: id.to_string(),
             download: status.download.clone(),
             game: game.clone(),
-        })));
+        }));
         // the Epic record itself turns complete
         let complete = layout::status(&status.download) == "complete";
         if complete && !status.is_checking_files && !status.is_downloading_metadata {
@@ -236,7 +235,7 @@ impl Manager {
         done.insert("pinnedToHero".into(), json!(false));
         done.insert("extracting".into(), json!(false));
         layout::put(&self.db, &done);
-        self.emit(Event::Progress(None));
+        self.emit_progress_ended(&id);
         self.emit(Event::Updated);
         let title = game
             .as_ref()
@@ -245,8 +244,7 @@ impl Manager {
             .unwrap_or_default()
             .to_string();
         self.emit(Event::Completed { title, game_id: id });
-        let _activation = self.activation.lock().unwrap_or_else(|e| e.into_inner());
-        self.activate_next_queued();
+        self.advance_in_background();
     }
 
     /// Stop the Epic transfer of `id` if it owns the slot (pause/cancel).
@@ -259,12 +257,12 @@ impl Manager {
     /// Stopping Epic: the active Epic transfer pauses and every queued or
     /// active Epic record turns paused, off the queue and off the hero.
     pub fn pause_epic_downloads(&self) {
-        if let Some(id) = self.active_download_id()
+        if let Some(id) = self.transfer_id()
             && layout::get(&self.db, &id)
                 .is_some_and(|d| downloader_of(&d) == Some(Downloader::Epic))
         {
             self.pause_runtime(&id);
-            self.emit(Event::Progress(None));
+            self.emit_progress_ended(&id);
         }
         for download in layout::all(&self.db) {
             if downloader_of(&download) != Some(Downloader::Epic)
@@ -282,7 +280,7 @@ impl Manager {
         self.emit(Event::Updated);
     }
 
-    /// Queues the record now; when nothing else is active, starts it (its
+    /// Queues the record now; when it may run next to the rest, starts it (its
     /// preparation runs on a worker, not in the caller).
     pub fn accept_prepared_epic(self: &Arc<Self>, download: Download) {
         let accepted = self.queue_download(download, None);
@@ -301,7 +299,7 @@ impl Manager {
                 return;
             }
             let downloads = layout::all(&this.db);
-            if this.has_active_transfer(&downloads) {
+            if !this.has_room(&current, &downloads) {
                 return;
             }
             if this.activate_download(current).is_some() {

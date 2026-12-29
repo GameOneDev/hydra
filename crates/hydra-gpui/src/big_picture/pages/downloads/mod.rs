@@ -110,7 +110,7 @@ fn live_stats(active: Option<&LibraryGame>) -> LiveStats {
     let (packet, mut history, peak) = crate::big_picture::with_downloads_store(|store| {
         let id = active.map(|g| g.id()).unwrap_or_default();
         (
-            store.last_packet.clone(),
+            store.packets.get(id).cloned(),
             store
                 .speed_history_by_game_id
                 .get(id)
@@ -149,7 +149,6 @@ fn live_stats(active: Option<&LibraryGame>) -> LiveStats {
         .get("extracting")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
-    let packet = packet.filter(|p| p.game_id == game.id());
     let live = !paused && packet.is_some();
     let checking = live && packet.as_ref().is_some_and(|p| p.is_checking_files);
     let record_progress = number("progress").unwrap_or(0.);
@@ -222,6 +221,8 @@ fn live_stats(active: Option<&LibraryGame>) -> LiveStats {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Variant2 {
+    /// A running download next to the hero's.
+    Active,
     Queued,
     Paused,
     Completed,
@@ -232,7 +233,7 @@ impl Variant2 {
         match self {
             Variant2::Queued => Some(Area::Queue),
             Variant2::Paused => Some(Area::Paused),
-            Variant2::Completed => None,
+            Variant2::Active | Variant2::Completed => None,
         }
     }
 }
@@ -346,6 +347,16 @@ impl DownloadsPage {
         self.pause_warning = Some((game.clone(), request));
         self.pause_motion = Default::default();
         self.pause_motion.set_visible(true, Instant::now());
+    }
+
+    /// Pauses a running download: the generated-ZIP warning first.
+    fn pause_running(&mut self, game: &LibraryGame) {
+        let (shop, object_id) = (game.shop(), game.object_id());
+        if crate::services::downloads::requires_pause_confirmation(shop, object_id) {
+            self.open_pause_warning(game, PauseRequest::Pause);
+        } else {
+            crate::services::downloads::pause(shop, object_id, false);
+        }
     }
 
     /// The generated-ZIP pause confirmation: Pause runs the request
@@ -485,7 +496,7 @@ impl DownloadsPage {
                     self.render_section(
                         "Active Downloads",
                         &games.active_rest,
-                        Variant2::Queued,
+                        Variant2::Active,
                         "",
                         window,
                     )
@@ -765,22 +776,20 @@ impl DownloadsPage {
                         return;
                     }
                     crate::services::downloads::resume(shop, object_id, "resume");
-                } else if crate::services::downloads::requires_pause_confirmation(shop, object_id) {
-                    // Pause: the generated-ZIP warning first
-                    page.open_pause_warning(&game, PauseRequest::Pause);
                 } else {
-                    crate::services::downloads::pause(shop, object_id, false);
+                    page.pause_running(&game);
                 }
             })
         };
         let cancel =
             Handler::new(move |_, _| crate::services::downloads::cancel(&shop, &object_id));
-        // the first visible list item: the first queued, else paused, else
-        // completed download
+        // the first visible list item: the first other running, else queued,
+        // else paused, else completed download
         let next_list = self
             .shown
-            .queued
+            .active_rest
             .first()
+            .or(self.shown.queued.first())
             .or(self.shown.paused.first())
             .or(self.shown.completed.first())
             .map(|g| main_focus_id(g.id()));
@@ -1179,7 +1188,7 @@ impl DownloadsPage {
             Variant2::Paused => {
                 Some(moves::rect_probe(&self.drop_rects, |r| &mut r.paused).into_any_element())
             }
-            Variant2::Completed => None,
+            Variant2::Active | Variant2::Completed => None,
         };
         let list = Group::vertical(region.clone()).generated().scope(|| {
             // two spacing units between the cards
@@ -1337,15 +1346,37 @@ impl DownloadsPage {
         let locked = self.move_mode.is_some();
         let download = game.download();
         let number = |key: &str| download.and_then(|d| d.get(key)).and_then(|v| v.as_f64());
+        let live = (variant == Variant2::Active)
+            .then(|| {
+                crate::big_picture::with_downloads_store(|store| {
+                    store.packets.get(game.id()).cloned()
+                })
+            })
+            .flatten();
+        let live = live.filter(|p| !p.is_downloading_metadata);
         let size_label = number("fileSize")
             .map(crate::data::format_bytes)
             .unwrap_or_else(|| "Unknown".into());
         let secondary = format_transfer(
-            number("bytesDownloaded"),
-            number("fileSize"),
+            live.as_ref()
+                .map(|p| p.bytes_downloaded)
+                .or(number("bytesDownloaded")),
+            live.as_ref()
+                .and_then(|p| p.file_size)
+                .or(number("fileSize")),
             crate::data::format_bytes,
         )
         .unwrap_or_else(|| size_label.clone());
+        let secondary = match live.as_ref() {
+            Some(p) if p.is_checking_files => {
+                crate::app::tr("downloads.checking_files").to_string()
+            }
+            Some(p) => format!(
+                "{secondary} · {}",
+                format_speed(p.download_speed.unwrap_or(0.))
+            ),
+            None => secondary,
+        };
         let meta = download_meta_label(game);
         let language = crate::app::i18n().language().to_string();
 
@@ -1476,9 +1507,14 @@ impl DownloadsPage {
             ))
             .child(line(14., FontWeight::NORMAL, theme::text(), secondary));
 
-        // the side: progress (queued / paused), the finished status
+        // the side: progress (running / queued / paused), the finished status
         // (completed), the actions
-        let progress = number("progress").unwrap_or(0.).clamp(0., 1.) as f32;
+        let progress = live
+            .as_ref()
+            .map(|p| p.progress)
+            .or(number("progress"))
+            .unwrap_or(0.)
+            .clamp(0., 1.);
         let progress_el = (variant != Variant2::Completed).then(|| {
             div()
                 .flex()
@@ -1498,7 +1534,7 @@ impl DownloadsPage {
                             14.,
                             FontWeight::NORMAL,
                             theme::text(),
-                            format_progress(number("progress")),
+                            format_progress(Some(progress)),
                         )),
                 )
                 .child(
@@ -1515,7 +1551,7 @@ impl DownloadsPage {
                                 .top_0()
                                 .bottom_0()
                                 .left_0()
-                                .w(gpui::relative(progress))
+                                .w(gpui::relative(progress as f32))
                                 .rounded_full()
                                 .bg(theme::text()),
                         ),
@@ -1569,8 +1605,8 @@ impl DownloadsPage {
                 (handler.0)(window, cx)
             })
         };
-        // queued: Pause (to the paused list), paused: Resume (back to the
-        // queue); icon only
+        // running or queued: Pause (to the paused list), paused: Resume (back
+        // to the queue); icon only
         let primary = match variant {
             Variant2::Completed => None,
             _ => {
@@ -1587,6 +1623,8 @@ impl DownloadsPage {
                                 false,
                                 cx,
                             );
+                        } else if variant == Variant2::Active {
+                            page.pause_running(&game);
                         } else {
                             page.move_to_paused(&game, None, cx);
                         }

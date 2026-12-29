@@ -845,7 +845,7 @@ impl GamePage {
         {
             self.download.epic = None;
         }
-        let active = downloads::has_active_download(cx);
+        let active = downloads::would_queue(hydra_core::repacks::Downloader::Epic);
         // the group's Epic member left the current link: the modal goes
         if let Some(e) = self.download.epic.as_ref()
             && !e.dev

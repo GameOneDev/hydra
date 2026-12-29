@@ -111,6 +111,18 @@ impl DownloadsPage {
             .and_then(|v| v.as_i64());
         let is_epic = downloader == Some(hydra_core::repacks::Downloader::Epic as i64);
         match menu.section {
+            Variant2::Active => vec![
+                ContextMenuItem::new("pause", "Pause")
+                    .disabled(locked)
+                    .on_select(with_game(|page, game, _, _| page.pause_running(game))),
+                ContextMenuItem::new("cancel", "Cancel")
+                    .danger(true)
+                    .disabled(locked)
+                    .restore_focus_on_close(false)
+                    .on_select(with_game(|page, game, _, cx| {
+                        page.cancel_and_refocus(game, Variant2::Active, cx)
+                    })),
+            ],
             Variant2::Queued => vec![
                 ContextMenuItem::new("move-to-paused", "Pause")
                     .disabled(locked)
@@ -242,6 +254,7 @@ impl DownloadsPage {
     ) -> Option<String> {
         let ids =
             |list: &[LibraryGame]| list.iter().map(|g| g.id().to_string()).collect::<Vec<_>>();
+        let active = ids(&self.shown.active_rest);
         let queue = ids(&self.shown.queued);
         let paused = ids(&self.shown.paused);
         let completed = ids(&self.shown.completed);
@@ -261,6 +274,11 @@ impl DownloadsPage {
                 .then(super::hero_primary_focus_id)
         };
         match section {
+            Some(Variant2::Active) => next_in(&active)
+                .or_else(hero)
+                .or_else(|| first(&queue))
+                .or_else(|| first(&paused))
+                .or_else(|| first(&completed)),
             Some(Variant2::Queued) => next_in(&queue)
                 .or_else(|| first(&paused))
                 .or_else(|| first(&completed))
@@ -274,7 +292,8 @@ impl DownloadsPage {
                 .or_else(|| first(&queue))
                 .or_else(hero),
             // the hero
-            None => first(&queue)
+            None => first(&active)
+                .or_else(|| first(&queue))
                 .or_else(|| first(&paused))
                 .or_else(|| first(&completed)),
         }

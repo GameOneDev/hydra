@@ -1143,9 +1143,9 @@ impl GamePage {
             .and_then(serde_json::Value::as_f64)
             .unwrap_or(0.0);
         let live = state
-            .and_then(|s| s.read(cx).last_packet.clone())
-            .filter(|p| p.game_id == id && status == "active");
-        out.shown = live.map_or(progress, |p| p.progress);
+            .filter(|_| status == "active")
+            .and_then(|s| s.read(cx).packet(&id).map(|p| p.progress));
+        out.shown = live.unwrap_or(progress);
         out.has_download = matches!(status.as_str(), "active" | "paused") && progress != 1.0;
         out.active = status == "active";
         out.show_bar = (status == "active" && progress < 1.0) || status == "paused";

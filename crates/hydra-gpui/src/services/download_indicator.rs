@@ -61,7 +61,11 @@ pub fn compute(
         .copied()
         .filter(|d| layout::is_queued(d))
         .collect();
-    let games = 1 + queued.len();
+    let running = tracked
+        .iter()
+        .filter(|d| layout::status(d) == "active")
+        .count();
+    let games = running.max(1) + queued.len();
     if let Some(p) = packet {
         if p.is_downloading_metadata || p.is_reconnecting {
             return IndicatorState {
@@ -247,7 +251,7 @@ impl Indicator {
             .or_else(|| d.ps4_pkg_job.as_ref().map(|job| job.progress));
         let live = compute(
             &self.downloads,
-            d.last_packet.as_ref(),
+            d.main_packet(),
             extraction,
             &self.queue_order,
         );

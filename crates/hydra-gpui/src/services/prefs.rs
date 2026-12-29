@@ -145,7 +145,8 @@ fn apply(patch: Map<String, Value>, removed: &[&str], cx: &mut App) -> Map<Strin
     for key in removed {
         changed.insert(key.to_string(), Value::Null);
     }
-    // the download manager's speed limit and the torrent network interface
+    // the download manager's speed limit, the torrent network interface and
+    // how many downloads run at once
     // (on a worker: the engine may answer slowly)
     if let Some(manager) = super::downloads::manager() {
         let limit = changed
@@ -154,13 +155,19 @@ fn apply(patch: Map<String, Value>, removed: &[&str], cx: &mut App) -> Map<Strin
         let binding = changed
             .contains_key("torrentNetworkInterface")
             .then(|| super::torrent::stored_binding(&merged));
-        if limit.is_some() || binding.is_some() {
+        let parallel = ["parallelDownloads", "maxParallelDownloads"]
+            .iter()
+            .any(|key| changed.contains_key(*key));
+        if limit.is_some() || binding.is_some() || parallel {
             std::thread::spawn(move || {
                 if let Some(limit) = limit {
                     manager.set_speed_limit(limit);
                 }
                 if let Some(binding) = binding {
                     manager.set_network_interface(binding);
+                }
+                if parallel {
+                    manager.on_parallel_limit_changed();
                 }
             });
         }

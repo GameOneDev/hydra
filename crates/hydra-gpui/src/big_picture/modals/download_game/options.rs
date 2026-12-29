@@ -317,7 +317,7 @@ impl DownloadGameModal {
         let disabled =
             self.submitting || self.path.is_empty() || selected.is_none() || selected_uri.is_none();
         let start = {
-            let label = if self.has_active_download {
+            let label = if selected.is_some_and(crate::services::downloads::would_queue) {
                 "Add to Queue"
             } else {
                 "Start Download"
@@ -443,7 +443,7 @@ impl DownloadGameModal {
     }
 }
 /// Starts the download (`services::downloads::start`), or queues it
-/// (`services::downloads::add_to_queue`) while another one runs; closes on
+/// (`services::downloads::add_to_queue`) when it can't run now; closes on
 /// success, an error toast otherwise.
 /// A real download: never pressed in tests.
 fn start_download(access: super::Access, cx: &mut gpui::App) {
@@ -495,8 +495,7 @@ fn start_download(access: super::Access, cx: &mut gpui::App) {
             selected_files_size: None,
         };
         m.submitting = true;
-        m.refresh_active_download(cx);
-        let queue = m.has_active_download;
+        let queue = crate::services::downloads::would_queue(downloader);
         cx.notify();
         Some((payload, queue, m.session))
     });

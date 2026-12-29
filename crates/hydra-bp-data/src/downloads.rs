@@ -3,9 +3,9 @@
 //! labels).
 //!
 //! The store's sources are the download manager's events
-//! (`hydra_downloads::Event::Progress`, `SeedingStatus`, the extraction
-//! progress and its end): the shell forwards them to
-//! [`DownloadsStore::set_last_packet`] and friends.
+//! (`hydra_downloads::Event::Progress`, `ProgressEnded`, `SeedingStatus`, the
+//! extraction progress and its end): the shell forwards them to
+//! [`DownloadsStore::set_packet`] and friends.
 
 use std::collections::{HashMap, VecDeque};
 
@@ -55,7 +55,8 @@ impl From<&hydra_downloads::manager::Progress> for ProgressPacket {
 /// The downloads page's live state.
 #[derive(Clone, Debug, Default)]
 pub struct DownloadsStore {
-    pub last_packet: Option<ProgressPacket>,
+    /// The running downloads' last packets, by game id.
+    pub packets: HashMap<String, ProgressPacket>,
     pub seeding_statuses: Vec<hydra_downloads::manager::SeedStatus>,
     pub extraction_progress_by_game_id: HashMap<String, f64>,
     pub speed_history_by_game_id: HashMap<String, VecDeque<f64>>,
@@ -64,15 +65,11 @@ pub struct DownloadsStore {
 
 impl DownloadsStore {
     /// A finished packet (progress 1, not checking files or fetching metadata)
-    /// clears it; others are kept, and a packet with a speed adds to that
-    /// game's last 120 speeds and its peak.
-    pub fn set_last_packet(&mut self, packet: Option<ProgressPacket>) {
-        let Some(packet) = packet else {
-            self.last_packet = None;
-            return;
-        };
+    /// clears its game's; others are kept, and a packet with a speed adds to
+    /// that game's last 120 speeds and its peak.
+    pub fn set_packet(&mut self, packet: ProgressPacket) {
         if packet.progress == 1.0 && !packet.is_checking_files && !packet.is_downloading_metadata {
-            self.last_packet = None;
+            self.clear_packet(&packet.game_id);
             return;
         }
         let speed = packet
@@ -94,7 +91,12 @@ impl DownloadsStore {
                 .or_insert(0.0);
             *peak = peak.max(speed);
         }
-        self.last_packet = Some(packet);
+        self.packets.insert(packet.game_id.clone(), packet);
+    }
+
+    /// The download stopped.
+    pub fn clear_packet(&mut self, game_id: &str) {
+        self.packets.remove(game_id);
     }
 
     pub fn set_seeding_statuses(&mut self, statuses: Vec<hydra_downloads::manager::SeedStatus>) {
@@ -114,7 +116,7 @@ impl DownloadsStore {
 
     /// The page re-renders every second while a packet is live.
     pub fn should_tick(&self) -> bool {
-        self.last_packet.is_some()
+        !self.packets.is_empty()
     }
 }
 
@@ -133,6 +135,7 @@ pub fn layout_on_event(event: &DataEvent) -> bool {
 #[derive(Clone, Debug, Default)]
 pub struct DownloadsPageGames {
     pub active: Option<LibraryGame>,
+    /// The other running downloads.
     pub active_rest: Vec<LibraryGame>,
     pub queued: Vec<LibraryGame>,
     pub paused: Vec<LibraryGame>,
@@ -175,17 +178,9 @@ pub fn downloads_page_games(
             .find(|game| game.id() == id)
             .map(|game| (*game).clone())
     };
-    let active_rest: Vec<LibraryGame> = with_download
-        .iter()
-        .filter(|game| {
-            Some(game.id()) != view.hero_id.as_deref()
-                && game.download().is_some_and(layout::is_active_like)
-        })
-        .map(|game| (*game).clone())
-        .collect();
     DownloadsPageGames {
         active: view.hero_id.as_ref().and_then(by_id),
-        active_rest,
+        active_rest: view.active_ids.iter().filter_map(by_id).collect(),
         queued: view.queue_ids.iter().filter_map(by_id).collect(),
         paused: view.paused_ids.iter().filter_map(by_id).collect(),
         completed: view.completed_ids.iter().filter_map(by_id).collect(),

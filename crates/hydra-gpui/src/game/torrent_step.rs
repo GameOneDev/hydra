@@ -289,7 +289,7 @@ impl GamePage {
             .download
             .settings
             .as_ref()
-            .map_or((false, false), |s| (s.starting, s.has_active_download));
+            .map_or((false, false), |s| (s.starting, s.queues()));
         let t = self.download.torrent.as_mut()?;
         if t.anim.as_ref().is_some_and(|a| a.done(now)) {
             t.anim = None;

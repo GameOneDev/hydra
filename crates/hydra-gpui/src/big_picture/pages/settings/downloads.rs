@@ -17,10 +17,11 @@ use hydra_i18n::Arg;
 use serde_json::Value;
 
 use super::section::{
-    CheckItem, checkbox_list, checkbox_list_with, header_return, settings_section, text,
+    CheckItem, checkbox_list_with, header_return, settings_section, text, update_preference,
 };
 use crate::big_picture::components::button::{Button, Size, Variant};
 use crate::big_picture::components::download_source_card::{DownloadSourceCard, StatusTone};
+use crate::big_picture::components::dropdown_select::{DropdownOption, DropdownSelect};
 use crate::big_picture::components::modal::ModalMotion;
 use crate::big_picture::components::{outline_around_border, toast};
 use crate::big_picture::modals::confirmation::{self, ConfirmationModal};
@@ -32,8 +33,8 @@ const EXTRACT_FILES_BY_DEFAULT: &str = "extract-files-by-default";
 const SHOW_SPEED_IN_MEGABYTES: &str = "show-download-speed-in-megabytes";
 const DELETE_ARCHIVES: &str = "delete-archive-files-after-extraction-by-default";
 const CREATE_START_MENU_SHORTCUT: &str = "create-start-menu-shortcut";
-/// How many torrents download at once (1..=10, default 3). Set to 1 to disable parallel downloads.
-pub const MAX_ACTIVE_TORRENTS: &str = "max-active-torrents";
+const PARALLEL_DOWNLOADS: &str = "parallel-downloads";
+const MAX_PARALLEL: &str = "max-parallel-downloads";
 const BEHAVIOR_REGION_ID: &str = "downloads-behavior-section-region";
 const SOURCES_REGION_ID: &str = "downloads-sources-section-region";
 const ACTIONS_REGION_ID: &str = "downloads-sources-actions-region";
@@ -351,14 +352,18 @@ fn delete_all(cx: &mut App) {
     );
 }
 
-/// The Behavior section's last item: the Start menu shortcut on Windows
-/// and Linux, else Delete archives.
+/// The Behavior section's last item: how many downloads run at once, or
+/// the switch above it while that is off.
 fn last_behavior_id() -> &'static str {
-    if cfg!(any(target_os = "windows", target_os = "linux")) {
-        CREATE_START_MENU_SHORTCUT
+    if parallel_downloads(&crate::app::preferences()) {
+        MAX_PARALLEL
     } else {
-        DELETE_ARCHIVES
+        PARALLEL_DOWNLOADS
     }
+}
+
+fn parallel_downloads(prefs: &Value) -> bool {
+    prefs.get("parallelDownloads").and_then(Value::as_bool) != Some(false)
 }
 
 fn item(id: &str) -> FocusOverrideTarget {
@@ -366,7 +371,7 @@ fn item(id: &str) -> FocusOverrideTarget {
 }
 
 /// The Behavior section.
-fn behavior_section() -> AnyElement {
+fn behavior_section(window: &mut Window) -> AnyElement {
     let prefs = crate::app::preferences();
     let flag =
         |key: &str, default: bool| prefs.get(key).and_then(Value::as_bool).unwrap_or(default);
@@ -412,34 +417,47 @@ fn behavior_section() -> AnyElement {
             true,
         ));
     }
+    let parallel = parallel_downloads(&prefs);
+    items.push(CheckItem {
+        id: PARALLEL_DOWNLOADS,
+        label: crate::app::tr("settings.parallel_downloads"),
+        checked: parallel,
+        disabled: false,
+        key: "parallelDownloads",
+        after: None,
+    });
     let down = FocusOverrideTarget::Region {
         region_id: ACTIONS_REGION_ID.into(),
         entry_direction: Some(FocusDirection::Down),
         initial_focus_id: None,
         prefer_remembered_focus: Some(false),
     };
-    let parallel = prefs
-        .get("parallelDownloads")
-        .and_then(Value::as_bool)
-        .unwrap_or(true);
-    let cap = prefs
-        .get(MAX_ACTIVE_TORRENTS)
-        .and_then(Value::as_f64)
-        .unwrap_or(3.0)
-        .clamp(1.0, 10.0);
-    let detail = if !parallel {
-        "1 at once (parallel downloads disabled)".to_string()
+    let after_switch = if parallel {
+        item(MAX_PARALLEL)
     } else {
-        format!("{cap:.0} at once (default 3; range 1–10)")
+        down.clone()
     };
-    let info: AnyElement = div()
-        .flex()
-        .flex_col()
-        .gap(px(theme::SPACING_UNIT))
-        .child(text("Concurrent torrents"))
-        .child(text(&detail))
-        .text_color(theme::text_secondary())
-        .into_any_element();
+    let max = || {
+        use hydra_downloads::manager::{MAX_PARALLEL_DOWNLOADS, max_parallel_downloads};
+        let options = (1..=MAX_PARALLEL_DOWNLOADS)
+            .map(|n| DropdownOption::new(n.to_string(), n.to_string()))
+            .collect();
+        let value = max_parallel_downloads(Some(&prefs)).to_string();
+        DropdownSelect::new(MAX_PARALLEL, value, options, |value, _, cx| {
+            if let Ok(max) = value.parse::<u64>() {
+                update_preference("maxParallelDownloads", Value::from(max), cx);
+            }
+        })
+        .label(crate::app::tr("settings.max_parallel_downloads"))
+        .disabled(!parallel)
+        .width(320.)
+        .navigation_overrides(
+            FocusOverrides::new()
+                .with(FocusDirection::Up, item(PARALLEL_DOWNLOADS))
+                .with(FocusDirection::Down, down),
+        )
+        .render(window)
+    };
     settings_section(
         "Behavior",
         text("Control how downloads behave by default."),
@@ -447,8 +465,8 @@ fn behavior_section() -> AnyElement {
             BEHAVIOR_REGION_ID,
             items,
             header_return(),
-            down,
-            move |()| Some(info),
+            after_switch,
+            |()| Some(max()),
         )),
     )
 }
@@ -661,7 +679,7 @@ pub fn render(state: &DownloadsState, window: &mut Window) -> AnyElement {
         .flex_col()
         .gap(px(theme::spacing(8.)))
         .w_full()
-        .child(behavior_section())
+        .child(behavior_section(window))
         .child(sources_section(state, window))
         .into_any_element()
 }

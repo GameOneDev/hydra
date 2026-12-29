@@ -61,7 +61,8 @@ pub struct DownloadsPage {
     /// Each row's progress bar width (0.3s ease).
     bars: HashMap<String, Tween>,
     logo_hover: Tween,
-    last_packet_game: Option<String>,
+    /// How many packets came (`Downloads::newest`).
+    packets_seen: u64,
     /// Whether a finished download's folder has an installer: the live answer
     /// per game id, with the folder key (folderName:extracting) it was
     /// checked for.
@@ -237,8 +238,15 @@ impl DownloadsPage {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let observe = downloads::state(cx).map(|state| {
             cx.observe(&state, |page: &mut Self, state, cx| {
-                let packet = state.read(cx).last_packet.clone();
-                page.on_progress(packet.as_ref());
+                let state = state.read(cx);
+                if let Some((game_id, count)) = &state.newest
+                    && *count != page.packets_seen
+                {
+                    page.packets_seen = *count;
+                    if let Some(packet) = state.packet(game_id) {
+                        page.on_progress(packet);
+                    }
+                }
                 cx.notify();
             })
         });
@@ -252,7 +260,7 @@ impl DownloadsPage {
             hero_progress: Tween::new(0.0, 300.0, ease),
             bars: HashMap::new(),
             logo_hover: Tween::new(0.0, 200.0, ease),
-            last_packet_game: None,
+            packets_seen: 0,
             installers: HashMap::new(),
             installer_request: String::new(),
             job_progress: Tween::new(0.0, 300.0, ease),
@@ -362,14 +370,10 @@ impl DownloadsPage {
     }
 
     /// A packet: the speed history and the peak.
-    fn on_progress(&mut self, packet: Option<&Progress>) {
-        let Some(p) = packet else {
-            return;
-        };
+    fn on_progress(&mut self, p: &Progress) {
         if p.is_checking_files || p.is_downloading_metadata {
             return;
         }
-        self.last_packet_game = Some(p.game_id.clone());
         let peak = self.peaks.entry(p.game_id.clone()).or_insert(0.0);
         if p.download_speed > *peak {
             *peak = p.download_speed;
@@ -480,7 +484,6 @@ impl DownloadsPage {
     /// The records, grouped: downloading, queued, completed.
     fn groups(&self, state: &Downloads) -> (Vec<Entry>, Vec<Entry>, Vec<Entry>) {
         let db = app::db();
-        let packet = state.last_packet.as_ref();
         let downloads = layout::all(&db);
         let layout_state = layout::normalized(&db, &downloads);
         let library = app::library();
@@ -501,12 +504,11 @@ impl DownloadsPage {
                 continue;
             }
             let status = layout::status(&download).to_string();
-            let live = packet.is_some_and(|p| p.game_id == id) && status == "active";
             let extracting = state.extraction.as_ref().is_some_and(|(v, _)| *v == id);
             let entry = Entry { id, download, game };
             if status == "removed" {
                 continue;
-            } else if live || extracting || layout::is_active_like(&entry.download) {
+            } else if extracting || layout::is_active_like(&entry.download) {
                 downloading.push(entry);
             } else if layout::is_queued(&entry.download) || layout::is_paused(&entry.download) {
                 queued.push(entry);
@@ -520,6 +522,11 @@ impl DownloadsPage {
                 .and_then(Value::as_f64)
                 .unwrap_or(0.0)
         };
+        // the running ones in the order they started, then the extracting ones
+        downloading.sort_by(|a, b| {
+            let waits = |e: &Entry| layout::status(&e.download) != "active";
+            waits(a).cmp(&waits(b)).then(ts(a).total_cmp(&ts(b)))
+        });
         let index = |list: &[String], id: &str| list.iter().position(|e| e == id);
         queued.sort_by(|a, b| {
             let (qa, qb) = (
@@ -710,10 +717,7 @@ impl DownloadsPage {
         let game = &entry.game;
         let download = &entry.download;
         let is_job = pkg_job.is_some();
-        let live = state
-            .active_packets
-            .get(&entry.id)
-            .or_else(|| state.last_packet.as_ref().filter(|p| p.game_id == entry.id));
+        let live = state.packet(&entry.id);
         let extraction = state.extraction.as_ref().filter(|(v, _)| *v == entry.id);
         let extracting = extraction.is_some();
         let downloading = live.is_some() && !extracting;
@@ -727,14 +731,10 @@ impl DownloadsPage {
         } else {
             0.0
         };
-        let key = state
-            .last_packet
-            .as_ref()
-            .map_or(entry.id.clone(), |p| p.game_id.clone());
-        let history = self.speeds.get(&key).cloned().unwrap_or_default();
+        let history = self.speeds.get(&entry.id).cloned().unwrap_or_default();
         let peak = self
             .peaks
-            .get(&key)
+            .get(&entry.id)
             .copied()
             .filter(|p| *p > 0.0)
             .unwrap_or(speed);
@@ -1327,12 +1327,10 @@ impl DownloadsPage {
             download,
             game,
         };
-        let job_state = Downloads {
-            extraction: Some((id.clone(), job.progress.clamp(0.0, 1.0))),
-            ps4_pkg_job: Some(job.clone()),
-            revision: state.revision,
-            ..Downloads::default()
-        };
+        let mut job_state = Downloads::default();
+        job_state.extraction = Some((id.clone(), job.progress.clamp(0.0, 1.0)));
+        job_state.ps4_pkg_job = Some(job.clone());
+        job_state.revision = state.revision;
         let key = format!("{id}:{}", job.mode.as_str());
         let cancelling = self.cancelled_job.as_deref() == Some(key.as_str());
         std::mem::swap(&mut self.hero_progress, &mut self.job_progress);
@@ -1410,7 +1408,8 @@ impl DownloadsPage {
     ) -> AnyElement {
         let download = &entry.download;
         let game = &entry.game;
-        let live = state.active_packets.get(&entry.id);
+        let active = layout::status(download) == "active";
+        let live = state.packet(&entry.id).filter(|_| active);
         let progress = live
             .map(|p| p.progress)
             .or_else(|| download.get("progress").and_then(Value::as_f64))
@@ -1436,22 +1435,19 @@ impl DownloadsPage {
                 (p * 100.0).round() as i64
             ),
             None => {
-                let base = final_size(download, None);
-                if let Some(p) = live {
-                    let pct = (p.progress * 100.0).clamp(0.0, 100.0);
-                    if p.is_checking_files {
-                        format!("{base} · Checking files · {pct:.2}%")
-                    } else if p.is_downloading_metadata {
-                        format!("{base} · Fetching metadata")
-                    } else {
-                        let speed = format_speed(
-                            p.download_speed,
-                            app::preference("showDownloadSpeedInMegabytes"),
-                        );
-                        format!("{base} · {speed} · {pct:.2}%")
+                let size = final_size(download, None);
+                match live {
+                    Some(p) if p.is_checking_files => {
+                        format!("{size} · {}", tr("downloads.checking_files"))
                     }
-                } else {
-                    base
+                    Some(p) if p.is_downloading_metadata => {
+                        tr("downloads.downloading_metadata").to_string()
+                    }
+                    Some(p) => {
+                        let megabytes = app::preference("showDownloadSpeedInMegabytes");
+                        format!("{size} · {}", format_speed(p.download_speed, megabytes))
+                    }
+                    None => size,
                 }
             }
         };
@@ -1470,8 +1466,8 @@ impl DownloadsPage {
             }
             t.value(now)
         };
-        // resumed here and starting: Pause in place of a second Resume
-        let starting = queued_group && state.resuming.contains_key(&entry.id);
+        // running, or resumed here and starting: Pause in place of a second Resume
+        let starting = active || (queued_group && state.resuming.contains_key(&entry.id));
         let resumable = queued_group
             && !starting
             && (progress != 1.0 || (downloader == Some(Downloader::Epic) && status != "complete"));
@@ -1631,7 +1627,7 @@ impl DownloadsPage {
                             }),
                     ),
             );
-        let progress_col = (queued_group || live.is_some()).then(|| {
+        let progress_col = (queued_group || active).then(|| {
             div()
                 .w(px(200.))
                 .flex_none()
@@ -1889,6 +1885,7 @@ impl DownloadsPage {
         title: SharedString,
         entries: &[Entry],
         queued: bool,
+        first_index: usize,
         state: &Downloads,
         top: f32,
         cx: &mut Context<Self>,
@@ -1896,7 +1893,7 @@ impl DownloadsPage {
         let rows: Vec<AnyElement> = entries
             .iter()
             .enumerate()
-            .map(|(i, e)| self.row(e, queued, state, if queued { i } else { 1000 + i }, cx))
+            .map(|(i, e)| self.row(e, queued, state, first_index + i, cx))
             .collect();
         // div.download-group
         div()
@@ -2007,7 +2004,7 @@ fn show_row_menu(
     let downloading = status == "active"
         || downloads::state(cx).is_some_and(|s| {
             let s = s.read(cx);
-            s.last_packet.as_ref().is_some_and(|p| p.game_id == id) || s.resuming.contains_key(id)
+            s.packet(id).is_some() || s.resuming.contains_key(id)
         });
     let finished =
         progress == 1.0 && (downloader != Some(Downloader::Epic) || status == "complete");
@@ -2214,18 +2211,7 @@ impl Render for DownloadsPage {
         let Some(state_entity) = downloads::state(cx) else {
             return div().into_any_element();
         };
-        let state = {
-            let s = state_entity.read(cx);
-            Downloads {
-                last_packet: s.last_packet.clone(),
-                active_packets: s.active_packets.clone(),
-                extraction: s.extraction.clone(),
-                revision: s.revision,
-                seeding: s.seeding.clone(),
-                ps4_pkg_job: s.ps4_pkg_job.clone(),
-                resuming: s.resuming.clone(),
-            }
-        };
+        let state = state_entity.read(cx).clone();
         let in_megabytes = app::preference("showDownloadSpeedInMegabytes");
         let (downloading, queued, completed) = self.groups(&state);
         self.sync_installers(&completed, cx);
@@ -2305,18 +2291,15 @@ impl Render for DownloadsPage {
             ),
             (job, hero) => job.or(hero),
         };
-        let active_rest: &[Entry] = if downloading.len() > 1 {
-            &downloading[1..]
-        } else {
-            &[]
-        };
+        let active_rest = downloading.get(1..).unwrap_or_default();
         let active_el = (!active_rest.is_empty()).then(|| {
             self.group(
-                "Active downloads".into(),
+                tr("downloads.active_downloads"),
                 active_rest,
                 false,
+                2000,
                 &state,
-                if has_hero { 32. } else { 24. },
+                if has_hero { 48. } else { 24. },
                 cx,
             )
         });
@@ -2325,6 +2308,7 @@ impl Render for DownloadsPage {
                 tr("downloads.queued_downloads"),
                 &queued,
                 true,
+                0,
                 &state,
                 if !active_rest.is_empty() || has_hero {
                     48.
@@ -2344,6 +2328,7 @@ impl Render for DownloadsPage {
                 tr("downloads.downloads_completed"),
                 &completed,
                 false,
+                1000,
                 &state,
                 top,
                 cx,

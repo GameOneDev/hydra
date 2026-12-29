@@ -122,11 +122,14 @@ impl DownloadsPage {
     pub(super) fn rendered_games(&mut self, actual: DownloadsPageGames) -> DownloadsPageGames {
         self.actual = actual;
         // the optimistic layout goes once the real one matches; a hero
-        // promotion once it is the hero
+        // promotion once it runs
         if let Some(optimistic) = &self.optimistic {
             let actual = self.base_layout(&optimistic.source);
             let done = match optimistic.target {
-                Target::Hero => actual.hero.as_deref() == Some(optimistic.source.as_str()),
+                Target::Hero => {
+                    actual.hero.as_deref() == Some(optimistic.source.as_str())
+                        || self.actual.view.active_ids.contains(&optimistic.source)
+                }
                 _ => actual.same_lists(&optimistic.layout),
             };
             if done {
@@ -170,11 +173,16 @@ impl DownloadsPage {
     /// The page's navigation: up / down walk the cards across the sections;
     /// down from the last one is blocked.
     pub(super) fn nav_overrides(&self, focus_id: &str) -> Option<FocusOverrides> {
-        let sections: [Vec<String>; 4] = [
+        let sections: [Vec<String>; 5] = [
             self.shown
                 .active
                 .iter()
                 .map(|_| hero_primary_focus_id())
+                .collect(),
+            self.shown
+                .active_rest
+                .iter()
+                .map(|g| main_focus_id(g.id()))
                 .collect(),
             self.shown
                 .queued
@@ -341,10 +349,6 @@ impl DownloadsPage {
         if crate::services::downloads::requires_pause_confirmation(game.shop(), game.object_id()) {
             self.optimistic = None;
             self.open_pause_warning(game, super::PauseRequest::Move(index));
-            return;
-        }
-        if self.actual.active_rest.iter().any(|g| g.id() == game.id()) {
-            crate::services::downloads::pause(game.shop(), game.object_id(), true);
             return;
         }
         let index = index.unwrap_or(self.actual.paused.len());

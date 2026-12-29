@@ -511,13 +511,8 @@ impl RecompilationPage {
             return;
         }
         let game_id = format!("launchbox:{}", self.object_id());
-        let packet_progress = downloads::state(cx).and_then(|s| {
-            s.read(cx)
-                .last_packet
-                .as_ref()
-                .filter(|p| p.game_id == game_id)
-                .map(|p| p.progress)
-        });
+        let packet_progress =
+            downloads::state(cx).and_then(|s| s.read(cx).packet(&game_id).map(|p| p.progress));
         let record: Option<Value> = app::db().get_in(hydra_db::keys::DOWNLOADS, &game_id);
         // A PKG for this game extracts like a downloaded ROM does.
         let next = match crate::services::ps4_pkg::job(cx)

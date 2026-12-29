@@ -686,6 +686,11 @@ fn exact(id: &str) -> Option<&'static str> {
         "hinted-useNativeWindowDecorations" => "settings_native_frame",
         "launch-in-big-picture" => "settings_start_in_big_picture",
         "check-seedAfterDownloadComplete" => "settings_seeding",
+        "check-parallelDownloads"
+        | "parallel-downloads"
+        | "max-parallel-downloads"
+        | "max-parallel-downloads-less"
+        | "max-parallel-downloads-more" => "settings_parallel_downloads",
         "check-extractFilesByDefault" => "settings_extract",
         "check-deleteArchiveFilesAfterExtractionByDefault" => "settings_delete_archives",
         "check-showDownloadSpeedInMegabytes" => "settings_speed_unit",

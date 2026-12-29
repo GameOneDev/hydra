@@ -164,7 +164,7 @@ impl Manager {
         if !self.network().on_grace_end(n, reconnecting) {
             return;
         }
-        let Some(id) = self.active_download_id() else {
+        let Some(id) = self.transfer_id() else {
             return;
         };
         let Some(download) = layout::get(&self.db, &id) else {

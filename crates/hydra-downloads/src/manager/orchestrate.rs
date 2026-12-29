@@ -409,6 +409,16 @@ impl Manager {
             });
         } else {
             self.queue_download(download, None);
+            if self.has_active_download() {
+                // it may have room next to the running ones
+                let this = self.clone();
+                std::thread::spawn(move || {
+                    let _activation = this.activation.lock().unwrap_or_else(|e| e.into_inner());
+                    if this.has_active_download() {
+                        this.start_next_queued();
+                    }
+                });
+            }
         }
         self.emit(Event::Updated);
     }
@@ -721,8 +731,9 @@ impl Manager {
     ///   (`"queue"` strategy for the queue, `"interruptActive"` for the
     ///   hero), outside the activation lock, as the Resume action does.
     ///   Moving it to the paused list is an ordinary move.
-    /// - `Hero` runs under the activation lock: the other active download is
-    ///   paused and queued, this one starts. If it now waits for its debrid
+    /// - `Hero` runs under the activation lock: this one starts, and when it
+    ///   can't run next to the rest, one of them is paused and queued first.
+    ///   If it now waits for its debrid
     ///   service, the interrupted one starts again (false). A start that
     ///   fails is an error, and the interrupted one stays queued.
     /// - `Queue` / `Paused` put it at `target` (the end when `None`). The
@@ -786,22 +797,21 @@ impl Manager {
 
         let downloads = layout::all(&self.db);
         let state = layout::sync(&self.db, &downloads);
-        let current_active = downloads
-            .iter()
-            .find(|d| layout::is_active_like(d) && layout::id(d) != id)
-            .cloned();
         let view = layout::big_picture_view(&downloads, &state);
-        let is_hero = view.hero_id.as_deref() == Some(id);
+        // the hero, or another download that runs
+        let is_hero = view.hero_id.as_deref() == Some(id)
+            || self.running_ids().iter().any(|running| running == id);
         let queue_ids: Vec<String> = view.queue_ids.into_iter().filter(|e| e != id).collect();
         let paused_ids: Vec<String> = view.paused_ids.into_iter().filter(|e| e != id).collect();
 
         match target_area {
             PlacementTarget::Hero => {
-                if let Some(active) = current_active.clone() {
-                    self.pause_and_requeue(active);
+                let blocker = self.blocker(&download, &downloads);
+                if let Some(blocker) = blocker.clone() {
+                    self.pause_and_requeue(blocker);
                 }
                 if self.activate_download_checked(download)?.is_none() {
-                    self.restore_interrupted(current_active);
+                    self.restore_interrupted(blocker);
                     return Ok(false);
                 }
                 layout::set_queues(&self.db, &layout::all(&self.db), queue_ids, paused_ids);
@@ -813,7 +823,7 @@ impl Manager {
                 // just saved is not kept (the partial file is).
                 if is_hero && layout::is_active_like(&download) {
                     self.pause_runtime(id);
-                    self.emit(Event::Progress(None));
+                    self.emit_progress_ended(id);
                 }
                 layout::put(&self.db, &layout::as_queued(download));
                 let downloads = layout::all(&self.db);
@@ -856,7 +866,7 @@ impl Manager {
         self.invalidate_background_start(&id);
         if layout::is_active_like(&download) {
             self.pause_runtime(&id);
-            self.emit(Event::Progress(None));
+            self.emit_progress_ended(&id);
         }
         let mut saved = layout::get(&self.db, &id).unwrap_or(download);
         saved.insert("debridAutoResume".into(), json!(false));
@@ -892,12 +902,11 @@ impl Manager {
             .into_iter()
             .filter(|d| layout::id(d) != id)
             .collect();
-        if self.has_active_transfer(&downloads) {
-            return;
-        }
         let state = layout::normalize(&downloads, &layout::record(&self.db));
-        let Some(next) = layout::next_queued(&downloads, &state) else {
-            self.release_disk_hold();
+        let Some(next) = self.next_with_room(&downloads, &state) else {
+            if layout::next_queued(&downloads, &state).is_none() {
+                self.release_disk_hold();
+            }
             self.emit(Event::Updated);
             return;
         };

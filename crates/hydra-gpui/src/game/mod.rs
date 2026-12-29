@@ -699,7 +699,7 @@ impl GamePage {
             cx.observe(&downloads, move |page: &mut GamePage, downloads, cx| {
                 let d = downloads.read(cx);
                 let id = format!("{}:{}", page.route.shop, page.route.object_id);
-                let ours = d.last_packet.as_ref().is_some_and(|p| p.game_id == id)
+                let ours = d.packet(&id).is_some()
                     || d.extraction.as_ref().is_some_and(|(e, _)| *e == id)
                     // a PS4 PKG job writing this game (Play waits)
                     || d.ps4_pkg_job.as_ref().is_some_and(|j| j.game_id() == id);

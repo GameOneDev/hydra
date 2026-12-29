@@ -104,10 +104,16 @@ pub struct Settings {
     pub extract: bool,
     pub delete_archives: bool,
     pub starting: bool,
-    pub has_active_download: bool,
     pub anim: ModalAnim,
     /// The `downloader:magnet` key of an option served as one archive.
     pub single_archive_key: Option<String>,
+}
+
+impl Settings {
+    /// The download waits in the queue instead of starting at once.
+    pub fn queues(&self) -> bool {
+        self.selected.is_some_and(downloads::would_queue)
+    }
 }
 
 #[derive(Default)]
@@ -438,7 +444,6 @@ impl GamePage {
             extract: flag("extractFilesByDefault"),
             delete_archives: flag("deleteArchiveFilesAfterExtractionByDefault"),
             starting: false,
-            has_active_download: downloads::has_active_download(cx),
             anim: ModalAnim::opening(),
             single_archive_key: None,
         });
@@ -602,7 +607,7 @@ impl GamePage {
             selected_files_size,
         };
         s.starting = true;
-        let add_to_queue = s.has_active_download;
+        let add_to_queue = downloads::would_queue(downloader);
         crate::services::download_indicator::begin(cx);
         let weak = cx.entity().downgrade();
         let done = move |result: Result<(), String>, cx: &mut gpui::App| {
@@ -1556,7 +1561,7 @@ impl GamePage {
             s.extract,
             s.delete_archives,
             s.starting,
-            s.has_active_download,
+            s.queues(),
             s.path.clone(),
         );
         let body = div()

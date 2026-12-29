@@ -196,7 +196,6 @@ pub struct DownloadGameModal {
     downloader: Option<Downloader>,
     tabs_interacted: bool,
     submitting: bool,
-    has_active_download: bool,
     /// Closing unmounts it at once, with no exit (the library page).
     unmount_on_close: bool,
     /// The opener's focus item, focused again after closing.
@@ -268,7 +267,6 @@ impl DownloadGameModal {
             downloader: None,
             tabs_interacted: false,
             submitting: false,
-            has_active_download: false,
             unmount_on_close: false,
             restore_focus: None,
             pending_restore: None,
@@ -301,7 +299,6 @@ impl DownloadGameModal {
         self.motion.set_visible(true, Instant::now());
         self.load_options(cx);
         self.prepare_directories(cx);
-        self.refresh_active_download(cx);
         cx.notify();
     }
 
@@ -417,17 +414,6 @@ impl DownloadGameModal {
                 })
             },
         );
-    }
-
-    /// Whether a download is active (and again on downloads updates: the
-    /// options step reads it before submitting too).
-    fn refresh_active_download(&mut self, cx: &mut Context<BigPicture>) {
-        self.has_active_download = crate::services::downloads::has_active_download(cx)
-            || crate::big_picture::library::with_store(|store| {
-                hydra_bp_data::library::read_active_library_download(|_| {
-                    store.download_library().to_vec()
-                })
-            });
     }
 
     /// Starts the change to the `next` step (none while one runs).

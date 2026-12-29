@@ -20,14 +20,16 @@ use crate::{shell, ui_thread};
 
 static MANAGER: OnceLock<Arc<Manager>> = OnceLock::new();
 
-/// What views read: the live packet, the extraction in progress, and a
+/// What views read: the live packets, the extraction in progress, and a
 /// revision that moves whenever the downloads list changed.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Downloads {
-    /// The last progress packet.
-    pub last_packet: Option<Progress>,
-    /// Live progress packet for every active download (supports concurrent torrents).
-    pub active_packets: HashMap<String, Progress>,
+    /// The running downloads' last packets, by game id.
+    packets: HashMap<String, Progress>,
+    /// The download [`Downloads::main_packet`] shows.
+    main: Option<String>,
+    /// The game of the newest packet, and how many packets came.
+    pub newest: Option<(String, u64)>,
     /// The extraction in progress: (the game's visible id, progress)
     pub extraction: Option<(String, f64)>,
     pub revision: u64,
@@ -41,6 +43,54 @@ pub struct Downloads {
     /// first progress, seconds later (a torrent's metadata: up to a minute).
     /// The value: the manager answered.
     pub resuming: HashMap<String, bool>,
+}
+
+impl Downloads {
+    /// The game's live progress while it downloads.
+    pub fn packet(&self, game_id: &str) -> Option<&Progress> {
+        self.packets.get(game_id)
+    }
+
+    /// The live progress for the places that show one download (the sidebar's
+    /// icon, the taskbar): the same download until it ends.
+    pub fn main_packet(&self) -> Option<&Progress> {
+        self.packets.get(self.main.as_ref()?)
+    }
+
+    pub fn is_downloading(&self) -> bool {
+        !self.packets.is_empty()
+    }
+
+    /// The running downloads' packets.
+    pub fn packets(&self) -> impl Iterator<Item = &Progress> {
+        self.packets.values()
+    }
+
+    fn set_packet(&mut self, packet: Progress) {
+        self.resuming.remove(&packet.game_id);
+        self.main.get_or_insert_with(|| packet.game_id.clone());
+        let count = self.newest.take().map_or(0, |(_, count)| count);
+        self.newest = Some((packet.game_id.clone(), count + 1));
+        self.packets.insert(packet.game_id.clone(), packet);
+    }
+
+    fn clear_packet(&mut self, game_id: &str) {
+        self.packets.remove(game_id);
+        if self.main.as_deref() == Some(game_id) {
+            // the one that started first
+            self.main = self
+                .packets
+                .values()
+                .min_by(|a, b| {
+                    let started = |p: &Progress| {
+                        let timestamp = p.download.get("timestamp").and_then(Value::as_f64);
+                        timestamp.unwrap_or(0.0)
+                    };
+                    started(a).total_cmp(&started(b))
+                })
+                .map(|p| p.game_id.clone());
+        }
+    }
 }
 
 struct DownloadsGlobal(Entity<Downloads>);
@@ -283,26 +333,27 @@ fn cancel_counted(manager: &Arc<Manager>, shop: &str, object_id: &str) {
     manager.cancel_by_id(shop, object_id);
 }
 
+/// The taskbar button shows the main download.
+fn show_taskbar_progress(cx: &mut App) {
+    let progress = state(cx).and_then(|s| s.read(cx).main_packet().map(|p| p.progress));
+    super::taskbar_badge::set_progress(progress, cx);
+}
+
 fn on_event(event: Event, cx: &mut App) {
     match event {
         Event::Failed { game_id, error } => {
             track(&game_id, DownloadStage::Failed, Some(failure_code(&error)))
         }
         Event::Progress(packet) => {
-            // the taskbar button shows the active download
-            super::taskbar_badge::set_progress(packet.as_ref().map(|p| p.progress), cx);
             // Big Picture's downloads hear every packet
-            crate::big_picture::on_download_progress(packet.as_ref());
-            update(cx, |d, _| {
-                if let Some(packet) = &packet {
-                    d.resuming.remove(&packet.game_id);
-                    d.active_packets
-                        .insert(packet.game_id.clone(), packet.clone());
-                } else {
-                    d.active_packets.clear();
-                }
-                d.last_packet = packet;
-            })
+            crate::big_picture::on_download_progress(&packet);
+            update(cx, |d, _| d.set_packet(packet));
+            show_taskbar_progress(cx);
+        }
+        Event::ProgressEnded(game_id) => {
+            crate::big_picture::on_download_ended(&game_id);
+            update(cx, |d, _| d.clear_packet(&game_id));
+            show_taskbar_progress(cx);
         }
         Event::Updated => {
             update(cx, |d, _| d.revision += 1);
@@ -744,13 +795,15 @@ pub fn resume_seed(shop: &str, object_id: &str) {
     );
 }
 
-/// Stops the active download (sign-out).
+/// Stops the running downloads (sign-out).
 pub fn stop_active() {
     run("download-stop", |m| m.stop_active(), |_, _| {});
 }
 
-pub fn has_active_download(cx: &App) -> bool {
-    state(cx).is_some_and(|s| s.read(cx).last_packet.is_some())
+/// Whether a new download goes to the queue: it can't run next to what runs
+/// now.
+pub fn would_queue(downloader: Downloader) -> bool {
+    manager().is_some_and(|m| m.would_queue(downloader))
 }
 
 /// Something a restart would cut short: a download (or one resuming), an
@@ -758,7 +811,7 @@ pub fn has_active_download(cx: &App) -> bool {
 pub fn busy(cx: &App) -> bool {
     state(cx).is_some_and(|s| {
         let s = s.read(cx);
-        s.last_packet.is_some()
+        s.is_downloading()
             || s.extraction.is_some()
             || s.ps4_pkg_job.is_some()
             || !s.resuming.is_empty()

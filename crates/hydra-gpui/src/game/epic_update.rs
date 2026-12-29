@@ -213,7 +213,7 @@ impl GamePage {
     /// Starts the update (`resume`: the installed build when no update is
     /// known).
     fn start_epic_update(&mut self, resume: bool, cx: &mut Context<Self>) {
-        let add_to_queue_only = downloads::has_active_download(cx);
+        let add_to_queue_only = downloads::would_queue(hydra_core::repacks::Downloader::Epic);
         let state = &mut self.download.epic_update;
         let Some((object_id, artifact, platform)) = state.key.clone() else {
             return;

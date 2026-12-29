@@ -5,7 +5,7 @@ mod validation;
 
 use ffi::{Handle, Params, Result, Resume, Session};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc;
@@ -164,6 +164,7 @@ struct Pooled {
     next_swarm_check: Option<Instant>,
 }
 /// Where the engine listens and what it keeps between runs.
+#[derive(Default)]
 pub struct Options {
     /// The port to listen on; the session takes another one when this one is refused.
     pub port: u16,
@@ -172,19 +173,6 @@ pub struct Options {
     pub state_dir: Option<PathBuf>,
     /// More `name=value` lines of libtorrent settings (the speed benchmark)
     pub settings: String,
-    /// How many torrents download at once (the rest queue in libtorrent).
-    pub max_active_torrents: usize,
-}
-
-impl Default for Options {
-    fn default() -> Self {
-        Self {
-            port: 0,
-            state_dir: None,
-            settings: String::new(),
-            max_active_torrents: 3,
-        }
-    }
 }
 struct Engine {
     downloads: BTreeMap<String, Download>,
@@ -196,6 +184,8 @@ struct Engine {
     waiting: VecDeque<Waiting>,
     cache: HashMap<String, Cached>,
     pool: Vec<Pooled>,
+    /// The games whose torrents download now.
+    active: BTreeSet<String>,
     fallback_trackers: Vec<String>,
     port: u16,
     /// The network interface the user chose (null: none)
@@ -205,9 +195,6 @@ struct Engine {
     next_network_check: Instant,
     dht_started: bool,
     limit: i32,
-    /// The torrents currently downloading (bounded by `max_active_torrents`).
-    active: Vec<String>,
-    max_active_torrents: usize,
     // Drop last, after every handle. Its destructor can wait for disk/network IO.
     session: Session,
 }
@@ -238,8 +225,7 @@ impl Engine {
             next_network_check: Instant::now() + NETWORK_CHECK_INTERVAL,
             dht_started: false,
             limit: 0,
-            active: Vec::new(),
-            max_active_torrents: options.max_active_torrents.max(1),
+            active: BTreeSet::new(),
             downloads: BTreeMap::new(),
             jobs: vec![],
             waiting: VecDeque::new(),
@@ -279,7 +265,7 @@ impl Engine {
         };
         let mut records = vec![];
         for (game, download) in &mut self.downloads {
-            // only the running download: a new record would hide a change
+            // only the running downloads: a new record would hide a change
             // someone else made to the files of the others
             if self.active.contains(game) && !is_complete(&download.handle) {
                 download.saved.bytes = -1;
@@ -655,18 +641,13 @@ impl Engine {
     }
     fn dispatch(&mut self, request: Request) {
         let result = match request.method.as_str() {
-            "status" => {
-                // `game_id` (optional): that torrent's status; otherwise the first
-                // active one (the single-active behaviour before concurrency).
-                let requested = request.params["game_id"].as_str();
-                let id: Option<String> = match requested {
-                    Some(id) => Some(id.to_string()),
-                    None => self.active.first().cloned(),
-                };
-                id.and_then(|id| self.downloads.get(&id))
-                    .and_then(|d| Self::status(d).ok())
-                    .unwrap_or(Value::Null)
-            }
+            // of one running download
+            "status" => request.params["game_id"]
+                .as_str()
+                .filter(|id| self.active.contains(*id))
+                .and_then(|id| self.downloads.get(id))
+                .and_then(|d| Self::status(d).ok())
+                .unwrap_or(Value::Null),
             "seed_status" => Value::Array(
                 self.downloads
                     .iter()
@@ -817,8 +798,8 @@ impl Engine {
                     if action != "pause" {
                         self.release(&game);
                     }
-                    if action != "pause_seeding" && self.active.iter().any(|g| g == &game) {
-                        self.active.retain(|g| g != &game);
+                    if action != "pause_seeding" {
+                        self.active.remove(&game);
                     }
                 }
                 "set_download_limit" => {
@@ -832,52 +813,12 @@ impl Engine {
                     self.interface = request.params["interface"].clone();
                     self.listen();
                 }
-                "set_torrent_limits" => {
-                    // Per-torrent rate limits; 0 falls back to the session limit.
-                    let download = self.downloads.get_mut(&game).ok_or("unknown_download")?;
-                    let max_download = validation::integer(&request.params["max_download_speed"])
-                        .unwrap_or(0)
-                        .clamp(0, i32::MAX as i64) as i32;
-                    let max_upload = validation::integer(&request.params["max_upload_speed"])
-                        .unwrap_or(0)
-                        .clamp(0, i32::MAX as i64) as i32;
-                    let max_connections = validation::integer(&request.params["max_connections"])
-                        .unwrap_or(0)
-                        .clamp(0, i32::MAX as i64) as i32;
-                    download
-                        .handle
-                        .limits(max_download, max_upload, max_connections)?;
-                }
-                "set_max_active_torrents" => {
-                    self.max_active_torrents =
-                        validation::integer(&request.params["max_active_torrents"])
-                            .unwrap_or(0)
-                            .clamp(1, 1000) as usize;
-                }
                 _ => return Err("invalid_action".into()),
             }
             Ok(())
         })();
         let _ = request.reply.send(result.map(|_| Value::Null));
     }
-    /// Marks `game` as downloading, unless the engine is at its cap. A torrent
-    /// that can't be active yet is left to libtorrent's queue and becomes active
-    /// when the manager asks; for the manager this means the caller should wait.
-    fn activate(&mut self, game: &str) -> bool {
-        if self.active.iter().any(|g| g == game) {
-            return true;
-        }
-        if self.active.len() >= self.max_active_torrents {
-            return false;
-        }
-        self.active.push(game.to_string());
-        true
-    }
-
-    fn deactivate(&mut self, game: &str) {
-        self.active.retain(|g| g != game);
-    }
-
     fn start(&mut self, request: Request, game: String, seed: bool) {
         let result = (|| -> Result<Option<Job>> {
             let magnet = request.params["url"].as_str().ok_or("invalid_url")?;
@@ -910,7 +851,7 @@ impl Engine {
                         }
                     }
                     if !seed {
-                        self.activate(&game);
+                        self.active.insert(game.clone());
                     }
                     return Ok(None);
                 }
@@ -972,7 +913,7 @@ impl Engine {
                 }))
             } else {
                 if !seed {
-                    self.activate(&game);
+                    self.active.insert(game.clone());
                 }
                 Ok(None)
             }
@@ -1059,7 +1000,7 @@ impl Engine {
                 }
                 job.handle.resume()?;
                 if *activate {
-                    self.activate(game);
+                    self.active.insert(game.clone());
                 }
                 Ok(Some(Value::Null))
             }

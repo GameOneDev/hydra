@@ -10,6 +10,7 @@ pub fn pref_bool(p: &Map<String, Value>, key: &str) -> bool {
         "extractFilesByDefault"
             | "deleteArchiveFilesAfterExtractionByDefault"
             | "createStartMenuShortcut"
+            | "parallelDownloads"
             | "friendStartGameNotificationsEnabled"
             | "chatMessageNotificationsEnabled"
             | "leaderboardSlamEnabled"

@@ -2,7 +2,7 @@
 //! list (42px rows, overscan 5) with lazily loaded 20px icons.
 
 use std::cell::Cell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -126,31 +126,36 @@ pub struct Sidebar {
     menu_focus: [gpui::FocusHandle; MENU_ITEMS],
     /// The items the open dropdown shows (Need help is for subscribers).
     menu_len: usize,
-    /// The live download: its game id and formatted progress.
-    live: Option<(String, String)>,
+    /// The live downloads: their formatted progress by game id.
+    live: HashMap<String, String>,
     _subs: Vec<Subscription>,
 }
 
-/// The live download's game and formatted progress, from the downloads
+/// The live downloads' formatted progress by game id, from the downloads
 /// entity.
-fn live_download(cx: &App) -> Option<(String, String)> {
+fn live_downloads(cx: &App) -> HashMap<String, String> {
     // HYDRA_DEV_SIDEBAR_DOWNLOAD=<game id>=<progress 0..1>: a live download
     // for that row without downloading
     if let Ok(dev) = std::env::var("HYDRA_DEV_SIDEBAR_DOWNLOAD")
         && let Some((id, progress)) = dev.rsplit_once('=')
         && let Ok(progress) = progress.parse::<f64>()
     {
-        return Some((
+        return HashMap::from([(
             id.to_string(),
             crate::pages::downloads::format_progress(progress, 2),
-        ));
+        )]);
     }
-    let state = crate::services::downloads::state(cx)?;
-    let packet = state.read(cx).last_packet.as_ref()?;
-    Some((
-        packet.game_id.clone(),
-        crate::pages::downloads::format_progress(packet.progress, 2),
-    ))
+    let Some(state) = crate::services::downloads::state(cx) else {
+        return HashMap::new();
+    };
+    state
+        .read(cx)
+        .packets()
+        .map(|p| {
+            let progress = crate::pages::downloads::format_progress(p.progress, 2);
+            (p.game_id.clone(), progress)
+        })
+        .collect()
 }
 
 impl Sidebar {
@@ -199,7 +204,7 @@ impl Sidebar {
         // the downloading row's title follows the progress packets
         if let Some(downloads) = crate::services::downloads::state(cx) {
             subs.push(cx.observe(&downloads, |this: &mut Self, _, cx| {
-                let live = live_download(cx);
+                let live = live_downloads(cx);
                 if live != this.live {
                     this.live = live;
                     cx.notify();
@@ -284,7 +289,7 @@ impl Sidebar {
             profile_focus: cx.focus_handle().tab_stop(true),
             menu_focus: std::array::from_fn(|_| cx.focus_handle()),
             menu_len: MENU_ITEMS - 1,
-            live: live_download(cx),
+            live: live_downloads(cx),
             _subs: subs,
         }
     }
@@ -380,18 +385,17 @@ impl Sidebar {
         let id = row.id.clone();
         let title = row.title.clone();
         // the title: the live download's progress, else the download state
-        let shown_title: SharedString = match (&self.live, row.download_state) {
-            (Some((game_id, percentage)), _) if game_id.as_str() == row.id.as_ref() => {
-                crate::app::tr_with(
-                    "sidebar.downloading",
-                    &[
-                        ("title", row.title.as_ref().into()),
-                        ("percentage", percentage.as_str().into()),
-                    ],
-                )
-            }
-            (_, Some(key)) => crate::app::tr_with(key, &[("title", row.title.as_ref().into())]),
-            _ => row.title.clone(),
+        let live = self.live.get(row.id.as_ref());
+        let shown_title: SharedString = match (live, row.download_state) {
+            (Some(percentage), _) => crate::app::tr_with(
+                "sidebar.downloading",
+                &[
+                    ("title", row.title.as_ref().into()),
+                    ("percentage", percentage.as_str().into()),
+                ],
+            ),
+            (None, Some(key)) => crate::app::tr_with(key, &[("title", row.title.as_ref().into())]),
+            (None, None) => row.title.clone(),
         };
         let route = (row.shop.clone(), row.object_id.clone());
         let group: SharedString = format!("sidebar-row-{}", row.id).into();

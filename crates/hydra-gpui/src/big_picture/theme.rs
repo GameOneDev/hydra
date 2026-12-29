@@ -223,10 +223,6 @@ pub fn error_hover() -> Rgba {
 
 /// `--spacing-unit` (0.25rem)
 pub const SPACING_UNIT: f32 = 4.0;
-/// The body text size (14px), shared with [`crate::theme::BODY_SIZE`].
-// pub const FONT_BODY: f32 = crate::theme::BODY_SIZE;
-// /// `--radius-sm` (4px): small controls and chips.
-// pub const RADIUS_SM: f32 = 4.0;
 /// `calc(var(--spacing-unit) * n)`
 pub const fn spacing(n: f32) -> f32 {
     SPACING_UNIT * n

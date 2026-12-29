@@ -975,6 +975,100 @@ impl SettingsPage {
         .into_any_element()
     }
 
+    /// The switch for downloads that run next to each other, and how many.
+    fn parallel_downloads(&self, p: &Map<String, Value>, cx: &mut Context<Self>) -> AnyElement {
+        use hydra_downloads::manager::{MAX_PARALLEL_DOWNLOADS, max_parallel_downloads};
+        let enabled = pref_bool(p, "parallelDownloads");
+        let max = max_parallel_downloads(Some(&Value::Object(p.clone())));
+        let switch = self.check(
+            "parallelDownloads",
+            tr("settings.parallel_downloads"),
+            enabled,
+            true,
+            cx,
+        );
+        let step = |id: &'static str, sign: &'static str, next: usize| {
+            let works = enabled && next != max;
+            div()
+                .id(id)
+                .size(px(28.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(4.))
+                .border_1()
+                .border_color(theme::border())
+                .text_color(hex(theme::BODY))
+                .child(sign)
+                .when(!works, |d| d.opacity(theme::DISABLED_OPACITY))
+                .when(works, |d| {
+                    d.map(crate::components::focus::keyboard_button)
+                        .cursor_pointer()
+                        .hover(|s| s.bg(white(0.05)))
+                        .on_click(cx.listener(move |page: &mut SettingsPage, _, _, cx| {
+                            page.set_pref("maxParallelDownloads", json!(next), cx)
+                        }))
+                })
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(switch)
+            .child(
+                div()
+                    .pl(px(28.))
+                    .flex()
+                    .items_center()
+                    .gap(px(16.))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .when(!enabled, |d| d.opacity(theme::DISABLED_OPACITY))
+                            .child(
+                                div()
+                                    .text_color(hex(theme::BODY))
+                                    .child(tr("settings.max_parallel_downloads")),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(theme::SMALL_SIZE))
+                                    .text_color(hex(theme::MUTED))
+                                    .child(tr("settings.max_parallel_downloads_hint")),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(step(
+                                "max-parallel-downloads-less",
+                                "\u{2212}",
+                                max.saturating_sub(1).max(1),
+                            ))
+                            .child(
+                                div()
+                                    .w(px(24.))
+                                    .flex()
+                                    .justify_center()
+                                    .text_color(hex(theme::BODY))
+                                    .when(!enabled, |d| d.opacity(theme::DISABLED_OPACITY))
+                                    .child(max.to_string()),
+                            )
+                            .child(step(
+                                "max-parallel-downloads-more",
+                                "+",
+                                (max + 1).min(MAX_PARALLEL_DOWNLOADS),
+                            )),
+                    ),
+            )
+            .into_any_element()
+    }
+
     /// A checkbox with the label and a .6 hint under it.
     fn hinted(
         &self,
@@ -1385,101 +1479,7 @@ impl SettingsPage {
                         true,
                         cx,
                     ))
-                    .child({
-                        let parallel = p
-                            .get("parallelDownloads")
-                            .and_then(Value::as_bool)
-                            .unwrap_or(true);
-                        let cap = p
-                            .get("max-active-torrents")
-                            .and_then(Value::as_u64)
-                            .unwrap_or(3)
-                            .clamp(1, 10) as usize;
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(8.))
-                            .child(self.check(
-                                "parallelDownloads",
-                                "Enable parallel downloads".into(),
-                                parallel,
-                                true,
-                                cx,
-                            ))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .pl(px(24.))
-                                    .opacity(if parallel { 1.0 } else { 0.5 })
-                                    .child(
-                                        div()
-                                            .text_size(px(13.))
-                                            .text_color(hex(theme::MUTED))
-                                            .child("Max concurrent torrents"),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .gap(px(8.))
-                                            .child(
-                                                div()
-                                                    .id("max-active-torrents-dec")
-                                                    .px(px(12.))
-                                                    .py(px(4.))
-                                                    .rounded(px(4.))
-                                                    .border_1()
-                                                    .border_color(theme::border())
-                                                    .text_color(hex(theme::BODY))
-                                                    .when(parallel && cap > 1, |d| {
-                                                        d.cursor_pointer().on_click(cx.listener(
-                                                            move |page: &mut SettingsPage, _, _, cx| {
-                                                                page.set_pref(
-                                                                    "max-active-torrents",
-                                                                    Value::from(cap.saturating_sub(1).max(1) as u64),
-                                                                    cx,
-                                                                );
-                                                            },
-                                                        ))
-                                                    })
-                                                    .child("-"),
-                                            )
-                                            .child(
-                                                div()
-                                                    .min_w(px(28.0))
-                                                    .flex()
-                                                    .justify_center()
-                                                    .text_size(px(13.))
-                                                    .text_color(hex(theme::BODY))
-                                                    .child(cap.to_string()),
-                                            )
-                                            .child(
-                                                div()
-                                                    .id("max-active-torrents-inc")
-                                                    .px(px(12.))
-                                                    .py(px(4.))
-                                                    .rounded(px(4.))
-                                                    .border_1()
-                                                    .border_color(theme::border())
-                                                    .text_color(hex(theme::BODY))
-                                                    .when(parallel && cap < 10, |d| {
-                                                        d.cursor_pointer().on_click(cx.listener(
-                                                            move |page: &mut SettingsPage, _, _, cx| {
-                                                                page.set_pref(
-                                                                    "max-active-torrents",
-                                                                    Value::from((cap + 1).min(10) as u64),
-                                                                    cx,
-                                                                );
-                                                            },
-                                                        ))
-                                                    })
-                                                    .child("+"),
-                                            ),
-                                    ),
-                            )
-                    })
+                    .child(self.parallel_downloads(&p, cx))
                     .child(self.check(
                         "extractFilesByDefault",
                         tr("settings.extract_files_by_default"),

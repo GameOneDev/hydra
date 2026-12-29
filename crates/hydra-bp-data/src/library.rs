@@ -77,20 +77,6 @@ impl LibraryStore {
     }
 }
 
-/// Whether a download (of any game, concealed included) is running or
-/// extracting, so a new one is queued instead of started. Reads the
-/// library with the concealed games.
-pub fn read_active_library_download(get_library: impl FnOnce(bool) -> Vec<LibraryGame>) -> bool {
-    get_library(true).iter().any(|game| {
-        game.download().is_some_and(|download| {
-            matches!(
-                download.get("status").and_then(serde_json::Value::as_str),
-                Some("active" | "extracting")
-            ) || crate::truthy(download.get("extracting"))
-        })
-    })
-}
-
 /// The group that owns that identity, else the only group whose catalogue
 /// game it is.
 pub fn find_library_game_presentation(
