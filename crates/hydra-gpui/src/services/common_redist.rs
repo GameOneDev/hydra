@@ -1,9 +1,11 @@
 //! The common redistributables, Windows only: their installers are
 //! downloaded into `<userData>/CommonRedist` at startup, and before a game
 //! launches the preflight checks that the runtimes are on the system,
-//! installing them with `install.bat` when they aren't (once it passes, the
-//! `commonRedistPassed` flag skips it). The launch goes on whatever the
-//! preflight answers.
+//! installing the missing ones with `install.bat` (once it passes, the
+//! `commonRedistPassed` flag skips it). Each runtime is tried once
+//! (`commonRedistAttempted`): one that can't be installed doesn't hold up
+//! every launch, and the settings' Install button tries them all again. The
+//! launch goes on whatever the preflight answers.
 //!
 //! `HYDRA_COMMON_REDIST_DRY_RUN=1` (and every test run, through
 //! `HYDRA_LIBRARY_SYNC_DRY_RUN`) skips the downloads and never runs
@@ -15,12 +17,11 @@ use std::time::{Duration, Instant};
 
 use hydra_db::{Db, keys};
 
-/// The installer files.
-pub const REDISTRIBUTABLES: [&str; 6] = [
+/// The installer files (`install.bat` is the app's own, see [`SCRIPT`]).
+const REDISTRIBUTABLES: [&str; 5] = [
     "dotNetFx40_Full_setup.exe",
     "directx_Jun2010_redist.exe",
     "oalinst.exe",
-    "install.bat",
     "xnafx40_redist.msi",
     "VisualCppRedist_AIO_x86_x64.exe",
 ];
@@ -29,6 +30,10 @@ const DOWNLOAD_BASE: &str =
 /// How long install.bat gets.
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 const INSTALL_COMPLETE: &str = "Installation complete";
+/// Written to the installers' folder before each run.
+const SCRIPT: &str = include_str!("../../resources/common-redist-install.bat");
+/// What install.bat can install, by the names it takes.
+pub const COMPONENTS: [&str; 5] = ["dotnet", "directx", "openal", "vcredist", "xna"];
 
 fn flag(name: &str) -> bool {
     std::env::var_os(name).is_some_and(|v| !v.is_empty() && v != "0")
@@ -45,17 +50,7 @@ pub fn directory() -> Option<PathBuf> {
 
 /// Every installer file is there.
 pub fn can_install(dir: &Path) -> bool {
-    let missing: Vec<&str> = REDISTRIBUTABLES
-        .iter()
-        .copied()
-        .filter(|f| !dir.join(f).exists())
-        .collect();
-    if missing.is_empty() {
-        log::info!("All redistributable installer files present");
-        return true;
-    }
-    log::info!("Missing redistributable installer files: {missing:?}");
-    false
+    REDISTRIBUTABLES.iter().all(|f| dir.join(f).exists())
 }
 
 fn system_root() -> PathBuf {
@@ -65,26 +60,26 @@ fn system_root() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(r"C:\Windows"))
 }
 
-/// The runtimes missing from the system.
-pub fn missing_system_redistributables(system_root: &Path) -> Vec<&'static str> {
+/// The runtimes missing from the system (of [`COMPONENTS`]).
+fn missing_system_redistributables(system_root: &Path) -> Vec<&'static str> {
     let system32 = system_root.join("System32");
     let net = system_root.join("Microsoft.NET");
     let checks: [(&str, bool); 5] = [
         (
-            "Visual C++ Runtime",
+            "vcredist",
             system32.join("vcruntime140.dll").exists() && system32.join("msvcp140.dll").exists(),
         ),
-        ("DirectX June 2010", system32.join("d3dx9_43.dll").exists()),
-        ("OpenAL", system32.join("OpenAL32.dll").exists()),
+        ("directx", system32.join("d3dx9_43.dll").exists()),
+        ("openal", system32.join("OpenAL32.dll").exists()),
         (
-            ".NET Framework 4.0",
+            "dotnet",
             net.join("Framework")
                 .join("v4.0.30319")
                 .join("clr.dll")
                 .exists(),
         ),
         (
-            "XNA Framework 4.0",
+            "xna",
             net.join("assembly")
                 .join("GAC_32")
                 .join("Microsoft.Xna.Framework")
@@ -109,9 +104,17 @@ pub fn missing_system_redistributables(system_root: &Path) -> Vec<&'static str> 
     missing
 }
 
-/// Downloads every installer that isn't there (install.bat always, it
-/// changes with the set).
-pub fn download(dir: &Path) -> Result<(), String> {
+/// The missing runtimes no install ran for yet.
+fn to_install(missing: &[&'static str], attempted: &[String]) -> Vec<&'static str> {
+    missing
+        .iter()
+        .copied()
+        .filter(|name| !attempted.iter().any(|a| a == name))
+        .collect()
+}
+
+/// Downloads every installer that isn't there.
+fn download(dir: &Path) -> Result<(), String> {
     log::info!(
         "Starting download of redistributables to: {}",
         dir.display()
@@ -128,7 +131,7 @@ pub fn download(dir: &Path) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     for redist in REDISTRIBUTABLES {
         let path = dir.join(redist);
-        if path.exists() && redist != "install.bat" {
+        if path.exists() {
             log::info!("Skipping {redist} - already exists");
             continue;
         }
@@ -162,23 +165,40 @@ pub fn download_at_startup() {
         .ok();
 }
 
-/// Run install.bat hidden and follow its log until "Installation complete"
-/// (true) or the 5 minute timeout.
-fn install(dir: &Path) -> bool {
+/// Batch files need CRLF line ends (the repository keeps LF).
+fn script() -> String {
+    SCRIPT.replace("\r\n", "\n").replace('\n', "\r\n")
+}
+
+/// The log's last complete line.
+fn last_line(log: &str) -> &str {
+    log.split('\n').rev().nth(1).unwrap_or_default().trim()
+}
+
+/// Run install.bat hidden for `components` and follow its log until
+/// "Installation complete" (true), its end or the 5 minute timeout. Once it
+/// started, the components are saved as attempted.
+pub fn install(db: &Db, dir: &Path, components: &[&str], on_line: impl Fn(&str)) -> bool {
     if hydra_core::test_mode::block("common redistributables install") {
-        let _ = dir;
         return false;
     }
     if dry_run() {
         eprintln!("[common-redist] dry run: install.bat not run");
         return false;
     }
-    let log = std::env::temp_dir().join("common_redist_install.log");
-    if !log.exists() {
-        let _ = std::fs::write(&log, "");
+    // emptied, or the last run's "Installation complete" would end this one
+    let log = dir.join("install.log");
+    if let Err(error) =
+        std::fs::write(dir.join("install.bat"), script()).and_then(|()| std::fs::write(&log, ""))
+    {
+        log::error!("Failed to write install.bat: {error}");
+        return false;
     }
     let mut command = hydra_core::process::command("cmd");
-    command.arg("/C").arg(dir.join("install.bat"));
+    command
+        .current_dir(dir)
+        .args(["/C", r".\install.bat"])
+        .args(components);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -188,39 +208,49 @@ fn install(dir: &Path) -> bool {
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(error) => {
-            log::error!("Failed to run preflight install.bat: {error}");
+            log::error!("Failed to run install.bat: {error}");
             return false;
         }
     };
+    let mut attempted = attempted(db);
+    for name in components {
+        if !attempted.iter().any(|a| a == name) {
+            attempted.push(name.to_string());
+        }
+    }
+    let _ = db.put(keys::COMMON_REDIST_ATTEMPTED, &attempted);
     let started = Instant::now();
     let mut last = String::new();
     loop {
         std::thread::sleep(Duration::from_millis(500));
+        // before the log is read, so its last lines count
+        let ended = child.try_wait().ok().flatten();
         let text = std::fs::read_to_string(&log).unwrap_or_default();
         if text != last {
-            last = text.clone();
-            // the last complete line
-            let tail = text.split('\n').rev().nth(1).unwrap_or_default().trim();
-            if !tail.is_empty() {
-                log::info!("[common-redist] {tail}");
-                progress("installing", Some(tail.to_string()));
+            let line = last_line(&text);
+            if !line.is_empty() {
+                log::info!("[common-redist] {line}");
+                on_line(line);
             }
-            if tail.contains(INSTALL_COMPLETE) {
+            if line.contains(INSTALL_COMPLETE) {
                 return true;
             }
+            last = text;
         }
-        // install.bat failed to run
-        if let Ok(Some(status)) = child.try_wait()
-            && !status.success()
-        {
-            log::error!("Failed to run preflight install.bat: {status}");
+        if let Some(status) = ended {
+            log::error!("install.bat ended before the installation completed: {status}");
             return false;
         }
         if started.elapsed() > INSTALL_TIMEOUT {
-            log::error!("Preflight installation timed out");
+            log::error!("Common redistributables installation timed out");
             return false;
         }
     }
+}
+
+/// The runtimes an install already ran for.
+fn attempted(db: &Db) -> Vec<String> {
+    db.get(keys::COMMON_REDIST_ATTEMPTED).unwrap_or_default()
 }
 
 /// The game launcher window's status line.
@@ -244,6 +274,20 @@ pub fn run_preflight(db: &Db) -> bool {
         return false;
     };
     progress("checking", None);
+    let missing = missing_system_redistributables(&system_root());
+    if missing.is_empty() {
+        log::info!("All redistributables are installed on the system");
+        let _ = db.put(keys::COMMON_REDIST_PASSED, &true);
+        progress("complete", None);
+        return true;
+    }
+    log::info!("Some redistributables are missing on the system: {missing:?}");
+    let components = to_install(&missing, &attempted(db));
+    if components.is_empty() {
+        log::info!("An install already ran for them, not trying again");
+        progress("complete", None);
+        return false;
+    }
     if !can_install(&dir) {
         log::info!("Installer files not downloaded, downloading now");
         progress("downloading", None);
@@ -253,24 +297,70 @@ pub fn run_preflight(db: &Db) -> bool {
             return false;
         }
     }
-    let missing = missing_system_redistributables(&system_root());
-    if missing.is_empty() {
-        log::info!("All redistributables are installed on the system");
-        let _ = db.put(keys::COMMON_REDIST_PASSED, &true);
-        progress("complete", None);
-        return true;
-    }
-    log::info!("Some redistributables are missing on the system: {missing:?}");
-    log::info!("Installing common redistributables");
+    log::info!("Installing common redistributables: {components:?}");
     progress("installing", None);
-    if install(&dir) {
-        let _ = db.put(keys::COMMON_REDIST_PASSED, &true);
-        progress("complete", None);
-        log::info!("Preflight completed successfully");
-        true
-    } else {
+    if !install(db, &dir, &components, |line| {
+        progress("installing", Some(line.to_string()))
+    }) {
         log::error!("Preflight installation did not complete successfully");
         progress("error", Some("install_failed".into()));
-        false
+        return false;
+    }
+    progress("complete", None);
+    let missing = missing_system_redistributables(&system_root());
+    if !missing.is_empty() {
+        log::error!("Still missing after the installation: {missing:?}");
+        return false;
+    }
+    let _ = db.put(keys::COMMON_REDIST_PASSED, &true);
+    log::info!("Preflight completed successfully");
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_runtime_is_tried_once() {
+        let missing = ["directx", "xna"];
+        assert_eq!(to_install(&missing, &[]), missing);
+        assert_eq!(to_install(&missing, &["xna".into()]), ["directx"]);
+        // the install failed or didn't help: launches don't run it again
+        let attempted = ["directx".to_string(), "xna".to_string()];
+        assert!(to_install(&missing, &attempted).is_empty());
+    }
+
+    #[test]
+    fn the_script_knows_every_component() {
+        let script = script();
+        assert!(!script.replace("\r\n", "").contains('\n'));
+        for name in COMPONENTS {
+            assert!(script.contains(&format!("\r\n:{name}\r\n")), "{name}");
+        }
+        for file in REDISTRIBUTABLES {
+            assert!(script.contains(file), "{file}");
+        }
+        assert!(script.contains(INSTALL_COMPLETE));
+    }
+
+    #[test]
+    fn missing_runtimes_are_components() {
+        let missing = missing_system_redistributables(Path::new("/nonexistent"));
+        assert_eq!(missing.len(), COMPONENTS.len());
+        assert!(missing.iter().all(|name| COMPONENTS.contains(name)));
+    }
+
+    #[test]
+    fn the_log_line_is_the_last_complete_one() {
+        assert_eq!(last_line(""), "");
+        assert_eq!(
+            last_line("Installing OpenAL\r\nInstal"),
+            "Installing OpenAL"
+        );
+        assert_eq!(
+            last_line("a\r\nInstallation complete\r\n"),
+            INSTALL_COMPLETE
+        );
     }
 }

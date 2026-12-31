@@ -3,7 +3,7 @@
 //! and installer.
 
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui::{
     AnyElement, App, Context, IntoElement, ParentElement, SharedString, Styled, Window, div,
@@ -15,22 +15,9 @@ use super::{SettingsPage, group_title};
 use crate::app::{self, tr};
 use crate::components::{ButtonTheme, button};
 use crate::game::compat::{radio_row, tool_toggle};
-use crate::services::prefs;
+use crate::services::{common_redist, prefs};
 use crate::theme::{self, hex};
 use crate::ui_thread;
-
-/// The common redistributables' installer files.
-const REDISTRIBUTABLES: [&str; 6] = [
-    "dotNetFx40_Full_setup.exe",
-    "directx_Jun2010_redist.exe",
-    "oalinst.exe",
-    "install.bat",
-    "xnafx40_redist.msi",
-    "VisualCppRedist_AIO_x86_x64.exe",
-];
-/// The install's timeout (5 minutes)
-const INSTALL_TIMEOUT: Duration = Duration::from_secs(5 * 60);
-const INSTALL_COMPLETE: &str = "Installation complete";
 
 /// A Proton choice: its name, folder and where it comes from.
 #[derive(Clone)]
@@ -54,14 +41,9 @@ pub(super) struct State {
     poll: Option<gpui::Task<()>>,
 }
 
-/// <userData>/CommonRedist
-fn common_redist_dir() -> Option<PathBuf> {
-    hydra_db::paths::native_user_data().map(|d| d.join("CommonRedist"))
-}
-
 /// Every installer file is present.
 pub fn can_install_common_redist() -> bool {
-    common_redist_dir().is_some_and(|dir| REDISTRIBUTABLES.iter().all(|f| dir.join(f).exists()))
+    common_redist::directory().is_some_and(|dir| common_redist::can_install(&dir))
 }
 
 /// The default Wine prefix: the preference, else <userData>/wine-prefixes
@@ -183,63 +165,28 @@ impl SettingsPage {
 }
 
 /// The common redistributables' install (shared by the settings page and
-/// Big Picture's Compatibility tab): reset the preflight flag, run
-/// install.bat hidden and follow its log until "Installation complete" (or
-/// 5 minutes), then `on_done(complete)` on the UI thread. False when it
-/// can't start (test mode refuses it, the files are missing).
+/// Big Picture's Compatibility tab): reset the preflight flag, install all
+/// of them, installed or not (`common_redist::install`), then
+/// `on_done(complete)` on the UI thread. False when it can't start (test
+/// mode refuses it, the files are missing).
 pub fn run_common_redist_install(on_done: impl FnOnce(bool, &mut App) + Send + 'static) -> bool {
-    {
-        if hydra_core::test_mode::block("common redistributables install") {
-            return false;
-        }
-        if !can_install_common_redist() {
-            return false;
-        }
-        let Some(dir) = common_redist_dir() else {
-            return false;
-        };
-        let _ = app::db().delete(hydra_db::keys::COMMON_REDIST_PASSED);
-        ui_thread::spawn(
-            "common-redist",
-            move || {
-                let log = std::env::temp_dir().join("common_redist_install.log");
-                if !log.exists() {
-                    let _ = std::fs::write(&log, "");
-                }
-                let mut command = hydra_core::process::command("cmd");
-                command.arg("/C").arg(dir.join("install.bat"));
-                #[cfg(windows)]
-                {
-                    use std::os::windows::process::CommandExt;
-                    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-                    command.creation_flags(CREATE_NO_WINDOW);
-                }
-                if let Err(error) = command.spawn() {
-                    log::error!("Failed to run install.bat: {error}");
-                }
-                let started = Instant::now();
-                let mut last = String::new();
-                loop {
-                    std::thread::sleep(Duration::from_millis(500));
-                    let text = std::fs::read_to_string(&log).unwrap_or_default();
-                    if text != last {
-                        last = text.clone();
-                        // data.split("\n").at(-2): the last complete line
-                        let tail = text.split('\n').rev().nth(1).unwrap_or_default().trim();
-                        if tail.contains(INSTALL_COMPLETE) {
-                            return true;
-                        }
-                    }
-                    if started.elapsed() > INSTALL_TIMEOUT {
-                        log::error!("Installation timed out");
-                        return false;
-                    }
-                }
-            },
-            on_done,
-        );
-        true
+    if hydra_core::test_mode::block("common redistributables install") {
+        return false;
     }
+    if !can_install_common_redist() {
+        return false;
+    }
+    let Some(dir) = common_redist::directory() else {
+        return false;
+    };
+    let db = app::db();
+    let _ = db.delete(hydra_db::keys::COMMON_REDIST_PASSED);
+    ui_thread::spawn(
+        "common-redist",
+        move || common_redist::install(&db, &dir, &common_redist::COMPONENTS, |_| {}),
+        on_done,
+    );
+    true
 }
 
 impl SettingsPage {

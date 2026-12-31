@@ -22,6 +22,9 @@ pub const DOWNLOAD_SOURCES_SINCE_VALUE: &str = "downloadSourcesSinceValue";
 pub const DOWNLOAD_SOURCES_IMPORTED: &str = "downloadSourcesImported";
 pub const LOCAL_NOTIFICATIONS: &str = "localNotifications";
 pub const COMMON_REDIST_PASSED: &str = "commonRedistPassed";
+/// The common redistributables an install already ran for: a launch doesn't
+/// try them again.
+pub const COMMON_REDIST_ATTEMPTED: &str = "commonRedistAttempted";
 /// The app version that last installed the WebView2 runtime on its own
 /// (once per version).
 pub const WEBVIEW2_AUTO_INSTALL: &str = "webview2AutoInstall";
